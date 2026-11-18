@@ -169,7 +169,20 @@ import {
 } from '../agents/SubAgentTypes';
 import { SubAgentMemoryEntry } from '../agents/SubAgentMemory';
 import { AgentsPage } from './agents/AgentsPage';
-import { nowIsoLocal } from '../datamanager/DataManagerUtils';
+import { RecService } from '../recommend/RecService';
+import { MealScenario, MEAL_SCENARIO_ID, mapEatEventToSummary } from '../recommend/meal/MealScenario';
+import {
+  RecPoolItem,
+  RecScenarioDeps,
+  RecEventSummary,
+  RecTrigger,
+  REC_TRIGGER_MEAL_LOGGED,
+  REC_TRIGGER_TIME_WINDOW
+} from '../recommend/RecTypes';
+import { recTimeSlotOf, recIsMealSlot } from '../recommend/RecTime';
+import { USER_PROFILE_FIELDS, UserProfileFieldDef, UserProfileStore, UserProfileValue, UserProfileValues } from '../utils/UserProfileStore';
+import { recLocationLabelP1 } from '../recommend/LocationLabel';
+import { nowIsoLocal, summarizeText } from '../datamanager/DataManagerUtils';
 import {
   AvatarGenerateRequest,
   AvatarGenerationMode,
@@ -480,6 +493,9 @@ struct Index {
   private subAgentStorage: DataManagerStorage = new DataManagerStorage();
   private subAgentRegistry: SubAgentRegistry | null = null;
   @State subAgentOverviews: SubAgentOverview[] = [];
+  private recService: RecService | null = null;
+  @State momentRecommendations: RecPoolItem[] = [];
+  private momentRecRefreshing: boolean = false;
   private homeRecommendationViewDateKey: string = '';
   private homeTaskSuggestionBatch: number = 0;
   private homeComfortConcernBatch: number = 0;
@@ -1726,6 +1742,126 @@ struct Index {
     dataManagerInfo('initSubAgents done: agents=' + registry.list().length);
   }
 
+  private initRecService(): void {
+    if (this.filesDir.length === 0) {
+      dataManagerWarn('initRecService skipped: filesDir is empty');
+      return;
+    }
+    this.recService = new RecService(this.subAgentStorage, this.filesDir,
+      (scenarioId: string): RecScenarioDeps => this.buildRecScenarioDeps(scenarioId));
+    this.recService.register(new MealScenario(this.subAgentStorage));
+    dataManagerInfo('initRecService done');
+  }
+
+  // P1 画像白名单字段（设计稿 §6.1/§7.1：仅饮食相关字段参与推荐上下文）
+  private static readonly REC_PROFILE_WHITELIST: string[] = ['hobbies', 'personality', 'oneLineIntro'];
+
+  private recProfileLines(): string[] {
+    let lines: string[] = [];
+    try {
+      let ctx = getContext(this) as common.Context;
+      let values: UserProfileValues = UserProfileStore.load(ctx);
+      let whitelist = Index.REC_PROFILE_WHITELIST;
+      for (let i = 0; i < USER_PROFILE_FIELDS.length; i++) {
+        let field: UserProfileFieldDef = USER_PROFILE_FIELDS[i];
+        if (whitelist.indexOf(field.key) < 0) { continue; }
+        let value: UserProfileValue | undefined = values[field.key];
+        if (value !== undefined && value.text.trim().length > 0) {
+          lines.push(field.label + '：' + value.text.trim());
+        }
+      }
+    } catch (e) {
+      AppLogger.warnCause('RecService', 'load profile lines failed', e as Error);
+    }
+    return lines;
+  }
+
+  private buildRecScenarioDeps(scenarioId: string): RecScenarioDeps {
+    return {
+      filesDir: this.filesDir,
+      readHealthMemory: (): SubAgentMemoryEntry[] => {
+        let registry = this.subAgentRegistry;
+        if (registry === null) { return []; }
+        return registry.readMemory('health', this.filesDir);
+      },
+      queryEatEvents: (days: number, limit: number): RecEventSummary[] => {
+        let facade = this.dataManagerFacade;
+        if (facade === null) { return []; }
+        let today = new Date();
+        let startDate = formatLocalDateKey(offsetLocalDate(today, -days));
+        let options: QueryOptions = {
+          keywords: [],
+          domains: ['eat'],
+          entities: [],
+          date: '',
+          month: '',
+          startDate: startDate,
+          endDate: formatLocalDateKey(today),
+          workflowSceneIds: [],
+          limit: limit
+        };
+        try {
+          let events = facade.queryIndexedEvents(options).events;
+          let summaries: RecEventSummary[] = [];
+          for (let i = 0; i < events.length; i++) {
+            let event = events[i];
+            let text = event.normalized_fact.length > 0 ? event.normalized_fact : event.summary;
+            summaries.push(mapEatEventToSummary(event.event_id, event.event_date,
+              summarizeText(text, 80), event.domains.slice(), event.keywords.slice(0, 6)));
+          }
+          return summaries;
+        } catch (e) {
+          AppLogger.warnCause('RecService', 'query eat events failed', e as Error);
+          return [];
+        }
+      },
+      profileLines: (): string[] => this.recProfileLines(),
+      locationLabel: (): string => recLocationLabelP1(),
+      now: (): Date => new Date()
+    };
+  }
+
+  /**
+   * 此刻推荐刷新（设计稿 §7.1）：首页可见时触发 time_window；
+   * meal_logged 同链路触发（RecService 幂等键去重，多触发无副作用）。
+   */
+  private async refreshMomentRecommendations(): Promise<void> {
+    let service = this.recService;
+    if (service === null || this.momentRecRefreshing) { return; }
+    this.momentRecRefreshing = true;
+    try {
+      let now = new Date();
+      let nowIso = now.toISOString();
+      let triggers: RecTrigger[] = [];
+      // meal_logged：始终发（RecService 幂等键含 contextHash，无新记录时复用不重复生成）
+      triggers.push({ kind: REC_TRIGGER_MEAL_LOGGED, scenarioId: MEAL_SCENARIO_ID, firedAt: nowIso, payload: '' });
+      // time_window：仅餐段内发（设计稿 §7.1 "饭点触发"）
+      if (recIsMealSlot(recTimeSlotOf(now))) {
+        triggers.push({ kind: REC_TRIGGER_TIME_WINDOW, scenarioId: MEAL_SCENARIO_ID, firedAt: nowIso, payload: '' });
+      }
+      for (let i = 0; i < triggers.length; i++) {
+        await service.onTrigger(triggers[i]);
+      }
+      this.momentRecommendations = service.poolItems();
+    } catch (e) {
+      AppLogger.warnCause('RecService', 'refresh moment recommendations failed', e as Error);
+    } finally {
+      this.momentRecRefreshing = false;
+    }
+  }
+
+  private onMomentRecommendationFeedback(poolItemId: string, kind: string): void {
+    let service = this.recService;
+    if (service === null) { return; }
+    // ArkTS 闭包内不收窄 let 联合类型，显式赋一个非空类型局部常量供回调使用。
+    let svc: RecService = service;
+    svc.recordFeedback(poolItemId, kind).then((): void => {
+      this.momentRecommendations = svc.poolItems();
+    }).catch((e: Error): void => {
+      AppLogger.warnCause('RecService', 'feedback failed: ' + e.message, e);
+    });
+  }
+
   private refreshSubAgentOverviews(): void {
     if (this.subAgentRegistry === null || this.filesDir.length === 0) {
       this.subAgentOverviews = [];
@@ -2451,6 +2587,7 @@ struct Index {
     }
     this.initDataManager();
     this.initSubAgents();
+    this.initRecService();
     this.initChatSessions();
     publishUserProfilePromptBlock(ctx);
     let profileKnockShareInitToken = ++this.profileKnockShareInitToken;
@@ -2542,6 +2679,7 @@ struct Index {
     if (this.dataManagerRefreshing) { this.startMemoryProgressTimer(false); }
     this.openCollectionReminderTask();
     this.onCurrentTabChanged();
+    this.refreshMomentRecommendations();
     this.initializeStartupServices();
     this.reloadHomeViewModelIfDateChanged();
     this.startHomeRecommendationDateTimer();
@@ -2754,6 +2892,9 @@ struct Index {
     }
     if (this.currentTab === MainTabIndex.Agents) {
       this.refreshSubAgentOverviews();
+    }
+    if (this.currentTab === MainTabIndex.Home) {
+      this.refreshMomentRecommendations();
     }
     // An explicit tab switch ends the return path of an earlier settings visit.
     if (this.currentTab !== MainTabIndex.Mine) { this.clearSettingsOrigin(); }
@@ -3854,6 +3995,10 @@ struct Index {
         },
         onSaveAvatarReferencePhoto: async (sourceImage: string): Promise<string> => {
           return await this.saveHomeAvatarReferencePhoto(sourceImage);
+        },
+        momentRecommendations: this.momentRecommendations,
+        onMomentFeedback: (poolItemId: string, kind: string): void => {
+          this.onMomentRecommendationFeedback(poolItemId, kind);
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])

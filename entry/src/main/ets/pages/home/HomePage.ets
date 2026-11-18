@@ -21,6 +21,7 @@ import {
   homeTaskSuggestionCategoryLabel
 } from './HomeTaskSuggestion';
 import { HomeComfortChatMessage, HomeComfortConcern } from './HomeEmotionalSupport';
+import { RecPoolItem, REC_FEEDBACK_USEFUL, REC_FEEDBACK_DISMISSED, REC_FEEDBACK_COMPLETED } from '../../recommend/RecTypes';
 import { HomeComfortSection } from './HomeComfortSection';
 import { HomeComfortChatStore } from './HomeComfortChatStore';
 import { HomeCategoryIcon } from '../../components/HomeCategoryIcon';
@@ -54,6 +55,8 @@ export struct HomePage {
   onSendComfortMessage: (concern: HomeComfortConcern, history: HomeComfortChatMessage[]) => Promise<string> =
     async (concern: HomeComfortConcern, history: HomeComfortChatMessage[]): Promise<string> => '';
   onSetRecommendationCompleted: (id: string, completed: boolean) => void = (id: string, completed: boolean) => {};
+  @Prop momentRecommendations: RecPoolItem[] = [];
+  onMomentFeedback: (poolItemId: string, kind: string) => void = (poolItemId: string, kind: string) => {};
   @Prop avatarVersions: AvatarVersionViewModel[] = [];
   onGenerateAvatar: (mode: AvatarGenerationMode, sourceImage: string) => Promise<void> =
     async (mode: AvatarGenerationMode, sourceImage: string) => {};
@@ -1747,6 +1750,92 @@ export struct HomePage {
     }.width('100%').margin({ top: 12 })
   }
 
+  @Builder MomentFeedbackButton(poolItemId: string, label: string, kind: string) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(AppTheme.text('#6658D9'))
+      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      .backgroundColor(AppTheme.background('#EEECFF'))
+      .borderRadius(14)
+      .onClick(() => {
+        this.onMomentFeedback(poolItemId, kind);
+      })
+  }
+
+  @Builder MomentRecommendationCard(item: RecPoolItem) {
+    Column() {
+      Row() {
+        Text(item.candidate.title)
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.text('#11182F'))
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        AiGeneratedBadge({ compact: true })
+      }
+      .width('100%')
+
+      Text(item.candidate.desc)
+        .fontSize(13)
+        .fontColor(AppTheme.text('#5B6472'))
+        .width('100%')
+        .margin({ top: 6 })
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+      Row() {
+        Text(item.candidate.reason)
+          .fontSize(11)
+          .fontColor(AppTheme.text('#9AA1AE'))
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .margin({ top: 8 })
+
+      Row({ space: 8 }) {
+        this.MomentFeedbackButton(item.candidate.id, '有用', REC_FEEDBACK_USEFUL)
+        this.MomentFeedbackButton(item.candidate.id, '不感兴趣', REC_FEEDBACK_DISMISSED)
+        this.MomentFeedbackButton(item.candidate.id, '已完成', REC_FEEDBACK_COMPLETED)
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Start)
+      .margin({ top: 12 })
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('92%')
+    .padding(16)
+    .backgroundColor(AppTheme.background(Color.White))
+    .borderRadius(18)
+    .margin({ top: 10 })
+  }
+
+  // 「此刻推荐」section（设计稿 §9 P1）：空池时整块隐藏（§7.1 空池契约）。
+  @Builder MomentRecommendationSection() {
+    if (this.momentRecommendations.length > 0) {
+      Column() {
+        Row() {
+          Text('此刻推荐')
+            .fontSize(20)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AppTheme.text('#11182F'))
+            .layoutWeight(1)
+        }
+        .width('100%')
+
+        ForEach(this.momentRecommendations, (item: RecPoolItem) => {
+          this.MomentRecommendationCard(item)
+        }, (item: RecPoolItem): string => item.candidate.id + '-' + item.state + '-' + item.createdAt)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .width('92%')
+      .margin({ top: 30 })
+    }
+  }
+
   @Builder GuessYouLikeSection() {
     Column() {
       Row() {
@@ -2015,6 +2104,8 @@ export struct HomePage {
           .margin({ top: 8 })
           this.RecommendationPagination()
         }
+
+        this.MomentRecommendationSection()
 
         this.GuessYouLikeSection()
 

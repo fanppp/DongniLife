@@ -1,0 +1,265 @@
+import { SubAgentMemoryEntry } from '../agents/SubAgentMemory';
+
+// 推荐模块全部命名类型（设计稿 docs/RecommendationDesign.md §5）。
+// ArkTS 严格模式：无索引签名、无匿名对象字面量、JSON 解析先落命名 interface、
+// 联合类型用判别字段 kind 收窄、Record 只用于真字典。
+
+// —— 触发 ——
+
+export interface RecTrigger {
+  kind: string;      // 'meal_logged' | 'time_window' | 'express_detected' | 'trip_planned'
+                     // | 'location_fence' | 'manual_refresh'
+  scenarioId: string; // 'meal' | 'express' | 'trip'
+  firedAt: string;   // ISO
+  payload: string;   // 场景自定义 JSON 串（如 time_window 的 '{"slot":"lunch"}'）
+}
+
+export const REC_TRIGGER_MEAL_LOGGED: string = 'meal_logged';
+export const REC_TRIGGER_TIME_WINDOW: string = 'time_window';
+export const REC_TRIGGER_MANUAL_REFRESH: string = 'manual_refresh';
+
+// —— 端侧上下文（含原文，仅端侧可见，永不外发） ——
+
+export interface RecMealEntry {
+  id: string;        // health memory 条目 id（证据 ref 用）
+  text: string;
+  createdAt: string;
+  slotGuess: string; // 端侧按 createdAt 时刻猜的餐段
+}
+
+// IndexedEvent 映射后的命名结构（禁隐式类型转换）
+export interface RecEventSummary {
+  eventId: string;
+  date: string;
+  summary: string;
+  domains: string[];
+  keywords: string[];
+}
+
+export interface RecContext {
+  scenarioId: string;
+  now: string;       // ISO
+  timeSlot: string;  // 'breakfast' | 'lunch' | 'dinner' | 'late' | 'non-meal'
+  businessDate: string; // 幂等键用；夜宵段归属 21:00 起始日（§7.1）
+  profileLines: string[];   // 画像饮食相关行（原文，端侧）
+  meals: RecMealEntry[];    // health memory 解析出的餐食（最近 N 条）
+  eatEvents: RecEventSummary[];
+  locationLabel: string;    // P1 恒 ''；脱敏语义标签，绝无原始坐标
+  // 装配阶段预计算（§7.1）：本餐段 meal ID 集合 + 装配进来的 eat 候选事件 ID 全集
+  //   + 白名单画像 key/value hash。只含装配即确定的信号，不依赖候选生成，无循环。
+  contextHash: string;
+}
+
+// —— 脱敏上下文（唯一可外发形态，§6.1） ——
+
+export interface RecSafeContext {
+  scenarioId: string;
+  timeSlot: string;
+  nutritionTags: string[];  // 端侧规则从原文抽取（白名单 + SYNONYM_TAGS）
+  preferenceTags: string[]; // 匿名偏好标签（含 avoid: 前缀的负向标签）
+  locationLabel: string;    // 语义标签，无坐标
+  evidenceRefs: string[];   // 仅 ref 字符串，无原文
+  mealCount: number;
+}
+
+// —— 候选与证据 ——
+
+export interface RecEvidence {
+  ref: string;   // 'meal-<memoryId>' | 'event-<eventId>' | 'profile-<domainKey>'
+  label: string; // 人话："你中午记的沙拉"（端侧生成，不外发）
+}
+
+export interface RecCandidate {
+  id: string;
+  scenarioId: string;
+  title: string;   // ≤20字
+  desc: string;    // ≤60字
+  reason: string;  // ≤20字
+  topic: string;   // 主题键（反馈冷却用）
+  evidence: RecEvidence[];
+  category: string;
+  generatedBy: string; // 'rule-template' | 'llm'
+}
+
+// —— 推荐池 ——
+
+export interface RecPoolItem {
+  candidate: RecCandidate;
+  score: number;
+  createdAt: string;
+  expiresAt: string;
+  state: string;   // '' | 'useful' | 'dismissed' | 'completed'
+}
+
+export interface RecPoolDocument {
+  generated_at: string;
+  scenario_hashes: Record<string, string>;
+  items: RecPoolItem[];
+}
+
+// —— 反馈累计（主题级，跨候选持久） ——
+
+export interface RecFeedbackEntry {
+  topic: string;
+  usefulCount: number;
+  dismissCount: number;
+  completedCount: number;
+  cooldownUntil: string; // '' 或 ISO
+  lastAt: string;
+}
+
+export interface RecFeedbackDocument {
+  entries: RecFeedbackEntry[];
+}
+
+export interface RecFeedbackRecord {
+  topic: string;
+  poolItemId: string;
+  kind: string; // 'useful' | 'dismissed' | 'completed'
+  at: string;
+}
+
+export interface RecFeedbackLogDocument {
+  records: RecFeedbackRecord[];
+}
+
+export const REC_FEEDBACK_USEFUL: string = 'useful';
+export const REC_FEEDBACK_DISMISSED: string = 'dismissed';
+export const REC_FEEDBACK_COMPLETED: string = 'completed';
+export const REC_FEEDBACK_COOLDOWN_DAYS: number = 7;
+export const REC_FEEDBACK_COOLDOWN_THRESHOLD: number = 2;
+export const REC_FEEDBACK_DEDUP_WINDOW_MS: number = 60000;
+
+// —— 审计（不存 RecContext 原文、不存决策 state 全文） ——
+
+export interface RecAuditSafeDigest {
+  timeSlot: string;
+  nutritionTagCount: number;
+  preferenceTagCount: number;
+  evidenceRefCount: number;
+  mealCount: number;
+  safeContextHash: string;
+  locationLabelPresent: boolean;
+}
+
+export interface RecAuditItem {
+  candidateId: string;
+  title: string;      // 池内展示文案（端侧产物，非外发 payload）
+  topic: string;
+  generatedBy: string;
+  evidenceRefs: string[];
+}
+
+export interface RecAuditRecord {
+  runId: string;
+  scenarioId: string;
+  triggerKind: string;
+  firedAt: string;
+  idempotencyKey: string;
+  contextHash: string;
+  businessDate: string;
+  safeDigest: RecAuditSafeDigest;
+  decisionBackend: string; // 'rule' | 'jev' | 'rule-fallback' | 'none'
+  decisionElapsedMs: number;
+  cooldownFiltered: string[]; // 被冷却跳过的 topic
+  candidates: RecAuditItem[];
+  finalPoolCount: number;
+  llmUsed: boolean;
+  llmBatchDropped: boolean; // 证据校验不过整批回退
+  desensitizeCheckPassed: boolean;
+  generatedAt: string;
+}
+
+// —— 决策模型抽象（与生成模型 CloudModelClient 刻意分离，两套契约不混用） ——
+
+export interface RecChoiceQuestion {
+  kind: string;   // 'choice'
+  name: string;
+  prompt: string;
+  options: string[];
+}
+
+export interface RecScoreQuestion {
+  kind: string;   // 'score'；档位固定 1-5
+  name: string;
+  prompt: string;
+}
+
+export interface RecNoulQuestion {
+  kind: string;   // 'noul'
+  name: string;
+  prompt: string;
+}
+
+export type RecDecisionQuestion = RecChoiceQuestion | RecScoreQuestion | RecNoulQuestion;
+
+export const REC_DECISION_KIND_CHOICE: string = 'choice';
+export const REC_DECISION_KIND_SCORE: string = 'score';
+export const REC_DECISION_KIND_NOUL: string = 'noul';
+export const REC_SCORE_MIN: number = 1;
+export const REC_SCORE_MAX: number = 5;
+
+export interface RecDecisionAnswer {
+  name: string;
+  value: string;    // choice: 选中项; score: '1'-'5'; noul: 'yes'|'no'
+  confidence: number; // 0-1
+}
+
+export interface IDecisionModelClient {
+  decide(state: string, questions: RecDecisionQuestion[]): Promise<RecDecisionAnswer[]>;
+  available(): boolean; // 仅表配置态（key/baseUrl 齐备），不代表网络可用
+}
+
+// —— 场景扩展点（§5.4） ——
+// 依赖导入来源：SubAgentMemoryEntry ← '../agents/SubAgentMemory'
+
+export interface RecScenarioDeps {
+  filesDir: string;
+  readHealthMemory: () => SubAgentMemoryEntry[];
+  queryEatEvents: (days: number, limit: number) => RecEventSummary[];
+  profileLines: () => string[];
+  locationLabel: () => string;
+  now: () => Date;
+}
+
+export interface RecScenario {
+  id: string;
+  // 判断本次信号是否归本场景处理；返回 null 表示不处理
+  match(trigger: RecTrigger): RecTrigger | null;
+  // 装配端侧上下文（只读数据源）
+  assemble(deps: RecScenarioDeps, trigger: RecTrigger): Promise<RecContext>;
+  // 端侧规则候选：规则阶段可产出候选；经冷却过滤后允许为空（§7.1）
+  ruleCandidates(ctx: RecContext): RecCandidate[];
+  // 可选 LLM 生成 prompt（返回 null 表示纯规则，不调模型）；入参只能是 RecSafeContext
+  llmPrompt(safe: RecSafeContext): string | null;
+  // 候选过期时间
+  expiresAt(ctx: RecContext, candidate: RecCandidate): string;
+}
+
+// —— LLM 生成响应（命名 interface，禁止 as 后直接取字段） ——
+
+export interface RecLlmItem {
+  title?: string;
+  desc?: string;
+  reason?: string;
+  topic?: string;
+  category?: string;
+  evidence_refs?: string[];
+}
+
+export interface RecLlmResponse {
+  recommendations?: RecLlmItem[];
+}
+
+// —— 评测（设计稿 §10） ——
+
+export interface RecEvalFailure {
+  caseName: string;
+  reason: string;
+}
+
+export interface RecEvalReport {
+  scope: string; // 'pure' | 'integration' | 'decision'
+  passed: number;
+  failures: RecEvalFailure[];
+}
