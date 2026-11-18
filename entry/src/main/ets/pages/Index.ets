@@ -156,6 +156,19 @@ import {
   QueryResult
 } from '../datamanager/DataManagerTypes';
 import { createQueryEventsTool } from '../datamanager/DataManagerQueryEventsTool';
+import { DataManagerStorage } from '../datamanager/DataManagerStorage';
+import { SubAgentRegistry } from '../agents/SubAgentRegistry';
+import { createAskSubAgentTool } from '../agents/SubAgentHostTool';
+import { createHealthAgentSpec } from '../agents/health/HealthAgentSpec';
+import { createTravelAgentSpec } from '../agents/travel/TravelAgentSpec';
+import {
+  SubAgentAuditRecord,
+  SubAgentAuditSummary,
+  SubAgentDetail,
+  SubAgentOverview
+} from '../agents/SubAgentTypes';
+import { SubAgentMemoryEntry } from '../agents/SubAgentMemory';
+import { AgentsPage } from './agents/AgentsPage';
 import { nowIsoLocal } from '../datamanager/DataManagerUtils';
 import {
   AvatarGenerateRequest,
@@ -464,6 +477,9 @@ struct Index {
 
   private filesDir: string = '';
   private dataManagerFacade: DataManagerFacade | null = null;
+  private subAgentStorage: DataManagerStorage = new DataManagerStorage();
+  private subAgentRegistry: SubAgentRegistry | null = null;
+  @State subAgentOverviews: SubAgentOverview[] = [];
   private homeRecommendationViewDateKey: string = '';
   private homeTaskSuggestionBatch: number = 0;
   private homeComfortConcernBatch: number = 0;
@@ -1690,6 +1706,69 @@ struct Index {
     ));
   }
 
+  private initSubAgents(): void {
+    if (this.filesDir.length === 0) {
+      dataManagerWarn('initSubAgents skipped: filesDir is empty');
+      return;
+    }
+    let registry = new SubAgentRegistry(this.subAgentStorage);
+    registry.register(createHealthAgentSpec());
+    registry.register(createTravelAgentSpec());
+    this.subAgentRegistry = registry;
+    // 主→子编排：把「转交子智能体」注册成主 Agent 的工具，主 Agent 在 ReAct 循环里自主决定何时调用。
+    this.chatToolRegistry.registerTool(createAskSubAgentTool(
+      registry,
+      this.cloudClient,
+      (): CloudModelConfig => this.getCloudConfig(),
+      (): string => this.filesDir
+    ));
+    this.refreshSubAgentOverviews();
+    dataManagerInfo('initSubAgents done: agents=' + registry.list().length);
+  }
+
+  private refreshSubAgentOverviews(): void {
+    if (this.subAgentRegistry === null || this.filesDir.length === 0) {
+      this.subAgentOverviews = [];
+      return;
+    }
+    this.subAgentOverviews = this.subAgentRegistry.overviews(this.filesDir);
+  }
+
+  private loadSubAgentDetail(agentId: string): SubAgentDetail {
+    let registry = this.subAgentRegistry;
+    let spec = registry === null ? null : registry.get(agentId);
+    if (registry === null || spec === null) {
+      return { id: agentId, displayName: '', description: '', memoryEntries: [], audits: [] };
+    }
+    let memoryEntries: SubAgentMemoryEntry[] = registry.readMemory(agentId, this.filesDir);
+    let auditFiles: string[] = registry.listAuditFiles(agentId, this.filesDir)
+      .filter((name: string): boolean => name.endsWith('.json') && !name.startsWith('eval-'))
+      .sort()
+      .reverse();
+    let audits: SubAgentAuditSummary[] = [];
+    for (let i = 0; i < auditFiles.length && audits.length < 50; i++) {
+      let runId = auditFiles[i].substring(0, auditFiles[i].length - 5);
+      let record: SubAgentAuditRecord | null = registry.readAuditRecord(agentId, this.filesDir, runId);
+      // 孤儿 running 记录（崩溃 run）跳过，只展示已完成的任务。
+      if (record === null || record.finishReason === 'running') { continue; }
+      audits.push({
+        runId: record.runId,
+        startedAt: record.startedAt,
+        finishReason: record.finishReason,
+        userMessage: record.userMessage,
+        content: record.content,
+        toolCalls: record.toolCalls
+      });
+    }
+    return {
+      id: spec.id,
+      displayName: spec.displayName,
+      description: spec.description,
+      memoryEntries: memoryEntries,
+      audits: audits
+    };
+  }
+
   private reloadDataManagerViewModels(): void {
     this.reloadCollectionSourceSyncReadiness();
     if (this.dataManagerFacade === null) {
@@ -2371,6 +2450,7 @@ struct Index {
       AppLogger.errorCause('Debug', 'Cannot initialize Debug settings', e as Error);
     }
     this.initDataManager();
+    this.initSubAgents();
     this.initChatSessions();
     publishUserProfilePromptBlock(ctx);
     let profileKnockShareInitToken = ++this.profileKnockShareInitToken;
@@ -2671,6 +2751,9 @@ struct Index {
   private onCurrentTabChanged(): void {
     if (this.currentTab === MainTabIndex.Summary || this.currentTab === MainTabIndex.Mine) {
       this.reloadCollectionSourceSyncReadiness();
+    }
+    if (this.currentTab === MainTabIndex.Agents) {
+      this.refreshSubAgentOverviews();
     }
     // An explicit tab switch ends the return path of an earlier settings visit.
     if (this.currentTab !== MainTabIndex.Mine) { this.clearSettingsOrigin(); }
@@ -3522,6 +3605,9 @@ struct Index {
     if (icon === 'tab_task') {
       return $r('app.media.tab_task');
     }
+    if (icon === 'tab_agents') {
+      return $r('app.media.tab_agents');
+    }
     if (icon === 'tab_mine') {
       return $r('app.media.tab_mine');
     }
@@ -3844,6 +3930,14 @@ struct Index {
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
     .tabBar(this.tabBarStyle(MainTabIndex.Chat))
+    TabContent() {
+      AgentsPage({
+        overviews: this.subAgentOverviews,
+        navigationBottomInset: this.mainTabBottomInset(),
+        loadDetail: (agentId: string): SubAgentDetail => { return this.loadSubAgentDetail(agentId); }
+      })
+    }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
+    .tabBar(this.tabBarStyle(MainTabIndex.Agents))
     TabContent() {
       SettingsCenterPage({
         calendarSourceSyncReady: this.calendarSourceSyncReady,

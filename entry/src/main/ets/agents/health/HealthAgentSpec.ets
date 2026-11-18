@@ -19,6 +19,7 @@ export function createHealthAgentSpec(): SubAgentSpec {
   return {
     id: 'health',
     displayName: '健康助手',
+    description: '记录饮食、回答饮食历史、给一般性健康生活建议；不做医疗诊断和用药建议。',
     systemPrompt: HEALTH_SYSTEM_PROMPT,
     maxIterations: 10,
     maxTokens: 4096,

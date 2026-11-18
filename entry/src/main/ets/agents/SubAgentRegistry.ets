@@ -1,7 +1,7 @@
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { SubAgentSandbox } from './SubAgentSandbox';
 import { SubAgentMemoryEntry } from './SubAgentMemory';
-import { SubAgentAuditRecord, SubAgentSpec } from './SubAgentTypes';
+import { SubAgentAuditRecord, SubAgentOverview, SubAgentSpec } from './SubAgentTypes';
 
 // 注册表（设计稿 §6）：register/get/list + 主 Agent 只读访问入口。
 // Registry 不提供任何跨 agent 写入口——写只能发生在该 agent 自己的 run 内。
@@ -74,6 +74,24 @@ export class SubAgentRegistry {
     }
     // 孤儿 running 记录（崩溃 run）视为未完成：仍然返回，由读取方按 finishReason 过滤。
     return sandbox.readJson<SubAgentAuditRecord | null>(relative, null);
+  }
+
+  /** 智能体页列表数据源：每个子 Agent 的概览 + 记忆/审计计数（全部只读）。 */
+  overviews(filesDir: string): SubAgentOverview[] {
+    let result: SubAgentOverview[] = [];
+    for (let i = 0; i < this.specs.length; i++) {
+      let spec = this.specs[i];
+      let auditFiles = this.listAuditFiles(spec.id, filesDir);
+      let overview: SubAgentOverview = {
+        id: spec.id,
+        displayName: spec.displayName,
+        description: spec.description,
+        memoryCount: this.readMemory(spec.id, filesDir).length,
+        auditCount: auditFiles.filter((name: string): boolean => !name.startsWith('eval-')).length
+      };
+      result.push(overview);
+    }
+    return result;
   }
 }
 

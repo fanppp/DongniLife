@@ -19,6 +19,7 @@ export function createTravelAgentSpec(): SubAgentSpec {
   return {
     id: 'travel',
     displayName: '旅游助手',
+    description: '制定旅行计划、安排逐日行程、旅途中动态调整建议；不执行预订、下单和支付。',
     systemPrompt: TRAVEL_SYSTEM_PROMPT,
     maxIterations: 10,
     maxTokens: 4096,

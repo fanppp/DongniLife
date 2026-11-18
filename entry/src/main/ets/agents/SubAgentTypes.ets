@@ -59,11 +59,38 @@ export interface SubAgentToolEnv {
 export interface SubAgentSpec {
   id: string; // 仅 [a-z0-9-]，也是沙箱目录名
   displayName: string;
+  description: string; // 能力与边界一句话说明，供智能体页展示
   systemPrompt: string;
   maxIterations: number;
   maxTokens: number;
   enableThinking: boolean;
   createTools: (env: SubAgentToolEnv) => ChatTool[];
+}
+
+export interface SubAgentOverview {
+  id: string;
+  displayName: string;
+  description: string;
+  memoryCount: number;
+  auditCount: number;
+}
+
+// 智能体页详情视图数据（只读投影，不含 sha 等内部字段）。
+export interface SubAgentAuditSummary {
+  runId: string;
+  startedAt: string;
+  finishReason: string;
+  userMessage: string;
+  content: string;
+  toolCalls: SubAgentToolCallRecord[];
+}
+
+export interface SubAgentDetail {
+  id: string;
+  displayName: string;
+  description: string;
+  memoryEntries: SubAgentMemoryEntry[];
+  audits: SubAgentAuditSummary[];
 }
 
 export interface SubAgentRunResult {
