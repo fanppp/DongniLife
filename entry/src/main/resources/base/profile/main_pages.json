@@ -1,0 +1,7 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/collection/CollectionGroupDetailPage",
+    "pages/gallery/GalleryPage"
+  ]
+}
