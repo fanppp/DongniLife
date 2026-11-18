@@ -9,7 +9,7 @@ import { AiGeneratedBadge } from '../../components/AiGeneratedBadge';
 import { applyPageStatusBar } from '../../utils/PageStatusBar';
 import { showToastSafely } from '../../utils/PromptSafe';
 import { AppLogger } from '../../utils/AppLogger';
-import { CloudModelClient } from '../../utils/CloudModelClient';
+import { CloudModelClient, CloudModelConfig } from '../../utils/CloudModelClient';
 import { configuredEndpointSecretOrDefault } from '../../config/DefaultEndpointConfig';
 import { GalleryAnalyzer } from '../../utils/gallery/GalleryAnalyzer';
 import { GalleryImageStore } from '../../utils/gallery/GalleryImageStore';
@@ -36,12 +36,25 @@ import {
   SHARE_MEMORY_SAVE_REQUEST_KEY,
   ShareImageBridge
 } from '../../utils/ShareImageBridge';
+import {
+  ShareInsight,
+  ShareInsightService,
+  createEmptyShareInsight,
+  fallbackShareInsight
+} from '../../utils/ShareInsightService';
+import { ShareMemoryWriter } from '../../utils/ShareMemoryWriter';
 
 const PAGE_BACKGROUND_COLOR: string = '#F7FAFE';
 
-// 截图分享结果页：接收系统分享的图片，复用图库分析器（OCR + 云端视觉模型），
-// 展示摘要与关键信息；用户确认后才触发个人记忆同步（分析结果本身按图库缓存落盘，
-// 是否进入长期 Memory 由“保存为记忆”按钮决定）。
+interface ShareResultItem {
+  result: GalleryAnalysisResult;
+  insight: ShareInsight;
+  savedAs: string;
+}
+
+// 截图分享结果页（PRD 8.5）：接收系统分享的图片，复用图库分析器（OCR + 云端视觉模型）
+// 得到摘要/分类/细节，再用云端模型提取结构化信息、领域关联、敏感标记、下一步建议和待办信号。
+// 保存分档：仅本次查看（删除落盘结果）/ 保存为事实 / 创建待办，写入 daily-log 后触发采集同步。
 @Entry
 @Component
 struct ShareResultPage {
@@ -54,8 +67,9 @@ struct ShareResultPage {
 
   @State analyzing: boolean = true;
   @State progressText: string = '正在分析…';
-  @State results: GalleryAnalysisResult[] = [];
+  @State items: ShareResultItem[] = [];
   @State errorText: string = '';
+  @State sensitiveConfirmed: boolean = false;
 
   @StorageLink('galleryApiBaseUrl') galleryApiBaseUrl: string = DEFAULT_GALLERY_API_BASE_URL;
   @StorageLink('galleryApiKey') galleryApiKey: string = DEFAULT_GALLERY_API_KEY;
@@ -71,6 +85,10 @@ struct ShareResultPage {
   @StorageLink('galleryEmbeddingModel') galleryEmbeddingModel: string = DEFAULT_GALLERY_EMBEDDING_MODEL;
   @StorageLink('galleryImageScale') galleryImageScale: string = DEFAULT_GALLERY_IMAGE_SCALE;
   @StorageLink('galleryAmapWebKey') galleryAmapWebKey: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
+  @StorageLink('cloudPlannerBaseUrl') cloudPlannerBaseUrl: string = '';
+  @StorageLink('cloudPlannerModel') cloudPlannerModel: string = '';
+  @StorageLink('cloudPlannerApiKey') cloudPlannerApiKey: string = '';
+  @StorageLink('cloudApiKey') cloudApiKey: string = '';
 
   onPageShow(): void {
     applyPageStatusBar(this.getUIContext(), PAGE_BACKGROUND_COLOR);
@@ -144,22 +162,57 @@ struct ShareResultPage {
     };
   }
 
+  private insightModelConfig(): CloudModelConfig {
+    let baseUrl = this.cloudPlannerBaseUrl.trim().length > 0 ? this.cloudPlannerBaseUrl.trim() :
+      this.galleryApiBaseUrl.trim();
+    let plannerKey = this.cloudPlannerApiKey.trim().length > 0 ? this.cloudPlannerApiKey.trim() : this.cloudApiKey.trim();
+    if (plannerKey.length === 0) {
+      plannerKey = configuredEndpointSecretOrDefault(this.galleryApiKey, DEFAULT_GALLERY_API_KEY);
+    }
+    let config: CloudModelConfig = {
+      plannerBaseUrl: baseUrl,
+      plannerModel: this.cloudPlannerModel.trim().length > 0 ? this.cloudPlannerModel.trim() : this.galleryModel.trim(),
+      plannerApiKey: plannerKey,
+      deciderBaseUrl: baseUrl,
+      deciderModel: '',
+      apiKey: plannerKey
+    };
+    return config;
+  }
+
   private async runAnalysis(): Promise<void> {
     this.analyzing = true;
     this.errorText = '';
-    this.results = [];
+    this.items = [];
     try {
       let analyzer = new GalleryAnalyzer(this.filesDir, this.cloudClient);
+      this.progressText = '正在识别图片内容…';
       let finalResults = await analyzer.analyzeUris(this.uris, this.buildAnalyzerConfig(),
         (next: GalleryProgress) => {
           this.progressText = next.current.length > 0 ? next.current :
             ('分析中 ' + next.processed.toString() + '/' + next.selected.toString());
         });
-      this.results = finalResults.filter((item: GalleryAnalysisResult): boolean => item.error.length === 0);
-      let failed = finalResults.length - this.results.length;
-      if (this.results.length === 0) {
+      let valid = finalResults.filter((item: GalleryAnalysisResult): boolean => item.error.length === 0);
+      let failed = finalResults.length - valid.length;
+      if (valid.length === 0) {
         this.errorText = failed > 0 ? '图片分析失败，请检查云端模型配置后重试' : '没有可展示的分析结果';
+        this.analyzing = false;
+        return;
       }
+      // PRD 8.5 步骤 3-5：结构化信息、领域关联、敏感标记、下一步建议、待办信号。
+      this.progressText = '正在理解内容…';
+      let insightConfig = this.insightModelConfig();
+      let collected: ShareResultItem[] = [];
+      for (let i = 0; i < valid.length; i++) {
+        let insight: ShareInsight = createEmptyShareInsight();
+        if (insightConfig.plannerBaseUrl.length > 0) {
+          insight = await ShareInsightService.analyze(valid[i], insightConfig);
+        } else {
+          insight = fallbackShareInsight(valid[i]);
+        }
+        collected.push({ result: valid[i], insight: insight, savedAs: '' });
+      }
+      this.items = collected;
       this.analyzing = false;
       // 用户在分析期间离开：按“仅本次查看”清理刚落盘的结果。
       if (this.dismissed) { this.discardResults(); }
@@ -170,13 +223,18 @@ struct ShareResultPage {
     }
   }
 
+  private hasSensitiveUnconfirmed(): boolean {
+    return !this.sensitiveConfirmed &&
+      this.items.some((item: ShareResultItem): boolean => item.insight.sensitive);
+  }
+
   private discardResults(): void {
-    for (let i = 0; i < this.results.length; i++) {
-      try { GalleryStorage.deleteResult(this.filesDir, this.results[i]); } catch (e) {
+    for (let i = 0; i < this.items.length; i++) {
+      try { GalleryStorage.deleteResult(this.filesDir, this.items[i].result); } catch (e) {
         AppLogger.warnCause('Share', 'Discard share result failed', e as Error);
       }
     }
-    this.results = [];
+    this.items = [];
   }
 
   private close(): void {
@@ -189,14 +247,58 @@ struct ShareResultPage {
     router.back();
   }
 
-  private saveToMemory(): void {
+  private saveAll(asTodo: boolean): void {
     if (this.dismissed) { return; }
+    if (this.hasSensitiveUnconfirmed()) {
+      this.showSensitiveConfirm(asTodo);
+      return;
+    }
+    this.doSave(asTodo);
+  }
+
+  private showSensitiveConfirm(asTodo: boolean): void {
+    this.getUIContext().showAlertDialog({
+      title: '包含敏感内容',
+      message: '识别到截图可能包含个人敏感资料（证件、住址、病历等）。确认要写入个人记忆吗？',
+      autoCancel: true,
+      primaryButton: {
+        value: '取消',
+        action: () => {}
+      },
+      secondaryButton: {
+        value: '确认保存',
+        fontColor: '#E5484D',
+        action: () => {
+          this.sensitiveConfirmed = true;
+          this.doSave(asTodo);
+        }
+      }
+    });
+  }
+
+  private doSave(asTodo: boolean): void {
     this.dismissed = true;
-    // Index 页监听该请求，触发一次采集同步（GalleryMemorySync 将分析结果导出进个人记忆）。
+    let savedCount = 0;
+    try {
+      for (let i = 0; i < this.items.length; i++) {
+        ShareMemoryWriter.save(this.filesDir, this.items[i].result, this.items[i].insight, asTodo);
+        savedCount += 1;
+      }
+    } catch (e) {
+      AppLogger.errorCause('Share', 'Save share memory failed', e as Error);
+      showToastSafely('保存失败：' + (e as Error).message, 2500);
+      this.dismissed = false;
+      return;
+    }
+    // 通知 Index 触发采集同步：daily-log 新条目由索引管线提取事实/待办并更新推荐。
     AppStorage.setOrCreate(SHARE_MEMORY_SAVE_REQUEST_KEY, this.token.length > 0 ? this.token : String(Date.now()));
     ShareImageBridge.clearRequest();
-    showToastSafely('已提交，正在写入个人记忆', 1800);
+    showToastSafely(asTodo ? '已创建待办，正在同步个人记忆' : '已保存 ' + savedCount.toString() + ' 条记录，正在同步个人记忆', 2000);
     router.back();
+  }
+
+  private subAgentPlaceholder(domain: string): void {
+    showToastSafely(domain + ' Agent 即将上线，当前可先保存为记忆', 2000);
   }
 
   @Builder HeaderBuilder() {
@@ -247,19 +349,103 @@ struct ShareResultPage {
     .justifyContent(FlexAlign.Center)
   }
 
-  @Builder ResultCard(item: GalleryAnalysisResult) {
+  @Builder DomainChips(item: ShareResultItem) {
+    Row({ space: 6 }) {
+      ForEach(item.insight.domains, (domain: string) => {
+        Text(domain)
+          .fontSize(11)
+          .fontColor(domain === '健康' ? '#0F9D58' : domain === '旅游' ? '#B26A00' : '#4F68FF')
+          .backgroundColor(domain === '健康' ? '#EAF8F3' : domain === '旅游' ? '#FFF1E7' : '#EAF1FF')
+          .borderRadius(8)
+          .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+          .onClick(() => { this.subAgentPlaceholder(domain); })
+      }, (domain: string, index: number) => item.result.id + '-d' + index.toString())
+      if (item.insight.sensitive) {
+        Text('敏感')
+          .fontSize(11)
+          .fontColor('#E5484D')
+          .backgroundColor('#FDECEC')
+          .borderRadius(8)
+          .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+      }
+    }
+  }
+
+  @Builder StructuredRows(item: ShareResultItem) {
+    Column({ space: 3 }) {
+      if (item.insight.structured.time.length > 0) {
+        this.StructuredRow('时间', item.insight.structured.time)
+      }
+      if (item.insight.structured.place.length > 0) {
+        this.StructuredRow('地点', item.insight.structured.place)
+      }
+      if (item.insight.structured.persons.length > 0) {
+        this.StructuredRow('人物', item.insight.structured.persons)
+      }
+      if (item.insight.structured.amount.length > 0) {
+        this.StructuredRow('金额', item.insight.structured.amount)
+      }
+      if (item.insight.structured.order.length > 0) {
+        this.StructuredRow('订单', item.insight.structured.order)
+      }
+      if (item.insight.structured.travel.length > 0) {
+        this.StructuredRow('行程', item.insight.structured.travel)
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder StructuredRow(label: string, value: string) {
+    Row({ space: 8 }) {
+      Text(label)
+        .fontSize(12)
+        .fontColor(AppTheme.text('#A2A8B5'))
+        .width(34)
+      Text(value)
+        .fontSize(12)
+        .fontColor(AppTheme.text('#3D4351'))
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+  }
+
+  @Builder NextStepCard(item: ShareResultItem) {
+    if (item.insight.nextSteps.length > 0) {
+      Column({ space: 4 }) {
+        Text('下一步建议')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(AppTheme.text('#7B8290'))
+          .width('100%')
+        ForEach(item.insight.nextSteps, (step: string) => {
+          Text('· ' + step)
+            .fontSize(13)
+            .lineHeight(20)
+            .fontColor(AppTheme.text('#3D4351'))
+            .width('100%')
+        }, (step: string, index: number) => item.result.id + '-s' + index.toString())
+      }
+      .width('100%')
+      .padding(10)
+      .backgroundColor('#F5F8FF')
+      .borderRadius(12)
+    }
+  }
+
+  @Builder ResultCard(item: ShareResultItem) {
     Column({ space: 10 }) {
       Row({ space: 12 }) {
         GalleryPreviewImage({
-          source: GalleryImageStore.previewUri(item),
-          imageId: item.id,
+          source: GalleryImageStore.previewUri(item.result),
+          imageId: item.result.id,
           fit: ImageFit.Cover
         })
           .width(76)
           .height(76)
           .borderRadius(12)
         Column({ space: 4 }) {
-          Text(item.title.length > 0 ? item.title : '截图')
+          Text(item.result.title.length > 0 ? item.result.title : '截图')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor(AppTheme.text('#11182F'))
@@ -267,7 +453,7 @@ struct ShareResultPage {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
           Row({ space: 6 }) {
-            Text(item.category)
+            Text(item.result.category)
               .fontSize(11)
               .fontColor('#4F68FF')
               .backgroundColor('#EAF1FF')
@@ -282,20 +468,23 @@ struct ShareResultPage {
       .width('100%')
       .alignItems(VerticalAlign.Top)
 
-      if (item.summary.length > 0) {
-        Text(item.summary)
+      if (item.result.summary.length > 0) {
+        Text(item.result.summary)
           .fontSize(14)
           .lineHeight(22)
           .fontColor(AppTheme.text('#3D4351'))
           .width('100%')
       }
-      ForEach(item.details, (detail: string) => {
+      this.DomainChips(item)
+      this.StructuredRows(item)
+      ForEach(item.result.details, (detail: string) => {
         Text('· ' + detail)
           .fontSize(13)
           .lineHeight(20)
           .fontColor(AppTheme.text('#7B8290'))
           .width('100%')
-      }, (detail: string, index: number) => item.id + '-' + index.toString())
+      }, (detail: string, index: number) => item.result.id + '-' + index.toString())
+      this.NextStepCard(item)
     }
     .alignItems(HorizontalAlign.Start)
     .width('92%')
@@ -305,26 +494,43 @@ struct ShareResultPage {
     .margin({ top: 12 })
   }
 
+  private hasTodoSignal(): boolean {
+    return this.items.some((item: ShareResultItem): boolean => item.insight.todo !== null);
+  }
+
   @Builder ActionBar() {
-    Row({ space: 12 }) {
-      Button('仅本次查看')
-        .fontSize(15)
-        .fontColor(AppTheme.text('#3D4351'))
-        .backgroundColor(AppTheme.background('#E9EDF5'))
-        .borderRadius(22)
-        .height(44)
-        .layoutWeight(1)
-        .onClick(() => { this.close(); })
-      Button('保存为记忆')
-        .fontSize(15)
-        .fontColor(Color.White)
-        .backgroundColor('#4F68FF')
-        .borderRadius(22)
-        .height(44)
-        .layoutWeight(1)
-        .onClick(() => { this.saveToMemory(); })
+    Column({ space: 10 }) {
+      Row({ space: 12 }) {
+        Button('仅本次查看')
+          .fontSize(15)
+          .fontColor(AppTheme.text('#3D4351'))
+          .backgroundColor(AppTheme.background('#E9EDF5'))
+          .borderRadius(22)
+          .height(44)
+          .layoutWeight(1)
+          .onClick(() => { this.close(); })
+        Button('保存为事实')
+          .fontSize(15)
+          .fontColor(Color.White)
+          .backgroundColor('#4F68FF')
+          .borderRadius(22)
+          .height(44)
+          .layoutWeight(1)
+          .onClick(() => { this.saveAll(false); })
+      }
+      .width('92%')
+      if (this.hasTodoSignal()) {
+        Button('创建待办')
+          .fontSize(15)
+          .fontColor('#4F68FF')
+          .backgroundColor('#EAF1FF')
+          .borderRadius(22)
+          .height(44)
+          .width('92%')
+          .onClick(() => { this.saveAll(true); })
+      }
     }
-    .width('92%')
+    .width('100%')
     .padding({ top: 16, bottom: 24 })
   }
 
@@ -332,17 +538,17 @@ struct ShareResultPage {
     Column() {
       if (this.analyzing) {
         this.AnalyzingView()
-      } else if (this.results.length === 0) {
+      } else if (this.items.length === 0) {
         this.ErrorView()
       } else {
-        Text('以下是识别结果，确认后可保存为个人记忆。')
+        Text('以下是识别结果。保存用途由你决定：仅本次查看不会写入记忆。')
           .fontSize(13)
           .fontColor(AppTheme.text('#7B8290'))
           .width('92%')
           .margin({ top: 8 })
-        ForEach(this.results, (item: GalleryAnalysisResult) => {
+        ForEach(this.items, (item: ShareResultItem) => {
           this.ResultCard(item)
-        }, (item: GalleryAnalysisResult) => item.id)
+        }, (item: ShareResultItem) => item.result.id)
         this.ActionBar()
       }
     }
