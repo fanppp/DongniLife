@@ -306,6 +306,26 @@ export class GalleryStorage {
     GalleryStorage.ensureWorkspace(filesDir);
   }
 
+  // 删除单条分析结果（截图分享“仅本次查看”时清理），同步删除缩略图与向量缓存。
+  static deleteResult(filesDir: string, result: GalleryAnalysisResult): void {
+    try {
+      fs.unlinkSync(GalleryStorage.itemPath(filesDir, result));
+    } catch (e) {
+    }
+    try {
+      let embeddingPath = GalleryStorage.embeddingPathById(filesDir, result.date, result.id);
+      if (fs.accessSync(embeddingPath)) { fs.unlinkSync(embeddingPath); }
+    } catch (e) {
+    }
+    try {
+      let thumbnailPath = GalleryStorage.rootDir(filesDir) + '/thumbnails/' + result.id + '.jpg';
+      if (fs.accessSync(thumbnailPath)) { fs.unlinkSync(thumbnailPath); }
+    } catch (e) {
+    }
+    new MemoryChangeJournal(filesDir, new DataManagerStorage()).mark('gallery', result.date);
+    GalleryStorage.rebuildDaily(filesDir, result.date);
+  }
+
   static rebuildDaily(filesDir: string, date: string): void {
     GalleryStorage.ensureWorkspace(filesDir);
     let safeDate = GalleryStorage.safeDate(date);

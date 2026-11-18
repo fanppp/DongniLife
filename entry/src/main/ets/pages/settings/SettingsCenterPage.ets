@@ -541,8 +541,55 @@ export struct SettingsCenterPage {
     }.width('92%').padding(16).backgroundColor(AppTheme.background(Color.White)).borderRadius(18).margin({ top: 12 })
   }
 
+  private userProfileEntrySubtitle(): string {
+    return '姓名、年龄、籍贯、职业等基本信息（选填）';
+  }
+
+  @Builder UserProfileEntryCard() {
+    Row() {
+      Text('资')
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppTheme.text(Color.White))
+        .width(44)
+        .height(44)
+        .textAlign(TextAlign.Center)
+        .backgroundColor(AppTheme.filledBackground('#4F68FF'))
+        .borderRadius(14)
+      Column() {
+        Text('补齐资料')
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.text('#11182F'))
+          .width('100%')
+        Text(this.userProfileEntrySubtitle())
+          .fontSize(12)
+          .fontColor(AppTheme.text('#7B8290'))
+          .width('100%')
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ top: 4 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      .margin({ left: 12, right: 10 })
+      Text('›')
+        .fontSize(28)
+        .fontColor(AppTheme.text('#8A93A3'))
+    }
+    .width('92%')
+    .padding(16)
+    .backgroundColor(AppTheme.background(Color.White))
+    .borderRadius(18)
+    .margin({ top: 12 })
+    .onClick(() => {
+      router.pushUrl({ url: 'pages/settings/UserProfilePage' });
+    })
+  }
+
   @Builder SettingsSectionList() {
     Column() {
+      this.UserProfileEntryCard()
       HuaweiAccountCard({ sessionActive: $huaweiAccountSessionActive })
       this.DebugSwitch()
       Text('设置与服务')

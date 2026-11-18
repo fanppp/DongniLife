@@ -202,6 +202,12 @@ import {
   ProfileShareEnvelope,
   ProfileShareReceivedEvent
 } from '../utils/ProfileKnockShareService';
+import {
+  PENDING_SHARE_IMAGE_REQUEST_KEY,
+  SHARE_MEMORY_SAVE_REQUEST_KEY,
+  ShareImageBridge,
+  ShareImageRequest
+} from '../utils/ShareImageBridge';
 
 // 首页总入口：负责把 ClawMate 业务 UI、本地端侧推理、云端 Planner/Decider、
 // 模型下载/调试工具和 PC 侧 HDC Agent 控制入口串起来。各业务 tab 的展示 UI
@@ -363,6 +369,10 @@ struct Index {
   private appliedPageBackgroundColor: string = '';
   private appliedNavigationBarColor: string = '';
   @StorageProp(DEBUG_ENABLED_STORAGE_KEY) @Watch('onDebugEnabledChanged') private debugEnabled: boolean = false;
+  @StorageProp(PENDING_SHARE_IMAGE_REQUEST_KEY) @Watch('onPendingShareImageChanged')
+  private pendingShareImageRequest: string = '';
+  @StorageLink(SHARE_MEMORY_SAVE_REQUEST_KEY) @Watch('onShareMemorySaveRequested')
+  private shareMemorySaveToken: string = '';
   @StorageProp(HUAWEI_ACCOUNT_SESSION_KEY) @Watch('onAiAccountSessionChanged')
   huaweiAccountSessionActive: boolean = false;
   @State @Watch('onChatAppearanceChanged') chatMode: string = CHAT_MODE_CLOUD_AGENT;
@@ -2359,6 +2369,47 @@ struct Index {
       this.appendCloudLog('一碰分享初始化失败：' + e.message);
     });
     this.startHomeRecommendationDateTimer();
+    this.drainPendingShareImageRequest();
+  }
+
+  // 系统分享图片：冷启动时 AppStorage 里可能已有 pending 请求，延迟到路由就绪后消费。
+  private drainPendingShareImageRequest(): void {
+    setTimeout(() => {
+      let raw = AppStorage.get<string>(PENDING_SHARE_IMAGE_REQUEST_KEY) || '';
+      if (raw.length > 0) { this.openShareResultPage(raw); }
+    }, 300);
+  }
+
+  private onPendingShareImageChanged(): void {
+    if (this.pendingShareImageRequest.length > 0) {
+      this.openShareResultPage(this.pendingShareImageRequest);
+    }
+  }
+
+  private openShareResultPage(raw: string): void {
+    let request = ShareImageBridge.parseRequest(raw);
+    if (request === null) {
+      ShareImageBridge.clearRequest();
+      return;
+    }
+    let shareRequest: ShareImageRequest = request;
+    router.pushUrl({
+      url: 'pages/share/ShareResultPage',
+      params: { uris: shareRequest.uris, token: shareRequest.token }
+    }).catch((e: Error) => {
+      AppLogger.errorCause('Share', 'Open ShareResultPage failed', e);
+      ShareImageBridge.clearRequest();
+    });
+  }
+
+  private onShareMemorySaveRequested(): void {
+    let token = this.shareMemorySaveToken;
+    if (token.length === 0) { return; }
+    AppStorage.setOrCreate(SHARE_MEMORY_SAVE_REQUEST_KEY, '');
+    // 只同步采集来源（含图库导出），不重读日历/邮件。
+    this.refreshDataManager(false, true).catch((e: Error) => {
+      dataManagerWarn('share memory save refresh failed: ' + e.message);
+    });
   }
 
   private openSettingsFromTab(section: SettingsSectionId, origin: MainTabIndex,
