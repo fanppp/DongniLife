@@ -13,3 +13,4 @@
 /.sign
 /build_out.log
 /tools/dep_report.json
+hs_err_pid*.log

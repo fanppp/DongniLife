@@ -1356,26 +1356,24 @@ export struct ChatMessageList {
         LazyForEach(this.messageDataSource, (message: ChatMessageUiModel, index: number) => {
           ListItem() {
             Column() {
-              {
-                ChatMessageRow({
-                  message: message,
-                  messageId: message.id,
-                  role: message.role,
-                  kind: message.kind,
-                  createdAt: message.createdAt,
-                  shouldRenderFull: this.shouldRenderFullMessage(index),
-                  modeLabel: this.modeLabel,
-                  modeMark: this.modeMark,
-                  onToggleTaskTrace: this.onToggleTaskTrace,
-                  onToggleThinking: this.onToggleThinking,
-                  onPreviewDebugImage: this.onPreviewDebugImage,
-                  onPlayVoiceMessage: this.onPlayVoiceMessage,
-                  onReplayVoiceMessage: this.onReplayVoiceMessage,
-                  voiceActiveMessageId: this.voiceActiveMessageId,
-                  voiceStatus: this.voiceStatus,
-                  voiceReplayGloballyBlocked: this.voiceReplayGloballyBlocked()
-                })
-              }
+              ChatMessageRow({
+                message: message,
+                messageId: message.id,
+                role: message.role,
+                kind: message.kind,
+                createdAt: message.createdAt,
+                shouldRenderFull: this.shouldRenderFullMessage(index),
+                modeLabel: this.modeLabel,
+                modeMark: this.modeMark,
+                onToggleTaskTrace: this.onToggleTaskTrace,
+                onToggleThinking: this.onToggleThinking,
+                onPreviewDebugImage: this.onPreviewDebugImage,
+                onPlayVoiceMessage: this.onPlayVoiceMessage,
+                onReplayVoiceMessage: this.onReplayVoiceMessage,
+                voiceActiveMessageId: this.voiceActiveMessageId,
+                voiceStatus: this.voiceStatus,
+                voiceReplayGloballyBlocked: this.voiceReplayGloballyBlocked()
+              })
             }.width('100%').alignItems(HorizontalAlign.Start)
           }
           .selectable(false)
