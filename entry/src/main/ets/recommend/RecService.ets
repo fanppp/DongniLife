@@ -271,11 +271,13 @@ export class RecService {
     let nowMs = this.clock();
     let pool = this.store.loadPool(nowMs);
     let topic = '';
+    let matchedCandidate: RecCandidate | null = null;
     let items: RecPoolItem[] = [];
     for (let i = 0; i < pool.items.length; i++) {
       let item = pool.items[i];
       if (item.candidate.id === poolItemId) {
         topic = item.candidate.topic;
+        matchedCandidate = item.candidate;
         let updated: RecPoolItem = {
           candidate: item.candidate, score: item.score, createdAt: item.createdAt,
           expiresAt: item.expiresAt, state: kind
@@ -290,6 +292,25 @@ export class RecService {
         generated_at: pool.generated_at, scenario_hashes: pool.scenario_hashes, items: items
       }, nowMs);
       await this.store.recordFeedback(topic, poolItemId, kind, nowMs);
+      // 反馈钩子：按 scenarioId 路由（express 在 completed 时消费信号）。
+      if (matchedCandidate !== null) {
+        let scenario = this.findScenarioById(matchedCandidate.scenarioId);
+        if (scenario !== null && scenario.onFeedback !== undefined) {
+          let hook = scenario.onFeedback;
+          try {
+            hook(kind, matchedCandidate);
+          } catch (e) {
+            dataManagerWarn(MODULE + ' onFeedback hook failed: ' + (e as Error).message);
+          }
+        }
+      }
     }
+  }
+
+  private findScenarioById(scenarioId: string): RecScenario | null {
+    for (let i = 0; i < this.scenarios.length; i++) {
+      if (this.scenarios[i].id === scenarioId) { return this.scenarios[i]; }
+    }
+    return null;
   }
 }

@@ -3,6 +3,8 @@ import { parseNumberedEntries } from '../datamanager/DataManagerUtils';
 import { NumberedEntry } from '../datamanager/DataManagerTypes';
 import { ShareInsight } from './ShareInsightService';
 import { GalleryAnalysisResult } from './gallery/GalleryTypes';
+import { RecSignals } from '../recommend/RecSignals';
+import { RecSignal } from '../recommend/RecTypes';
 
 // 分享确认内容写入个人记忆（PRD 8.5 步骤 8）：
 // 以编号条目追加到 daily-log 的分享命名空间文件，标记 daily 变更，
@@ -31,7 +33,31 @@ export class ShareMemoryWriter {
       lines.map((text: string, index: number): string =>
         (index + 1).toString() + '. ' + text.replace(/\n+/g, ' ') + '\n').join('\n');
     storage.writeTextAtomic(path, content);
+    // P2 快递取件：识别到 pickup 信号则落一条 express 信号，供推荐管线触发（设计稿 §7.2）。
+    ShareMemoryWriter.maybeWriteExpressSignal(filesDir, result, insight, storage);
     return relativePath;
+  }
+
+  // 快递取件信号：todo.type==='pickup' 或 structured.order 存在时写入 RecSignals。
+  // place/order/time 是端侧原文，只进信号文件与推荐池（UI 展示），绝不外发模型。
+  private static maybeWriteExpressSignal(filesDir: string, result: GalleryAnalysisResult,
+    insight: ShareInsight, storage: DataManagerStorage): void {
+    let isPickup = insight.todo !== null && insight.todo.type === 'pickup';
+    let hasOrder = insight.structured.order.length > 0;
+    if (!isPickup && !hasOrder) { return; }
+    try {
+      let signal: RecSignal = {
+        id: result.id.length > 0 ? result.id : ('express-' + Date.now().toString()),
+        kind: 'express',
+        place: insight.structured.place,
+        order: insight.structured.order,
+        time: insight.structured.time,
+        detectedAt: new Date().toISOString()
+      };
+      new RecSignals(filesDir, storage).add(signal);
+    } catch (e) {
+      // 信号写入失败不影响记忆保存主流程。
+    }
   }
 
   private static buildEntryText(result: GalleryAnalysisResult, insight: ShareInsight, asTodo: boolean): string {

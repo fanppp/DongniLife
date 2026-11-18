@@ -1,4 +1,4 @@
-import { RecCandidate, RecContext, RecEvidence } from './RecTypes';
+import { RecCandidate, RecContext, RecEvidence, RecSignal } from './RecTypes';
 
 // 证据协议（设计稿 §5/§7.1）。ID 型 ref：meal-<memoryId> / event-<eventId> / profile-<domainKey>。
 // 新写解析器（不复用 HomeTaskSuggestion 的位置型 resolveSuggestionEvidence）。
@@ -7,6 +7,7 @@ import { RecCandidate, RecContext, RecEvidence } from './RecTypes';
 export const REC_EVIDENCE_MEAL_PREFIX: string = 'meal-';
 export const REC_EVIDENCE_EVENT_PREFIX: string = 'event-';
 export const REC_EVIDENCE_PROFILE_PREFIX: string = 'profile-';
+export const REC_EVIDENCE_SIGNAL_PREFIX: string = 'signal-';
 
 /** 构造当前上下文的证据白名单：所有合法 ref → 人话 label。 */
 export function recBuildEvidenceWhitelist(ctx: RecContext): Record<string, string> {
@@ -18,6 +19,11 @@ export function recBuildEvidenceWhitelist(ctx: RecContext): Record<string, strin
   for (let i = 0; i < ctx.eatEvents.length; i++) {
     let event = ctx.eatEvents[i];
     whitelist[REC_EVIDENCE_EVENT_PREFIX + event.eventId] = event.date + ' ' + event.summary;
+  }
+  for (let i = 0; i < ctx.signals.length; i++) {
+    let signal = ctx.signals[i];
+    let label = signal.kind === 'express' ? '你分享的快递截图' : '你的记录';
+    whitelist[REC_EVIDENCE_SIGNAL_PREFIX + signal.id] = label;
   }
   // 画像作为整体一个 ref（domainKey 固定 'diet'）
   whitelist[REC_EVIDENCE_PROFILE_PREFIX + 'diet'] = '你的饮食画像';

@@ -20,6 +20,7 @@ import {
   RecFeedbackDocument,
   RecPoolItem,
   RecScenarioDeps,
+  RecSignal,
   RecScoreQuestion,
   RecTrigger,
   REC_DECISION_KIND_SCORE,
@@ -260,6 +261,7 @@ function mealDeps(meals: SubAgentMemoryEntry[], now: Date): RecScenarioDeps {
     filesDir: '',
     readHealthMemory: (): SubAgentMemoryEntry[] => meals,
     queryEatEvents: (days: number, limit: number): RecEventSummary[] => [],
+    readSignals: (): RecSignal[] => [],
     profileLines: (): string[] => ['口味清淡'],
     locationLabel: (): string => '',
     now: (): Date => now
@@ -373,6 +375,7 @@ function sampleContext(): RecContext {
     profileLines: ['口味清淡'],
     meals: [{ id: 'm1', text: '午餐吃了沙拉', createdAt: new Date(2026, 10, 18, 12, 0).toISOString(), slotGuess: REC_SLOT_LUNCH }],
     eatEvents: [mapEatEventToSummary('e1', '2026-11-17', '昨天吃了轻食', ['eat'], ['轻食'])],
+    signals: [],
     locationLabel: '',
     contextHash: 'hash-sample'
   };
@@ -387,6 +390,7 @@ function sampleContextWithSensitive(): RecContext {
     profileLines: ['姓名张三丰', '家住福田区某某路', '有高血压病史'],
     meals: [{ id: 'm1', text: '午餐在114.057,22.543附近吃了沙拉', createdAt: new Date(2026, 10, 18, 12, 0).toISOString(), slotGuess: REC_SLOT_LUNCH }],
     eatEvents: [mapEatEventToSummary('e1', '2026-11-17', '张三丰昨天在福田区吃了轻食', ['eat'], ['轻食'])],
+    signals: [],
     locationLabel: '',
     contextHash: 'hash-sensitive'
   };

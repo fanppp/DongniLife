@@ -438,12 +438,23 @@ HomeRecommendationLayout 风格，反馈按钮三态（有用/不感兴趣/完�
 - 池项 `state` 只存当前展示状态，累计历史以 feedback.json 为准；
 - 下次排序读 feedback.json：冷却中 topic 跳过，高 useful topic 提权。
 
-### 7.2 P2 快递取件（express）——纲要
+### 7.2 P2 快递取件（express）——已实现（2026-11-18）
 
-触发：`ShareInsightService` 分类出快递单/取件码（含驿站名/取件码字段）→ `express_detected`；
-叠加 `time_window`(下班时段) 与 P3 `location_fence`(到家围栏)。生成：取件提醒 + 顺路建议。
-**需数据源适配**：扩展 ShareInsightService 分类结果（改既有文件，列 C4）——印证"新增场景
-非零框架改动，需注册 + 数据源适配"。
+实际落地与纲要的差异（如实记录）：
+- **无需改 ShareInsightService**：勘察发现其 todo.type 词表已含 `pickup`，structured 已提取
+  place/order/time——分类能力现成。C4 实际改动点为 `ShareMemoryWriter.save`（保存记忆时
+  若 `todo.type==='pickup'` 或 structured.order 非空，落一条 RecSignal 到
+  `recommend/signals/express.json`，文件持久化防 App 重启丢信号，TTL 3 天惰性清理）。
+- 触发接线：①分享保存 → 现有 AppStorage 信箱（SHARE_MEMORY_SAVE_REQUEST_KEY）→ Index
+  `triggerExpressRecommendation()`；②首页可见 refreshMomentRecommendations 也发
+  express_detected（幂等键含信号 id 集合，重复触发复用）。
+- `ExpressScenario` 实现 RecScenario 接口注册进 RecService——**验证了扩展点**：meal 框架
+  代码零改动。接口新增可选 `onFeedback` 钩子：completed 反馈时消费对应信号（一次性语义）。
+- 候选：每信号一条「取快递」提醒，desc 含驿站+取件码原文（端侧产物仅展示/落池）；
+  证据 ref = `signal-<id>`（RecEvidence 白名单已扩展 signal- 前缀）。P2 不调 LLM。
+- 评测（ExpressEvalCases，node harness 实跑全过）：信号存储 add/更新/consume/TTL；
+  端到端触发→池内推荐含驿站/取件码→证据 ref 正确→SafeContext 无原文泄露→幂等复用；
+  completed → 信号被消费。
 
 ### 7.3 P3 行程位置（trip）——纲要
 
@@ -495,7 +506,7 @@ contextHash、**RecSafeContext 的字段白名单摘要**（各标签数组长�
   SafeContext JSON）、**外发 payload 隔离断言**（Jev decide 的 state 与 LLM 请求体
   不含任何 RecCandidate 的 title/desc/reason 原文，仅含 RecSafeContext 字段）、
   Jev→Rule 回退；③真机走查：记一餐→饭点首页出推荐→点反馈→池与 feedback 变化 |
-| P2 | express 场景 + ShareInsightService 触发扩展 | 快递截图→池内出现取件提醒 |
+| P2 | express 场景 + ShareMemoryWriter 信号落盘 + Index 触发（**已完成**） | 评测实跑全过；装机走查待设备 |
 | P3 | LOCATION 权限 + LocationLabel 实现 + trip 场景 + 高德 regeocode/around | 围栏/目的地城市触发真机实测 |
 | P4 | 桌面卡片呈现（FormExtensionAbility） | 卡片读池渲染 + 反馈回写实测 |
 | **独立项** | 真实 Jev 联调 | 网络可达 + 配置 key 后，JevClient 真实 score 精排，超时回退 Rule 实测（不阻塞 P1-P4） |
@@ -507,7 +518,7 @@ contextHash、**RecSafeContext 的字段白名单摘要**（各标签数组长�
 | C1 | `pages/home/HomePage.ets` | 新增「此刻推荐」section + 数据源接线 | P1 |
 | C2 | `pages/Index.ets` | RecService 初始化（filesDir/facade/registry/config 注入）+ 首页可见时触发 time_window/meal_logged 检查 | P1 |
 | C3 | —（无需改） | eat 域查询用现成 `DataManagerFacade.queryIndexedEvents(QueryOptions)`，无需新增方法 | — |
-| C4 | `utils/ShareInsightService.ets` | 快递单分类结果 → express_detected 触发 | P2 |
+| C4 | `utils/ShareMemoryWriter.ets`（实际，非 ShareInsightService） | pickup/order 信号落 RecSignals | P2 已完成 |
 | C5 | `module.json5` + 权限申请流程 | LOCATION 权限 | P3 |
 | C6 | `utils/AmapPoiSearch.ets` | 扩展 regeocode + place/around | P3 |
 | C7 | FormExtensionAbility + form_config | 桌面卡片 | P4 |

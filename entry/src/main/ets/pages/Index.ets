@@ -171,11 +171,15 @@ import { SubAgentMemoryEntry } from '../agents/SubAgentMemory';
 import { AgentsPage } from './agents/AgentsPage';
 import { RecService } from '../recommend/RecService';
 import { MealScenario, MEAL_SCENARIO_ID, mapEatEventToSummary } from '../recommend/meal/MealScenario';
+import { ExpressScenario, EXPRESS_SCENARIO_ID } from '../recommend/express/ExpressScenario';
+import { RecSignals } from '../recommend/RecSignals';
 import {
   RecPoolItem,
   RecScenarioDeps,
   RecEventSummary,
+  RecSignal,
   RecTrigger,
+  REC_TRIGGER_EXPRESS_DETECTED,
   REC_TRIGGER_MEAL_LOGGED,
   REC_TRIGGER_TIME_WINDOW
 } from '../recommend/RecTypes';
@@ -1750,7 +1754,8 @@ struct Index {
     this.recService = new RecService(this.subAgentStorage, this.filesDir,
       (scenarioId: string): RecScenarioDeps => this.buildRecScenarioDeps(scenarioId));
     this.recService.register(new MealScenario(this.subAgentStorage));
-    dataManagerInfo('initRecService done');
+    this.recService.register(new ExpressScenario(this.subAgentStorage, (): string => this.filesDir));
+    dataManagerInfo('initRecService done: scenarios=meal,express');
   }
 
   // P1 画像白名单字段（设计稿 §6.1/§7.1：仅饮食相关字段参与推荐上下文）
@@ -1815,6 +1820,9 @@ struct Index {
           return [];
         }
       },
+      readSignals: (): RecSignal[] => {
+        return new RecSignals(this.filesDir, this.subAgentStorage).load(Date.now());
+      },
       profileLines: (): string[] => this.recProfileLines(),
       locationLabel: (): string => recLocationLabelP1(),
       now: (): Date => new Date()
@@ -1839,6 +1847,8 @@ struct Index {
       if (recIsMealSlot(recTimeSlotOf(now))) {
         triggers.push({ kind: REC_TRIGGER_TIME_WINDOW, scenarioId: MEAL_SCENARIO_ID, firedAt: nowIso, payload: '' });
       }
+      // express_detected：始终发（信号文件有未消费快递信号则出推荐；无信号时场景候选为空，幂等）
+      triggers.push({ kind: REC_TRIGGER_EXPRESS_DETECTED, scenarioId: EXPRESS_SCENARIO_ID, firedAt: nowIso, payload: '' });
       for (let i = 0; i < triggers.length; i++) {
         await service.onTrigger(triggers[i]);
       }
@@ -2636,6 +2646,26 @@ struct Index {
     // 只同步采集来源（含图库导出），不重读日历/邮件。
     this.refreshDataManager(false, true).catch((e: Error) => {
       dataManagerWarn('share memory save refresh failed: ' + e.message);
+    });
+    // P2：分享链路可能落了快递信号，触发 express 推荐（设计稿 §7.2）。
+    this.triggerExpressRecommendation();
+  }
+
+  private triggerExpressRecommendation(): void {
+    let service = this.recService;
+    if (service === null) { return; }
+    let trigger: RecTrigger = {
+      kind: REC_TRIGGER_EXPRESS_DETECTED,
+      scenarioId: EXPRESS_SCENARIO_ID,
+      firedAt: new Date().toISOString(),
+      payload: ''
+    };
+    // ArkTS 闭包内不收窄联合类型，用显式非空局部常量。
+    let svc: RecService = service;
+    svc.onTrigger(trigger).then((): void => {
+      this.momentRecommendations = svc.poolItems();
+    }).catch((e: Error): void => {
+      AppLogger.warnCause('RecService', 'express trigger failed', e);
     });
   }
 

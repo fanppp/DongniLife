@@ -16,6 +16,7 @@ export interface RecTrigger {
 
 export const REC_TRIGGER_MEAL_LOGGED: string = 'meal_logged';
 export const REC_TRIGGER_TIME_WINDOW: string = 'time_window';
+export const REC_TRIGGER_EXPRESS_DETECTED: string = 'express_detected';
 export const REC_TRIGGER_MANUAL_REFRESH: string = 'manual_refresh';
 
 // —— 端侧上下文（含原文，仅端侧可见，永不外发） ——
@@ -25,6 +26,16 @@ export interface RecMealEntry {
   text: string;
   createdAt: string;
   slotGuess: string; // 端侧按 createdAt 时刻猜的餐段
+}
+
+// 外部信号（P2 快递：分享链路识别出的取件信号）
+export interface RecSignal {
+  id: string;         // 稳定 id（分享结果 id），幂等/证据 ref 用
+  kind: string;       // 'express'
+  place: string;      // 驿站/地点（端侧原文，只进池与 UI，不外发）
+  order: string;      // 取件码/订单号（同上）
+  time: string;       // 截图中的时间提示
+  detectedAt: string; // ISO
 }
 
 // IndexedEvent 映射后的命名结构（禁隐式类型转换）
@@ -44,6 +55,7 @@ export interface RecContext {
   profileLines: string[];   // 画像饮食相关行（原文，端侧）
   meals: RecMealEntry[];    // health memory 解析出的餐食（最近 N 条）
   eatEvents: RecEventSummary[];
+  signals: RecSignal[];     // 外部信号（meal 场景恒为空；express 场景取件信号）
   locationLabel: string;    // P1 恒 ''；脱敏语义标签，绝无原始坐标
   // 装配阶段预计算（§7.1）：本餐段 meal ID 集合 + 装配进来的 eat 候选事件 ID 全集
   //   + 白名单画像 key/value hash。只含装配即确定的信号，不依赖候选生成，无循环。
@@ -217,6 +229,7 @@ export interface RecScenarioDeps {
   filesDir: string;
   readHealthMemory: () => SubAgentMemoryEntry[];
   queryEatEvents: (days: number, limit: number) => RecEventSummary[];
+  readSignals: () => RecSignal[];   // 外部信号（express 用；meal 场景忽略）
   profileLines: () => string[];
   locationLabel: () => string;
   now: () => Date;
@@ -234,6 +247,9 @@ export interface RecScenario {
   llmPrompt(safe: RecSafeContext): string | null;
   // 候选过期时间
   expiresAt(ctx: RecContext, candidate: RecCandidate): string;
+  // 可选反馈钩子：RecService.recordFeedback 落池状态后按 scenarioId 路由调用。
+  // express 用它在 completed 时消费信号（一次性信号语义）。
+  onFeedback?: (kind: string, candidate: RecCandidate) => void;
 }
 
 // —— LLM 生成响应（命名 interface，禁止 as 后直接取字段） ——

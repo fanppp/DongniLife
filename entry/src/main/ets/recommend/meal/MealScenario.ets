@@ -82,6 +82,7 @@ export class MealScenario implements RecScenario {
       profileLines: profileLines,
       meals: meals,
       eatEvents: eatEvents,
+      signals: [],
       locationLabel: locationLabel,
       contextHash: contextHash
     };
