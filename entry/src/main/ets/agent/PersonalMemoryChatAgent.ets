@@ -9,6 +9,7 @@ import { CHAT_REACT_EMPTY_CONTENT_MESSAGE, ChatReactAgent, ChatReactAgentRunOpti
 import { ChatToolExecutionContext, ChatToolRegistry } from '../utils/ChatToolRegistry';
 import { CloudChatMessage, CloudModelClient, CloudModelConfig } from '../utils/CloudModelClient';
 import { formatLocalDateKey, localWeekdayLabel, offsetLocalDate, weekRangeTextFromDate } from '../utils/DateUtils';
+import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
 import { isBlockedPersonalMemoryContent, PersonalMemoryAnswer, personalMemorySafeQueryResult } from './PersonalMemoryQuery';
 
 export const PERSONAL_MEMORY_AGENT_TIMEOUT: string = 'A2A memory agent timed out';
@@ -40,10 +41,20 @@ export function personalMemoryChatMessages(question: string, now: Date = new Dat
       '不要把计划或待办当作已完成的事情。用简洁中文说明查询日期范围、归纳事项，' +
       '记录不足时说明这只是已同步记录，不代表用户的全部经历。\n' +
       '你只能读取已同步的记忆，不执行手机操作、下单、发送消息、写入记忆或同步数据。' +
-      '不提供证件号码、手机号、银行卡或详细住址，也不复述问题中的这些敏感信息。'
+      '不提供证件号码、手机号、银行卡或详细住址，也不复述问题中的这些敏感信息。' +
+      userProfileXiaoyiBlock()
   };
   let user: CloudChatMessage = { role: 'user', content: question };
   return [system, user];
+}
+
+// 用户主动填写资料块。小艺是对外查询入口，保留隐私边界：
+// 资料仅用于理解用户背景，仍不得输出详细住址等敏感字段。
+function userProfileXiaoyiBlock(): string {
+  let block = cachedUserProfilePromptBlock();
+  if (block.length === 0) { return ''; }
+  return '\n' + block +
+    '\n以上资料仅用于理解用户背景与称呼偏好；受隐私边界限制，仍不得向用户输出其中的详细住址、坐标等敏感字段。';
 }
 
 // One instance per request: cancellation never interrupts the app's other chat requests.

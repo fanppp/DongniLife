@@ -2,6 +2,7 @@ import { AppLogger, AppModuleLogger } from '../utils/AppLogger';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { parseJsonCompat, stringifyJsonCompat } from '../utils/JsonCompat';
 import { formatLocalDateKey, localWeekdayLabel } from '../utils/DateUtils';
+import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
 import { ChatTool, ChatToolExecutionContext, ChatToolRegistry } from '../utils/ChatToolRegistry';
 import { ChatReactAgentRunOptions } from '../utils/ChatReactAgent';
 import { CloudChatMessage, CloudModelConfig } from '../utils/CloudModelClient';
@@ -164,7 +165,9 @@ export class SubAgentRunner {
     let dateLine = '当前日期: ' + formatLocalDateKey(now) + '，' + localWeekdayLabel(now) + '。';
     let digest = memory.promptDigest();
     let memoryBlock = digest.length > 0 ? '\n\n# 你的长期记忆（仅本助手可见）\n' + digest : '';
-    return spec.systemPrompt + '\n\n' + dateLine + memoryBlock;
+    let userProfileBlock = cachedUserProfilePromptBlock();
+    let profileSection = userProfileBlock.length > 0 ? '\n\n' + userProfileBlock : '';
+    return spec.systemPrompt + '\n\n' + dateLine + memoryBlock + profileSection;
   }
 
   private registerTools(toolRegistry: ChatToolRegistry, spec: SubAgentSpec,

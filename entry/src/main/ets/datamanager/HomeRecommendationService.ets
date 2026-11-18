@@ -3,6 +3,7 @@ import { DataManagerStorage } from './DataManagerStorage';
 import { DataPipelineModelClient } from './DataPipelineModelClient';
 import { IndexService } from './IndexService';
 import { dataManagerError, dataManagerInfo } from './DataManagerLog';
+import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
 import { chatAttributionFingerprint, chatHasKnownActionOwners, chatOtherOwnerNames, chatOtherSubjectNames,
   chatPersonTitle, isChatCollectionEvent } from './ChatCollectionContext';
 import {
@@ -297,7 +298,9 @@ export class HomeRecommendationService {
       'home_recommendations_todo',
       context.today,
       modelConfig.enabled ? 'model' : 'disabled',
-      modelConfig.enabled ? modelConfig.baseUrl : ''
+      modelConfig.enabled ? modelConfig.baseUrl : '',
+      // 用户资料变化（如新增家/工作地址）需触发推荐重建。
+      cachedUserProfilePromptBlock()
     ];
     context.plannerEvents.forEach((event: HomeRecommendationPlannerEvent) => {
       let actor = context.events[event.event_id]?.chat_attribution;

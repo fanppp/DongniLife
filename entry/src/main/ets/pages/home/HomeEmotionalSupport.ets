@@ -1,5 +1,6 @@
 import { IndexedEvent } from '../../datamanager/DataManagerTypes';
 import { CloudChatMessage } from '../../utils/CloudModelClient';
+import { cachedUserProfilePromptBlock } from '../../utils/UserProfilePrompt';
 import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
 import { chatAttributionFingerprint, chatPersonTitle, chatSubjectKinds, verifiedChatPersonName } from '../../datamanager/ChatCollectionContext';
 
@@ -357,6 +358,14 @@ export function parseHomeComfortConcerns(rawText: string, batchId: string,
   return result;
 }
 
+// 用户资料块（情感陪伴场景的措辞约束：只作背景，不主动罗列）。
+function userProfileComfortBlock(): string {
+  let block = cachedUserProfilePromptBlock();
+  if (block.length === 0) { return ''; }
+  return '\n' + block +
+    '\n以上资料仅作称呼与背景参考，不要主动向用户复述或罗列这些字段。';
+}
+
 export function buildHomeComfortChatMessages(concern: HomeComfortConcern, history: HomeComfortChatMessage[],
   events: IndexedEvent[], currentDate: string): CloudChatMessage[] {
   let selected: HomeComfortSelectedConcernPromptItem = {
@@ -383,6 +392,7 @@ export function buildHomeComfortChatMessages(concern: HomeComfortConcern, histor
     '\n不要做心理、精神或身体疾病诊断，不要替代医生或心理咨询师，不要给药物建议。' +
     '\n如果用户表达立即自伤、自杀或伤害他人的意图，优先鼓励其远离危险物品、联系身边可信赖的人，并立即联系当地紧急服务或危机援助渠道。' +
     '\n每次回复使用自然中文，通常 1 至 3 个短段，先回应用户刚说的内容，再问至多一个问题。不要输出思考过程，不要使用 Markdown。' +
+    userProfileComfortBlock() +
     '\n背景上下文：\n' + stringifyJsonCompat(context as Object, 2);
   let messages: CloudChatMessage[] = [];
   let systemMessage: CloudChatMessage = {

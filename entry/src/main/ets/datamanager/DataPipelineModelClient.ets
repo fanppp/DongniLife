@@ -55,6 +55,7 @@ import {
 import { dataManagerError, dataManagerInfo } from './DataManagerLog';
 import { memorySceneLabel, PERSONAL_INFO_MEMORY_SCENE_ID } from '../utils/WorkflowSceneConfig';
 import { stringifyJsonCompat } from '../utils/JsonCompat';
+import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
 import { ChatCollectionBatch, ChatCollectionEntry, ChatEventContext } from './DataManagerTypes';
 import { ChatCollectionContextIndex, chatBatchesForEvents, chatHasKnownActionOwners, chatOnlySelfActionOwners,
   chatAttributionValidationError, isChatCollectionEvent, normalizeChatAttribution } from './ChatCollectionContext';
@@ -1233,7 +1234,13 @@ export class DataPipelineModelClient implements ProfileBlockModel {
       events: promptEvents
     };
     dataManagerInfo(`Home recommendation planner request: events=${events.length}, currentDate=${currentDate}`);
-    let payload = await this.callJson(config, 'home.recommendation', HOME_RECOMMENDATION_SYSTEM_PROMPT,
+    let profileBlock = cachedUserProfilePromptBlock();
+    let systemPrompt = HOME_RECOMMENDATION_SYSTEM_PROMPT;
+    if (profileBlock.length > 0) {
+      systemPrompt += '\n\n' + profileBlock +
+        '\n用户的家/工作地址等位置信息可用于判断推荐与通勤、用餐、地点的相关性，但不得在卡片文案中直接写出用户的详细住址或坐标。';
+    }
+    let payload = await this.callJson(config, 'home.recommendation', systemPrompt,
       stringifyJsonCompat(promptPayload as Object, 2));
     return this.normalizeHomeRecommendations(payload);
   }
