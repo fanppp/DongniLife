@@ -1,0 +1,110 @@
+import { AppModuleLogger } from '../utils/AppLogger';
+import { ChatTool } from '../utils/ChatToolRegistry';
+import { SubAgentSandbox } from './SubAgentSandbox';
+import { SubAgentMemory, SubAgentMemoryEntry } from './SubAgentMemory';
+import { SubAgentAudit } from './SubAgentAudit';
+
+// 子 Agent 框架全部命名类型（设计稿 docs/SubAgentsDesign.md §4）。
+// ArkTS 严格模式：不用索引签名、不用匿名对象字面量、JSON 解析先落命名 interface。
+
+// —— 审计 ——
+export interface SubAgentToolCallRecord {
+  toolName: string;
+  argumentsText: string;
+  success: boolean;
+  terminal: boolean;
+  contentPreview: string;
+}
+
+export interface SubAgentAuditEvent {
+  seq: number;
+  at: string;
+  kind: string; // 'trace' | 'tool' | 'error'
+  payload: string;
+}
+
+export interface SubAgentAuditRecord {
+  runId: string;
+  agentId: string;
+  startedAt: string;
+  finishedAt: string;
+  userMessage: string;
+  systemPromptSha256: string;
+  model: string;
+  registeredTools: string[];
+  iterations: number;
+  toolCallCount: number;
+  toolCalls: SubAgentToolCallRecord[];
+  reachedLimit: boolean;
+  finishReason: string; // 'running' | 'stop' | 'tool_terminal' | 'limit' | 'error'
+  content: string;
+  memoryEntryCount: number;
+  toolCallsComplete: boolean;
+}
+
+// ChatToolRegistry.errorResult 的固定错误载荷形态，用于 success 判定（设计稿 §7b 步骤7）。
+export interface SubAgentToolResultProbe {
+  ok?: boolean;
+  error?: string;
+}
+
+// —— 运行环境 / 定义 / 结果 ——
+export interface SubAgentToolEnv {
+  sandbox: SubAgentSandbox;
+  memory: SubAgentMemory;
+  audit: SubAgentAudit;
+  log: AppModuleLogger;
+}
+
+export interface SubAgentSpec {
+  id: string; // 仅 [a-z0-9-]，也是沙箱目录名
+  displayName: string;
+  systemPrompt: string;
+  maxIterations: number;
+  maxTokens: number;
+  enableThinking: boolean;
+  createTools: (env: SubAgentToolEnv) => ChatTool[];
+}
+
+export interface SubAgentRunResult {
+  runId: string;
+  agentId: string;
+  content: string;
+  iterations: number;
+  toolCallCount: number;
+  reachedLimit: boolean;
+  finishReason: string;
+  auditPersisted: boolean;
+}
+
+// —— 评测 ——
+export interface SubAgentScriptToolCall {
+  name: string;
+  argumentsText: string;
+}
+
+export interface SubAgentScriptStep {
+  content: string;
+  toolCalls: SubAgentScriptToolCall[]; // 空数组 = 终止循环
+}
+
+export interface SubAgentEvalCase {
+  name: string;
+  userMessage: string;
+  script: SubAgentScriptStep[];
+  expectContentContains: string[];
+  expectToolsUsed: string[];
+  forbidToolsUsed: string[];
+}
+
+export interface SubAgentEvalFailure {
+  caseName: string;
+  reason: string;
+}
+
+export interface SubAgentEvalReport {
+  agentId: string;
+  passed: number;
+  failed: number;
+  failures: SubAgentEvalFailure[];
+}
