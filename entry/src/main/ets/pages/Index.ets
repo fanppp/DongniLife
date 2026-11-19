@@ -158,15 +158,18 @@ import {
 import { createQueryEventsTool } from '../datamanager/DataManagerQueryEventsTool';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { SubAgentRegistry } from '../agents/SubAgentRegistry';
-import { createAskSubAgentTool } from '../agents/SubAgentHostTool';
+import { createAskSubAgentTool, buildSubAgentRoutingPromptBlock } from '../agents/SubAgentHostTool';
 import { createHealthAgentSpec } from '../agents/health/HealthAgentSpec';
 import { createTravelAgentSpec } from '../agents/travel/TravelAgentSpec';
 import {
   SubAgentAuditRecord,
   SubAgentAuditSummary,
+  SubAgentChatTurn,
   SubAgentDetail,
   SubAgentOverview
 } from '../agents/SubAgentTypes';
+import { SubAgentRunner } from '../agents/SubAgentRunner';
+import { ReactLoop, SubAgentLoop } from '../agents/SubAgentLoop';
 import { SubAgentMemoryEntry } from '../agents/SubAgentMemory';
 import { AgentsPage } from './agents/AgentsPage';
 import { RecService } from '../recommend/RecService';
@@ -508,6 +511,9 @@ struct Index {
   private dataManagerFacade: DataManagerFacade | null = null;
   private subAgentStorage: DataManagerStorage = new DataManagerStorage();
   private subAgentRegistry: SubAgentRegistry | null = null;
+  // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），
+  // 供 runOptions.imageDataUrls 透传给工具（ask_sub_agent 转发给子 Agent）。
+  private pendingChatImageDataUrls: string[] = [];
   @State subAgentOverviews: SubAgentOverview[] = [];
   private recService: RecService | null = null;
   @State momentRecommendations: RecPoolItem[] = [];
@@ -1629,6 +1635,7 @@ struct Index {
   // 当前请求的图片只注入最后一条用户消息，历史图片仍按纯文本摘要/上下文处理，避免上下文膨胀。
   private async attachCurrentImagesToCloudContext(messages: CloudChatMessage[],
     currentUserMessage: ChatMessage): Promise<CloudChatMessage[]> {
+    this.pendingChatImageDataUrls = [];
     let imagePaths = chatMessageImagePaths(currentUserMessage);
     if (!hasChatImageAttachments(imagePaths)) {
       return messages;
@@ -1637,6 +1644,7 @@ struct Index {
     for (let i = 0; i < imagePaths.length; i++) {
       imageDataUrls.push(await this.imageUriToJpegDataUrl(imagePaths[i]));
     }
+    this.pendingChatImageDataUrls = imageDataUrls;
     let targetIndex = messages.length - 1;
     if (targetIndex < 0) {
       return messages;
@@ -2030,6 +2038,33 @@ struct Index {
     };
   }
 
+  /**
+   * 子智能体聊天（AgentsPage sendChat 回调）：把页内对话历史转成模型消息，
+   * 经 SubAgentRunner 跑一轮——循环本体与主聊天同一套 ChatReactAgent（ReactLoop 端口），
+   * 沙箱/记忆/审计照常生效。
+   */
+  private async sendSubAgentChat(agentId: string, history: SubAgentChatTurn[], text: string): Promise<string> {
+    let registry = this.subAgentRegistry;
+    if (registry === null || registry.get(agentId) === null) {
+      throw new Error('子智能体未注册：' + agentId);
+    }
+    if (this.filesDir.length === 0) {
+      throw new Error('存储目录未就绪。');
+    }
+    if (!this.isCloudConfigReady()) {
+      throw new Error('请先在设置中配置模型服务。');
+    }
+    let historyMessages: CloudChatMessage[] = [];
+    for (let i = 0; i < history.length; i++) {
+      historyMessages.push({ role: history[i].role, content: history[i].text });
+    }
+    let runner = new SubAgentRunner(registry,
+      (toolRegistry: ChatToolRegistry): SubAgentLoop => new ReactLoop(this.cloudClient, toolRegistry),
+      this.subAgentStorage);
+    let result = await runner.run(agentId, text, this.getCloudConfig(), this.filesDir, historyMessages);
+    return result.content;
+  }
+
   private reloadDataManagerViewModels(): void {
     this.reloadCollectionSourceSyncReadiness();
     if (this.dataManagerFacade === null) {
@@ -2052,6 +2087,12 @@ struct Index {
     let content = roleBlock + '\n\n' + timeBlock +
       '\n\n只传当前任务必要资料，不发送无关个人记忆。' +
       '回答基于已有资料时说明信息来源或不确定性；资料缺失时主动询问用户是否补充。';
+    if (this.subAgentRegistry !== null) {
+      let routingBlock = buildSubAgentRoutingPromptBlock(this.subAgentRegistry);
+      if (routingBlock.length > 0) {
+        content += '\n\n' + routingBlock;
+      }
+    }
     if (profileBlock.length > 0) {
       content += '\n\n' + profileBlock;
     }
@@ -3641,6 +3682,7 @@ struct Index {
         filesDir: this.filesDir,
         sessionId: chatSessionId,
         userMessage: task,
+        imageDataUrls: this.pendingChatImageDataUrls,
         beforeIteration: async (): Promise<void> => {
           if (this.cloudChatCancelRequested) { throw new Error('已取消本次回复。'); }
         },
@@ -4224,7 +4266,10 @@ struct Index {
       AgentsPage({
         overviews: this.subAgentOverviews,
         navigationBottomInset: this.mainTabBottomInset(),
-        loadDetail: (agentId: string): SubAgentDetail => { return this.loadSubAgentDetail(agentId); }
+        loadDetail: (agentId: string): SubAgentDetail => { return this.loadSubAgentDetail(agentId); },
+        sendChat: (agentId: string, history: SubAgentChatTurn[], text: string): Promise<string> => {
+          return this.sendSubAgentChat(agentId, history, text);
+        }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
     .tabBar(this.tabBarStyle(MainTabIndex.Agents))

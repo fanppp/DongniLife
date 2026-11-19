@@ -105,6 +105,13 @@ export interface SubAgentRunResult {
   auditPersisted: boolean;
 }
 
+// 子 Agent 聊天页的一轮消息（role: 'user' | 'assistant'），仅内存态；
+// 任务级持久化仍由审计流水承担。
+export interface SubAgentChatTurn {
+  role: string;
+  text: string;
+}
+
 // —— 评测 ——
 export interface SubAgentScriptToolCall {
   name: string;

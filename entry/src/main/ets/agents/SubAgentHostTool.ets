@@ -55,6 +55,27 @@ export function buildAskSubAgentToolDescription(registry: SubAgentRegistry): str
     'task 参数传用户的原始诉求（可补充必要上下文），不要传你自己的猜测。';
 }
 
+/**
+ * 主聊天 system prompt 的路由指引块（registry 驱动，新增子 Agent 自动生效）。
+ * 没有子 Agent 注册时返回空串。
+ */
+export function buildSubAgentRoutingPromptBlock(registry: SubAgentRegistry): string {
+  let specs = registry.list();
+  if (specs.length === 0) {
+    return '';
+  }
+  let lines: string[] = [];
+  for (let i = 0; i < specs.length; i++) {
+    lines.push('- ' + specs[i].displayName + '（id=' + specs[i].id + '）：' + specs[i].description);
+  }
+  return '# 子智能体路由\nApp 内置了以下专职子智能体，用 ask_sub_agent 工具转交任务：\n' +
+    lines.join('\n') + '\n' +
+    '路由规则：用户消息（包括图片内容）落在某个子智能体领域时，优先转交给它执行，不要自己直接回答该领域的问题。' +
+    '典型场景：用户发食物/餐食照片或说吃了什么 → 转交健康助手记录并分析；用户讨论旅行计划或行程 → 转交旅游助手。' +
+    '用户消息带图片时图片会自动随转交送达，task 里说明用户诉求即可。' +
+    '转交后把子智能体的回答整理后呈现给用户；子智能体失败时如实告知并给出你能提供的帮助。';
+}
+
 export function createAskSubAgentTool(registry: SubAgentRegistry, client: CloudModelClient,
   configProvider: () => CloudModelConfig, filesDirProvider: () => string): ChatTool {
   let properties: Record<string, Object> = {};
@@ -99,7 +120,8 @@ export function createAskSubAgentTool(registry: SubAgentRegistry, client: CloudM
         let runner = new SubAgentRunner(registry,
           (toolRegistry): SubAgentLoop => new ReactLoop(client, toolRegistry),
           new DataManagerStorage());
-        let result = await runner.run(agentId, task, configProvider(), filesDir);
+        // 主会话本轮消息若带图片（实物照片/饮食照片），透传给子 Agent 做多模态分析。
+        let result = await runner.run(agentId, task, configProvider(), filesDir, undefined, _ctx.imageDataUrls);
         let payload: AskSubAgentOkPayload = {
           ok: true,
           agent_id: agentId,

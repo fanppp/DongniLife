@@ -20,6 +20,8 @@ export interface ChatReactAgentRunOptions {
   filesDir?: string;
   sessionId?: string;
   userMessage?: string;
+  // 本轮用户消息的图片 data URL，随 ChatToolExecutionContext 透传给工具（ask_sub_agent 用）。
+  imageDataUrls?: string[];
   enableThinking?: boolean;
   enableTools?: boolean;
   maxTokens?: number;
@@ -110,7 +112,8 @@ export class ChatReactAgent {
         let toolContext: ChatToolExecutionContext = {
           filesDir: options.filesDir === undefined ? '' : options.filesDir,
           sessionId: options.sessionId === undefined ? '' : options.sessionId,
-          userMessage: options.userMessage === undefined ? '' : options.userMessage
+          userMessage: options.userMessage === undefined ? '' : options.userMessage,
+          imageDataUrls: options.imageDataUrls
         };
         let toolResult = await this.registry.executeToolCall(toolCall, toolContext);
         toolCallCount += 1;

@@ -8,6 +8,8 @@ export interface ChatToolExecutionContext {
   filesDir: string;
   sessionId: string;
   userMessage: string;
+  // 本轮用户消息附带的图片（jpeg data URL，已压缩编码），供需要多模态的工具（如 ask_sub_agent）透传。
+  imageDataUrls?: string[];
 }
 
 export interface ChatTool {

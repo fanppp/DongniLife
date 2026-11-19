@@ -5,7 +5,7 @@ import { formatLocalDateKey, localWeekdayLabel } from '../utils/DateUtils';
 import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
 import { ChatTool, ChatToolExecutionContext, ChatToolRegistry } from '../utils/ChatToolRegistry';
 import { ChatReactAgentRunOptions } from '../utils/ChatReactAgent';
-import { CloudChatMessage, CloudModelConfig } from '../utils/CloudModelClient';
+import { CloudChatMessage, CloudContentPart, CloudImagePart, CloudImageUrl, CloudModelConfig, CloudTextPart } from '../utils/CloudModelClient';
 import { SubAgentSandbox } from './SubAgentSandbox';
 import { SubAgentMemory, SubAgentMemoryEntry } from './SubAgentMemory';
 import { SubAgentAudit } from './SubAgentAudit';
@@ -75,8 +75,14 @@ export class SubAgentRunner {
     this.storage = storage;
   }
 
+  /**
+   * 跑一轮子 Agent 任务。history/imageDataUrls 为可选扩展：
+   * - history：多轮对话历史（子 Agent 聊天页传入，元素是 role=user/assistant 的纯文本消息）
+   * - imageDataUrls：本轮用户消息附带的图片（jpeg data URL），主会话 ask_sub_agent 透传
+   * 循环本体仍是与主 Agent 同一套 ChatReactAgent（经 SubAgentLoop 端口）。
+   */
   async run(agentId: string, userMessage: string, config: CloudModelConfig,
-    filesDir: string): Promise<SubAgentRunResult> {
+    filesDir: string, history?: CloudChatMessage[], imageDataUrls?: string[]): Promise<SubAgentRunResult> {
     let spec = this.registry.get(agentId);
     if (spec === null) {
       throw new Error('sub agent not registered: ' + agentId);
@@ -108,9 +114,17 @@ export class SubAgentRunner {
     audit.setRegisteredTools(registeredTools);
 
     let messages: CloudChatMessage[] = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userMessage }
+      { role: 'system', content: systemPrompt }
     ];
+    if (history !== undefined) {
+      for (let i = 0; i < history.length; i++) {
+        messages.push(history[i]);
+      }
+    }
+    messages.push({
+      role: 'user',
+      content: SubAgentRunner.buildUserContent(userMessage, imageDataUrls)
+    });
     let options: ChatReactAgentRunOptions = {
       filesDir: sandbox.root,
       sessionId: runId,
@@ -159,6 +173,22 @@ export class SubAgentRunner {
     return date.getFullYear().toString() + pad(date.getMonth() + 1, 2) + pad(date.getDate(), 2) +
       '-' + pad(date.getHours(), 2) + pad(date.getMinutes(), 2) + pad(date.getSeconds(), 2) +
       '-' + pad(date.getMilliseconds(), 3);
+  }
+
+  /** 无图片时保持纯文本（与主聊天一致），有图片时组装 OpenAI 多模态 content parts。 */
+  private static buildUserContent(userMessage: string, imageDataUrls?: string[]): string | CloudContentPart[] {
+    if (imageDataUrls === undefined || imageDataUrls.length === 0) {
+      return userMessage;
+    }
+    let text = userMessage.trim().length > 0 ? userMessage.trim() : '请分析这张图片。';
+    let textPart: CloudTextPart = { type: 'text', text: text };
+    let parts: CloudContentPart[] = [textPart];
+    for (let i = 0; i < imageDataUrls.length; i++) {
+      let imageUrl: CloudImageUrl = { url: imageDataUrls[i] };
+      let imagePart: CloudImagePart = { type: 'image_url', image_url: imageUrl };
+      parts.push(imagePart);
+    }
+    return parts;
   }
 
   private buildSystemPrompt(spec: SubAgentSpec, memory: SubAgentMemory): string {
