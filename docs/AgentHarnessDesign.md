@@ -615,4 +615,6 @@ P5：补齐 replay、checkpoint、retry、限流、migration、CI contract tests
 
 当前工作树静态扫描确认 `entry/src/main/ets/agent-core` 不依赖 `.ets`、页面、utils 或 harness 适配层；设备测试因当前环境无连接设备，尚未执行 Hypium 真机用例。
 
+2026-11-19 增加虚拟器回归证据：`Mate 90 Pro (127.0.0.1:5555)` 可安装并启动应用；首页、聊天页、深度思考开关、智能体列表（健康助手/旅游助手）均可打开，聊天输入和回复链路可工作。`devecocli verify appanalyzer` 未执行成功，原因是本机未安装 DevEco AppAnalyzer CLI。
+
 未宣称完成：RunRecorder 的持久化实现、MCP 的具体 provider、pause/chunk、结构化 metrics/trace/alert sink、TS core 独立自动化测试、主页面 ViewModel/Service 完全抽离仍按 P5 继续；schema migration 端口和链式 contract 已具备，但旧生产数据的真实迁移仍需专项验证。任何发布验收必须以 9.5 的运行证据为准，不以接口或文档存在替代测试。
