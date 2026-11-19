@@ -506,3 +506,113 @@ export interface CloudModelPort {
 > 注：清单第 5 条"都为空时直接拒绝"按语义修正为——**无图是合法调用**
 > （纯文本 prompt），拒绝的只是"uris 与 dataUrls 同时非空"或"数组含空串"；
 > §4.1a 步 0' 已按此写。此为本清单与正文的唯一解释性偏差，以正文为准。
+
+## 9. 总体架构与架构验收标准（v0.5）
+
+### 9.1 分层与依赖方向
+
+统一底座采用 **TS 核心 Runtime + ETS 平台适配 + ETS UI/业务装配**：
+
+```text
+UI -> ViewModel -> AgentService/UseCase -> TS AgentRuntime
+                                                     |
+                                                     v
+                                                   Ports
+                                                     ^
+                                                     |
+                                      ETS HarmonyOS Platform Adapters
+```
+
+- `agent-core` 只使用 TypeScript、领域类型和端口接口，不依赖 ETS、HarmonyOS API、UI 或全局单例。
+- ETS 适配器实现 `ModelPort/FileStore/Clock/Crypto/Permission/Logger/Metrics/Trace` 等端口。
+- UI 不直接访问 Harness、Session、Memory、文件或工具注册表。
+- Agent Tool 与 UI 通过同一个 `AgentService` 复用业务规则。
+- `AgentRuntime` 拆分为 `AgentLoop`、`AgentContextComposer`、`PluginHost`、`RunController` 和 `ResourceScope`。
+
+推荐目录：
+
+```text
+main/ets/
+  agent-core/                 # 纯 TS，平台无关
+    runtime/ loop/ context/ ports/ events/ errors/
+  agent-plugins/              # 纯 TS 插件协议与通用插件
+    memory/ audit/ mcp/ policy/ replay/
+  domain/                     # 纯 TS 领域规则和模型
+  platform/                   # ETS HarmonyOS 适配器
+  agents/                     # ETS AgentModule、Service、Tools、ViewModel、Page
+  ui/                         # 通用 UI
+```
+
+### 9.2 AgentModule 与状态隔离
+
+每个 Agent 通过 `AgentModule` 接入，模块只需提供 manifest、service、runtime spec、plugins 和 UI descriptor。
+Harness 实例按 `AgentScope` 创建，不能作为跨用户或跨 Agent 的全局可变实例。
+
+每个 run 都创建不可变 Scope，绑定 `agentId/userId/sessionNamespace/memoryNamespace/auditNamespace/runId/traceId/parentRunId/permissionScope`；Runtime 事件从 Scope 自动补齐 traceId 和 parentRunId。
+Session、Memory、Audit、Trace、Checkpoint、临时文件和子任务必须从 Scope 派生，禁止插件访问其他 Agent 的 namespace。
+
+### 9.3 插件、编排和资源治理
+
+插件生命周期统一为：`beforeRun -> beforeContext -> beforeTool -> afterTool -> afterRun/onError -> dispose`。
+每个插件声明超时和失败策略（`fail-open` 或 `fail-closed`）。模型、工具、插件、MCP、子 Agent 分别配置 timeout、重试、熔断和 bulkhead。
+
+运行控制必须支持 `start/pause/resume/cancel/retry`，并使用版本化 `Checkpoint/ResumeToken/ChunkPlan`。模型调用可注入 `CircuitBreaker`，在连续失败后进入 open/half-open 状态，避免重试风暴。所有 timer、stream、abort controller、plugin handle 和 child run 都由 `ResourceScope` 在 `finally` 中释放。
+
+### 9.4 可观测、回放与安全
+
+所有事件使用版本化 `EventEnvelope`，至少包含 `eventId/traceId/spanId/parentRunId/agentId/runId/seq/at/payloadVersion`；Runtime 已自动生成 eventId、seq 和 schemaVersion，sink 可据此去重和排序。
+事件同时可投递给 Log、Metrics、Trace、Alert、Audit 和 Recorder sink；敏感信息在进入 sink 前统一脱敏。
+
+RunRecorder 保存 prompt hash、manifest/plugin/tool 版本、模型请求响应、工具输入输出、clock/id seed 和 checkpoint schema version；ReplayModelPort 可复现同一 run。当前默认生产配置使用 NoopRunRecorder，录制器通过运行时依赖注入，接入持久化实现时必须执行脱敏、权限和生命周期策略。
+
+权限通过 `CapabilityPolicy + ToolPermission + SandboxPort + SecretRedactor` 实现，MCP 和子 Agent 默认 deny。
+
+### 9.5 架构验收标准
+
+以下标准是合并和发布门禁，不以“代码存在”作为通过，必须有测试或运行证据：
+
+| 目标 | 验收证据 |
+|---|---|
+| 职责清晰、单一职责 | TS Runtime、Loop、Context、PluginHost、Service、ViewModel 可独立替换；UI 无直接文件/Session/Memory 调用 |
+| 高内聚、低耦合 | TS core 无 ETS 依赖；依赖方向检查通过；Agent Tool 与 UI 共享 Service |
+| 可复用 | 同一 Runtime 至少运行 main/health/travel 三种 Agent |
+| 可维护 | 新 Agent 不修改 Runtime；模块 manifest、版本和依赖可查询 |
+| 可扩展 | 新 Agent 只新增 Module/Service/UI/Plugins 和一次注册 |
+| 可测试 | TS core 可使用 fake ports 独立单测；Harness 不需要真机即可覆盖 loop、取消、工具和错误 |
+| 可观测 | 每个 run 有完整 trace 链路、指标、结构化日志和告警事件；敏感字段不出 sink |
+| 配置驱动 | prompt、tools、plugins、MCP、权限、重试、并发和上下文策略来自 versioned spec |
+| 状态隔离 | 并发 Agent、并发 user、并发 run 的 session/memory/audit/files 无交叉污染 |
+| 可控编排 | retry、pause/resume、cancel、checkpoint、chunk plan 有自动化测试；禁止无限重试 |
+| 容错与故障隔离 | 单个 tool/plugin/MCP/child Agent 失败不会拖垮其他 run；错误包含 code/retryable/userMessage |
+| 资源自治 | 取消、错误、正常结束后 timer/stream/plugin/child run 资源归零 |
+| 可移植、适配中立 | 替换 Model/File/Clock/Permission adapter 后 TS core 测试结果一致 |
+| 回放与快照 | 录制的 run 可通过 ReplayModelPort 得到确定性结果；snapshot/checkpoint 可恢复 |
+| 安全与权限 | 默认 deny、路径沙箱、secret 脱敏、memory 授权和 MCP 权限有拒绝测试 |
+| 标准化集成 | AgentModule contract test、fake adapter、CI 构建和依赖方向检查可自动执行 |
+| 向前兼容 | 旧 session/event/checkpoint 可 migration；未知事件字段可忽略 |
+| 确定性 | 固定 clock/id/model replay 后 content、tool sequence、finishReason 一致 |
+| 低接入成本 | 新 Agent 有模板、manifest 校验、`AgentModuleRuntimeFactory` 自动生成 Runtime/Spec/Service/UI bundle，能力缺失和参数错误提供友好 typed error |
+| 性能与并发 | global/user/agent semaphore、队列、backpressure、busy/cancel 语义有压测和边界测试 |
+| MCP 工具契约 | provider id/version 唯一、工具名非空且跨 provider 不重复；冲突在运行前失败并带 provider 诊断信息 |
+
+### 9.6 迁移门禁
+
+P0：TS ports/types/scope/errors/events/resource scope 可独立编译和单测。
+
+P1：现有 Harness 拆出 Runtime/Loop/Context/PluginHost，子 Agent 保持行为不变。
+
+P2：主聊天切换到 `MainAgentModule`，`Index.ets` 只保留 UI 和 ViewModel 接线。
+
+P3：Memory/Audit/Permission/MCP 插件化，健康和旅行 Agent 完成 Service/UI 分离。
+
+P4：删除 `SubAgentRunner`、`SubAgentLoop` 和 `PersonalMemoryChatAgent` 独立 loop。
+
+P5：补齐 replay、checkpoint、retry、限流、migration、CI contract tests，全部验收标准通过后才移除兼容层。
+
+### 9.7 当前实现状态（2026-11-19）
+
+已完成：TS Runtime/Loop/Context/PluginHost、不可变 AgentScope、Memory/MCP/Checkpoint/Retry/Concurrency 端口、模型 timeout 与 CircuitBreaker、可隔离的多事件 sink、主 Agent 与 health/travel 子 Agent 的 Runtime 接入、旧 SubAgentRunner/SubAgentLoop/AgentHarness 执行器删除，以及 `devecocli build --build-mode debug` 构建验证。
+
+当前工作树静态扫描确认 `entry/src/main/ets/agent-core` 不依赖 `.ets`、页面、utils 或 harness 适配层；设备测试因当前环境无连接设备，尚未执行 Hypium 真机用例。
+
+未宣称完成：RunRecorder 的持久化实现、MCP 的具体 provider、pause/chunk、结构化 metrics/trace/alert sink、TS core 独立自动化测试、主页面 ViewModel/Service 完全抽离仍按 P5 继续；schema migration 端口和链式 contract 已具备，但旧生产数据的真实迁移仍需专项验证。任何发布验收必须以 9.5 的运行证据为准，不以接口或文档存在替代测试。

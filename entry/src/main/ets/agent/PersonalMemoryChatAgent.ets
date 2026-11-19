@@ -5,11 +5,17 @@ import {
 } from '../datamanager/DataManagerQueryEventsTool';
 import { IndexedEvent, QueryOptions, QueryResult } from '../datamanager/DataManagerTypes';
 import { AppLogger } from '../utils/AppLogger';
-import { CHAT_REACT_EMPTY_CONTENT_MESSAGE, ChatReactAgent, ChatReactAgentRunOptions } from '../utils/ChatReactAgent';
+import { CHAT_REACT_EMPTY_CONTENT_MESSAGE } from '../utils/ChatReactAgent';
 import { ChatToolExecutionContext, ChatToolRegistry } from '../utils/ChatToolRegistry';
 import { CloudChatMessage, CloudModelClient, CloudModelConfig } from '../utils/CloudModelClient';
 import { formatLocalDateKey, localWeekdayLabel, offsetLocalDate, weekRangeTextFromDate } from '../utils/DateUtils';
 import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
+import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
+import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
+import { AgentRuntimeSpec, RuntimeTool } from '../agent-core/runtime/AgentRuntimeTypes';
+import { PluginHost } from '../agent-core/runtime/AgentPlugin';
+import { CloudModelPortAdapter, ChatToolRuntimeAdapter, NoopSessionRuntimeAdapter,
+  cloudMessagesToRuntime } from '../harness/AgentRuntimeAdapters';
 import { isBlockedPersonalMemoryContent, PersonalMemoryAnswer, personalMemorySafeQueryResult } from './PersonalMemoryQuery';
 
 export const PERSONAL_MEMORY_AGENT_TIMEOUT: string = 'A2A memory agent timed out';
@@ -121,7 +127,6 @@ export class PersonalMemoryChatAgent {
     context: PersonalMemoryChatContext): Promise<PersonalMemoryAnswer> {
     let queryCount = 0;
     let eventIds: Set<string> = new Set<string>();
-    let registry = new ChatToolRegistry();
     let tool = createQueryEventsTool(context.hasBuiltIndexes, (options: QueryOptions): QueryResult => {
       let result = personalMemorySafeQueryResult(context.query(options));
       queryCount += 1;
@@ -136,23 +141,33 @@ export class PersonalMemoryChatAgent {
       await this.requireAuthorized(context);
       return result;
     };
-    registry.registerTool(tool);
-    let options: ChatReactAgentRunOptions = {
-      filesDir: context.filesDir,
-      userMessage: question,
-      maxIterations: 6,
-      enableTools: true,
-      enableThinking: false,
-      maxTokens: 2048,
-      readTimeout: 30000,
-      logResponseContent: false,
-      beforeIteration: async (): Promise<void> => { await this.requireAuthorized(context); }
+    let runtimeTool: RuntimeTool = new ChatToolRuntimeAdapter(tool, {
+      filesDir: context.filesDir, sessionId: 'personal-memory', userMessage: question, imageDataUrls: []
+    });
+    await this.requireAuthorized(context);
+    let runtimeSpec: AgentRuntimeSpec = {
+      systemPrompt: '', model: config.plannerModel, maxTokens: 2048, temperature: 0,
+      maxIterations: 6, stream: false, tools: [runtimeTool], plugins: []
     };
-    let agent = new ChatReactAgent(this.client, registry);
-    let result = await agent.run(personalMemoryChatMessages(question), config, options);
+    let scope = new AgentScopeFactory().create({
+      agentId: 'personal-memory', userId: 'a2a', sessionId: 'memory',
+      runId: 'memory-' + new Date().getTime().toString()
+    });
+    let runtime = new AgentRuntime({
+      model: new CloudModelPortAdapter(this.client, (): CloudModelConfig => config),
+      session: new NoopSessionRuntimeAdapter(),
+      pluginHost: new PluginHost([], {
+        onPluginError: (_plugin, _phase, error): void => {
+          AppLogger.error('XiaoyiA2A', 'memory runtime plugin error=' + error.message);
+        }
+      }),
+      emit: (_event): void => { }
+    });
+    let result = await runtime.runPrepared(cloudMessagesToRuntime(personalMemoryChatMessages(question)),
+      { text: question, scope: scope }, runtimeSpec);
     AppLogger.info('XiaoyiA2A', 'memory agent finished iterations=' + result.iterations +
-      ' toolCalls=' + result.toolCallCount + ' reachedLimit=' + result.reachedLimit);
-    if (result.reachedLimit) {
+      ' toolCalls=' + result.toolCallCount + ' reachedLimit=' + (result.finishReason === 'limit'));
+    if (result.finishReason === 'limit') {
       return { text: '本次记忆查询未能在限定轮数内完成，请缩小查询范围后重试。', count: 0 };
     }
     if (queryCount === 0) {

@@ -1,13 +1,13 @@
-import { AgentHarness } from './AgentHarness';
+import { AgentExecutionTarget } from './AgentHarnessTypes';
 
 // AgentHarness 实例注册表（设计稿 §4.6）：id→常驻实例，生命周期=App 进程。
 // 只做映射 + list，无跨实例写入口（与旧 SubAgentRegistry 只读纪律一致）。
 // ask_sub_agent 经此找到目标实例转发；不同实例可并行，同实例 busy 互斥。
 
 export class AgentHarnessRegistry {
-  private instances: AgentHarness[] = [];
+  private instances: AgentExecutionTarget[] = [];
 
-  register(harness: AgentHarness): void {
+  register(harness: AgentExecutionTarget): void {
     let id = harness.getSpec().id;
     if (this.get(id) !== null) {
       throw new Error('agent harness already registered: ' + id);
@@ -15,7 +15,7 @@ export class AgentHarnessRegistry {
     this.instances.push(harness);
   }
 
-  get(agentId: string): AgentHarness | null {
+  get(agentId: string): AgentExecutionTarget | null {
     for (let i = 0; i < this.instances.length; i++) {
       if (this.instances[i].getSpec().id === agentId) {
         return this.instances[i];
@@ -24,7 +24,7 @@ export class AgentHarnessRegistry {
     return null;
   }
 
-  list(): AgentHarness[] {
+  list(): AgentExecutionTarget[] {
     return this.instances.slice();
   }
 }

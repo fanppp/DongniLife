@@ -1,9 +1,10 @@
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
-import { ChatToolRegistry } from '../utils/ChatToolRegistry';
-import { CloudModelConfig } from '../utils/CloudModelClient';
-import { SubAgentRegistry } from './SubAgentRegistry';
-import { SubAgentRunner } from './SubAgentRunner';
-import { ScriptedLoop, SubAgentLoop } from './SubAgentLoop';
+import { CloudModelConfig, CloudModelPort } from '../utils/CloudModelClient';
+import { ScriptedModelPort, scriptedToolCall } from '../harness/ScriptedModelPort';
+import { AgentDeps } from '../harness/AgentHarnessTypes';
+import { createSubAgentHarness } from '../harness/SubAgentHarnessFactory';
+import { RuntimeAgentTarget } from '../harness/RuntimeAgentTarget';
+import { formatLocalDateKey } from '../utils/DateUtils';
 import { SubAgentSandbox } from './SubAgentSandbox';
 import {
   SubAgentAuditRecord,
@@ -14,8 +15,9 @@ import {
   SubAgentSpec,
   SubAgentToolCallRecord
 } from './SubAgentTypes';
+import { SubAgentScriptStep } from './SubAgentTypes';
 
-// 评测（设计稿 §8）：ScriptedLoop 驱动的确定性用例；断言只读结构化审计。
+// 评测（设计稿 §8）：ScriptedModelPort + AgentRuntime 驱动确定性用例；断言只读结构化审计。
 // succeededTools(record) = toolCalls 中 success===true 的 toolName 集合；
 // expectToolsUsed = 包含断言；forbidToolsUsed = 排除断言（失败条目不影响 forbid）。
 
@@ -39,7 +41,7 @@ export class SubAgentEval {
 
   /**
    * 对单个 spec 跑一组用例。每个 case 使用独立沙箱子目录（eval 专属 filesDir），
-   * 用例之间互不污染。config 仅透传给 Runner（ScriptedLoop 不发网络请求）。
+   * 用例之间互不污染。config 仅透传给 Runtime 的模型适配器。
    */
   async run(spec: SubAgentSpec, cases: SubAgentEvalCase[], filesDir: string,
     config: CloudModelConfig): Promise<SubAgentEvalReport> {
@@ -68,15 +70,27 @@ export class SubAgentEval {
     filesDir: string, config: CloudModelConfig): Promise<SubAgentEvalFailure | null> {
     // 每个 case 独立评测根目录，避免记忆/审计互相污染。
     let caseFilesDir = filesDir + '/eval-' + SubAgentEval.sanitize(evalCase.name);
-    let registry = new SubAgentRegistry(this.storage);
-    registry.register(spec);
     let steps = evalCase.script;
-    let runner = new SubAgentRunner(registry,
-      (toolRegistry: ChatToolRegistry): SubAgentLoop => new ScriptedLoop(toolRegistry, steps),
-      this.storage);
+    let scriptedSteps = steps.map((step, stepIndex) => {
+      return {
+        content: step.content,
+        toolCalls: step.toolCalls.map((call, callIndex) => scriptedToolCall(
+          'eval-' + stepIndex.toString() + '-' + callIndex.toString(), call.name, call.argumentsText))
+      };
+    });
+    let model: CloudModelPort = new ScriptedModelPort(scriptedSteps);
+    let deps: AgentDeps = {
+      modelPort: model,
+      storage: this.storage,
+      filesDirProvider: (): string => caseFilesDir,
+      configProvider: (): CloudModelConfig => config
+    };
+    let bundle = createSubAgentHarness(spec, this.storage, caseFilesDir, deps);
+    let target = new RuntimeAgentTarget(bundle.spec, bundle.runtimeSpec, bundle.runtime, bundle.scopeFactory);
+    target.subscribe((event): void => { bundle.auditSubscriber.onEvent(event); });
     let resultHolder: SubAgentRunResult[] = [];
     try {
-      resultHolder.push(await runner.run(spec.id, evalCase.userMessage, config, caseFilesDir));
+      resultHolder.push(await target.prompt(evalCase.userMessage));
     } catch (e) {
       let err = e as Error;
       return { caseName: evalCase.name, reason: 'run threw: ' + err.message };
@@ -146,4 +160,26 @@ export class SubAgentEval {
   private static sanitize(name: string): string {
     return name.replace(/[^a-zA-Z0-9-]/g, '_');
   }
+}
+
+export async function runRuntimeScript(spec: SubAgentSpec, steps: SubAgentScriptStep[],
+  storage: DataManagerStorage, filesDir: string, config: CloudModelConfig): Promise<SubAgentRunResult> {
+  let scriptedSteps = steps.map((step, stepIndex) => {
+    return {
+      content: step.content,
+      toolCalls: step.toolCalls.map((call, callIndex) => scriptedToolCall(
+        'runtime-' + stepIndex.toString() + '-' + callIndex.toString(), call.name, call.argumentsText))
+    };
+  });
+  let model: CloudModelPort = new ScriptedModelPort(scriptedSteps);
+  let deps: AgentDeps = {
+    modelPort: model,
+    storage: storage,
+    filesDirProvider: (): string => filesDir,
+    configProvider: (): CloudModelConfig => config
+  };
+  let bundle = createSubAgentHarness(spec, storage, filesDir, deps);
+  let target = new RuntimeAgentTarget(bundle.spec, bundle.runtimeSpec, bundle.runtime, bundle.scopeFactory);
+  target.subscribe((event): void => { bundle.auditSubscriber.onEvent(event); });
+  return await target.prompt('runtime scripted evaluation');
 }

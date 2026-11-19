@@ -7,7 +7,7 @@ import { AgentImageAttachments, AgentSpec } from '../harness/AgentHarnessTypes';
 // 主 Agent 在 ReAct 循环里自主决定何时调用——与 query_events 同构。
 // 转发=拿到目标 harness 实例调 prompt()（data URL 直传，零重编码）；子 Agent 在
 // 自己的沙箱/会话/记忆/审计里独立跑一轮，结果作为工具返回值回到主对话。
-// §8 纪律：本文件不 import SubAgentRunner，生产转发只走 harness 实例。
+// §8 纪律：生产转发只走 AgentExecutionTarget 实例。
 
 export const ASK_SUB_AGENT_TOOL_NAME = 'ask_sub_agent';
 

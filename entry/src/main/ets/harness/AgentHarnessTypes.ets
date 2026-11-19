@@ -121,6 +121,15 @@ export interface AgentRunResult {
   reachedLimit: boolean;
 }
 
+// 执行目标抽象：旧 AgentHarness 与 TS Runtime Facade 共用同一调用面。
+export interface AgentExecutionTarget {
+  getSpec(): AgentSpec;
+  readonly isBusy: boolean;
+  prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string): Promise<AgentRunResult>;
+  abort(): void;
+  subscribe?(listener: AgentEventListener): () => void;
+}
+
 // —— 会话存储端口（§4.3；会话隔离的实现点） ——
 export interface AgentSessionStore {
   loadHistory(): ChatMessage[];

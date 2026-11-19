@@ -1,7 +1,8 @@
-import { ChatTool } from '../utils/ChatToolRegistry';
+import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { formatLocalDateKey, localWeekdayLabel } from '../utils/DateUtils';
 import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
+import { AppLogger } from '../utils/AppLogger';
 import { SubAgentSandbox } from '../agents/SubAgentSandbox';
 import { SubAgentMemory } from '../agents/SubAgentMemory';
 import { SubAgentSpec, SubAgentToolEnv } from '../agents/SubAgentTypes';
@@ -9,8 +10,14 @@ import { createMemoryTools } from '../agents/SubAgentMemoryTools';
 import { SubAgentSessionStore } from './SubAgentSessionStore';
 import { AuditEventSubscriber } from './AuditEventSubscriber';
 import { AuditWriter, SandboxAuditWriter } from './AuditWriter';
-import { AgentEventLog } from './AgentEventLog';
-import { AgentHarness } from './AgentHarness';
+import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
+import { AgentRuntimeSpec, RuntimeTool } from '../agent-core/runtime/AgentRuntimeTypes';
+import { PluginHost } from '../agent-core/runtime/AgentPlugin';
+import { MemoryPlugin } from '../agent-core/plugins/memory/MemoryPlugin';
+import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
+import { CloudModelPortAdapter, ChatToolRuntimeAdapter, AgentSessionRuntimeAdapter } from './AgentRuntimeAdapters';
+import { SubAgentMemoryPluginAdapter } from './SubAgentMemoryPluginAdapter';
+import { SandboxCheckpointStore } from './SandboxCheckpointStore';
 import {
   AgentDeps,
   AgentSpec,
@@ -18,7 +25,7 @@ import {
 } from './AgentHarnessTypes';
 
 // 子 Agent harness 工厂（设计稿 §4.3）：把现有 SubAgentSpec（systemPrompt 与领域
-// 工具的单一来源，HealthAgentSpec/TravelAgentSpec 不动）装配成 AgentHarness 实例。
+// 工具的单一来源，HealthAgentSpec/TravelAgentSpec 不动）装配成 AgentRuntime 实例。
 // 隔离在此实现（用户铁律：harness 一套，会话/记忆/权限隔离）：
 // - 会话：SubAgentSessionStore → 沙箱 sessions/main.json（与主聊天会话互不可见）
 // - 记忆：SubAgentMemory → 沙箱 memory/memory.json（每 agent 独立）
@@ -27,7 +34,10 @@ import {
 // 每个子 Agent 一个常驻实例（§4.6），audit/log 订阅者在构造时注册一次。
 
 export interface SubAgentHarnessBundle {
-  harness: AgentHarness;
+  spec: AgentSpec;
+  runtime: AgentRuntime;
+  runtimeSpec: AgentRuntimeSpec;
+  scopeFactory: AgentScopeFactory;
   sandbox: SubAgentSandbox;
   memory: SubAgentMemory;
   sessionStore: SubAgentSessionStore;
@@ -54,7 +64,7 @@ export function createSubAgentHarness(subSpec: SubAgentSpec, storage: DataManage
     id: subSpec.id,
     displayName: subSpec.displayName,
     description: subSpec.description,
-    // 与原 SubAgentRunner.buildSystemPrompt 同构：spec prompt + 日期 + 记忆摘要 + 用户资料块
+    // 组装 Runtime system prompt：spec prompt + 日期 + 记忆摘要 + 用户资料块
     systemPromptProvider: (): string => buildSubAgentSystemPrompt(subSpec, memory),
     createTools: (env: AgentToolEnv): ChatTool[] => {
       let tools: ChatTool[] = createMemoryTools(memory);
@@ -82,14 +92,50 @@ export function createSubAgentHarness(subSpec: SubAgentSpec, storage: DataManage
     persistErrorAsMessage: false
   };
 
-  let harness = new AgentHarness(spec, depsBase);
-  // 订阅者注册一次（跨 run 复用，agent_start 时重置内部状态）：
-  harness.subscribe((event): void => { auditSubscriber.onEvent(event); });
-  let eventLog = new AgentEventLog();
-  harness.subscribe((event): void => { eventLog.onEvent(event); });
+  // TS Runtime 兼容轨：复用同一个 model/session/tool 定义。生产入口切换前，
+  // 旧 Harness 仍保留，便于逐项对比结果和回滚。
+  let runtimeTools: RuntimeTool[] = [];
+  let runtimeToolContext: ChatToolExecutionContext = {
+    filesDir: filesDir,
+    sessionId: 'main',
+    userMessage: ''
+  };
+  let legacyTools = spec.createTools({ log: AppLogger.forModule('AgentRuntime:' + subSpec.id), filesDir: filesDir });
+  for (let i = 0; i < legacyTools.length; i++) {
+    runtimeTools.push(new ChatToolRuntimeAdapter(legacyTools[i], runtimeToolContext));
+  }
+  let runtimeSpec: AgentRuntimeSpec = {
+    systemPrompt: buildSubAgentSystemPrompt(subSpec, memory, false),
+    model: 'configured-planner',
+    maxTokens: subSpec.maxTokens,
+    temperature: 0,
+    maxIterations: subSpec.maxIterations,
+    stream: false,
+    tools: runtimeTools,
+    plugins: [new MemoryPlugin('memory:' + subSpec.id, new SubAgentMemoryPluginAdapter(memory))]
+  };
+  let runtime = new AgentRuntime({
+    model: new CloudModelPortAdapter(depsBase.modelPort, depsBase.configProvider),
+    session: new AgentSessionRuntimeAdapter(sessionStore),
+    pluginHost: new PluginHost([], {
+      onPluginError: (plugin, phase, error): void => {
+        AppLogger.error('AgentRuntime', subSpec.id + ' plugin=' + plugin.id +
+          ' phase=' + phase + ' error=' + error.message);
+      }
+    }),
+    checkpointStore: new SandboxCheckpointStore(sandbox),
+    emit: (event): void => {
+      AppLogger.info('AgentRuntime', subSpec.id + ' event=' + event.kind +
+        ' iteration=' + event.iteration.toString());
+    }
+  });
+  let scopeFactory = new AgentScopeFactory();
 
   return {
-    harness: harness,
+    spec: spec,
+    runtime: runtime,
+    runtimeSpec: runtimeSpec,
+    scopeFactory: scopeFactory,
     sandbox: sandbox,
     memory: memory,
     sessionStore: sessionStore,
@@ -97,12 +143,13 @@ export function createSubAgentHarness(subSpec: SubAgentSpec, storage: DataManage
   };
 }
 
-// 与原 SubAgentRunner.buildSystemPrompt 完全同构（记忆隔离：只注入本 agent 的摘要）。
-export function buildSubAgentSystemPrompt(subSpec: SubAgentSpec, memory: SubAgentMemory): string {
+// 记忆隔离：只注入当前 Agent 的摘要。
+export function buildSubAgentSystemPrompt(subSpec: SubAgentSpec, memory: SubAgentMemory,
+  includeMemory: boolean = true): string {
   let now = new Date();
   let dateLine = '当前日期: ' + formatLocalDateKey(now) + '，' + localWeekdayLabel(now) + '。';
   let digest = memory.promptDigest();
-  let memoryBlock = digest.length > 0 ? '\n\n# 你的长期记忆（仅本助手可见）\n' + digest : '';
+  let memoryBlock = includeMemory && digest.length > 0 ? '\n\n# 你的长期记忆（仅本助手可见）\n' + digest : '';
   let userProfileBlock = cachedUserProfilePromptBlock();
   let profileSection = userProfileBlock.length > 0 ? '\n\n' + userProfileBlock : '';
   return subSpec.systemPrompt + '\n\n' + dateLine + memoryBlock + profileSection;

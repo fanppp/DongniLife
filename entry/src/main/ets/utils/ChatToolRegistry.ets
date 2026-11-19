@@ -61,6 +61,10 @@ export class ChatToolRegistry {
     return this.tools.length > 0;
   }
 
+  listTools(): ChatTool[] {
+    return this.tools.slice();
+  }
+
   getOpenAiTools(): CloudChatToolDefinition[] {
     let definitions: CloudChatToolDefinition[] = [];
     for (let i = 0; i < this.tools.length; i++) {

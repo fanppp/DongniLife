@@ -161,9 +161,12 @@ import { SubAgentRegistry } from '../agents/SubAgentRegistry';
 import { createAskSubAgentTool, buildSubAgentRoutingPromptBlock } from '../agents/SubAgentHostTool';
 import { createHealthAgentSpec } from '../agents/health/HealthAgentSpec';
 import { createTravelAgentSpec } from '../agents/travel/TravelAgentSpec';
-import { AgentHarness } from '../harness/AgentHarness';
-import { AgentHarnessRegistry } from '../harness/AgentHarnessRegistry';
+import { HealthAgentModule } from '../agents/health/HealthAgentModule';
+import { TravelAgentModule } from '../agents/travel/TravelAgentModule';
+import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
+import { AgentExecutionRegistry } from '../harness/AgentExecutionRegistry';
 import { createSubAgentHarness, SubAgentHarnessBundle } from '../harness/SubAgentHarnessFactory';
+import { RuntimeAgentTarget } from '../harness/RuntimeAgentTarget';
 import { AgentDeps, AgentImageAttachments, AgentSpec } from '../harness/AgentHarnessTypes';
 import {
   SubAgentAuditRecord,
@@ -216,10 +219,15 @@ import { dataManagerError, dataManagerInfo, dataManagerWarn } from '../datamanag
 import { getAppBundleName } from '../utils/AppIdentity';
 import { AppLogger } from '../utils/AppLogger';
 import { DEBUG_ENABLED_STORAGE_KEY, DebugSettings } from '../utils/DebugSettings';
-import { ChatReactAgent, ChatReactAgentRunOptions } from '../utils/ChatReactAgent';
+import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
+import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
+import { AgentRuntimeSpec } from '../agent-core/runtime/AgentRuntimeTypes';
+import { PluginHost } from '../agent-core/runtime/AgentPlugin';
+import { CloudModelPortAdapter, ChatToolRuntimeAdapter, NoopSessionRuntimeAdapter,
+  cloudMessagesToRuntime } from '../harness/AgentRuntimeAdapters';
 import { initializeChatCloudConfigStorage, readChatCloudConfig } from '../utils/ChatCloudConfig';
 import { ChatSessionStorage } from '../utils/ChatSessionStorage';
-import { ChatToolRegistry, createDefaultChatToolRegistry } from '../utils/ChatToolRegistry';
+import { ChatToolExecutionContext, ChatToolRegistry, createDefaultChatToolRegistry } from '../utils/ChatToolRegistry';
 import { GalleryPhotoPicker } from '../utils/gallery/GalleryPhotoPicker';
 import { normalizeVoiceTtsPreset } from '../utils/voice/VoiceTtsPresets';
 import { WorkflowStorage, SystemResourceManagerReader } from '../utils/WorkflowStorage';
@@ -515,7 +523,9 @@ struct Index {
   private subAgentRegistry: SubAgentRegistry | null = null;
   // 执行层：子 Agent harness 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
   // subAgentRegistry 仅作只读投影（读沙箱 memory/audit 文件），执行全走 harness。
-  private subAgentHarnessRegistry: AgentHarnessRegistry = new AgentHarnessRegistry();
+  private subAgentHarnessRegistry: AgentExecutionRegistry = new AgentExecutionRegistry();
+  // 模块注册表是新接入入口；旧 harness registry 暂时保留为执行兼容层。
+  private agentModuleRegistry: AgentModuleRegistry = new AgentModuleRegistry();
   // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），
   // 供 runOptions.imageDataUrls 透传给工具（ask_sub_agent 转发给子 Agent）。
   private pendingChatImageDataUrls: string[] = [];
@@ -546,6 +556,7 @@ struct Index {
   private profileKnockShareService: ProfileKnockShareService = new ProfileKnockShareService();
   private profileKnockShareInitToken: number = 0;
   private chatToolRegistry: ChatToolRegistry = createDefaultChatToolRegistry();
+  private mainAgentScopeFactory: AgentScopeFactory = new AgentScopeFactory();
   private chatVoiceOrchestrator: ChatVoiceOrchestrator | null = null;
   private cloudStreamFlushState: ChatStreamUpdateFlushState = chatStreamUpdateStateAfterFlush(0, 0, false);
   private cloudStreamFlushTimerId: number = -1;
@@ -1764,6 +1775,10 @@ struct Index {
     registry.register(createTravelAgentSpec());
     this.subAgentRegistry = registry;
 
+    // 统一模块元数据和 UI 能力；Runtime 迁移完成前仍由兼容 harness 执行。
+    this.agentModuleRegistry.register(new HealthAgentModule());
+    this.agentModuleRegistry.register(new TravelAgentModule());
+
     // 执行层：每个子 Agent 一个常驻 harness 实例（会话/记忆/权限沙箱隔离）。
     let depsBase: AgentDeps = {
       modelPort: this.cloudClient,
@@ -1775,8 +1790,14 @@ struct Index {
       createSubAgentHarness(createHealthAgentSpec(), this.subAgentStorage, this.filesDir, depsBase);
     let travelBundle: SubAgentHarnessBundle =
       createSubAgentHarness(createTravelAgentSpec(), this.subAgentStorage, this.filesDir, depsBase);
-    this.subAgentHarnessRegistry.register(healthBundle.harness);
-    this.subAgentHarnessRegistry.register(travelBundle.harness);
+    let healthTarget = new RuntimeAgentTarget(healthBundle.spec,
+      healthBundle.runtimeSpec, healthBundle.runtime, healthBundle.scopeFactory);
+    let travelTarget = new RuntimeAgentTarget(travelBundle.spec,
+      travelBundle.runtimeSpec, travelBundle.runtime, travelBundle.scopeFactory);
+    healthTarget.subscribe((event): void => { healthBundle.auditSubscriber.onEvent(event); });
+    travelTarget.subscribe((event): void => { travelBundle.auditSubscriber.onEvent(event); });
+    this.subAgentHarnessRegistry.register(healthTarget);
+    this.subAgentHarnessRegistry.register(travelTarget);
 
     // 主→子编排：把「转交子智能体」注册成主 Agent 的工具（转发到 harness 实例）。
     this.chatToolRegistry.registerTool(createAskSubAgentTool(this.subAgentHarnessRegistry));
@@ -3742,33 +3763,62 @@ struct Index {
         new Date().getTime()));
       assistantMessageCreated = true;
       this.appendCloudLog(`ReAct 云端聊天开始，Think：${enableThinking ? '开启' : '关闭'}，任务：${task}`);
-      let reactAgent = new ChatReactAgent(this.cloudClient, this.chatToolRegistry);
-      let runOptions: ChatReactAgentRunOptions = {
+      let runtimeTools: ChatToolRuntimeAdapter[] = [];
+      let registeredTools = this.chatToolRegistry.listTools();
+      let toolContext: ChatToolExecutionContext = {
         filesDir: this.filesDir,
         sessionId: chatSessionId,
         userMessage: task,
-        imageDataUrls: this.pendingChatImageDataUrls,
-        beforeIteration: async (): Promise<void> => {
-          if (this.cloudChatCancelRequested) { throw new Error('已取消本次回复。'); }
-        },
-        enableThinking: enableThinking,
-        enableTools: true,
-        onTrace: (line: string) => {
-          toolTraceLines.push(line);
-          this.scheduleCloudStreamMessageUpdate(chatSessionId, assistantMessageId, currentStreamRenderContent(), toolTraceLines);
-        },
-        onContentDelta: (delta: string) => {
-          streamedContent += delta;
-          if (enableThinking) {
-            let parsed = parseChatStreamThinkingDelta(delta, streamThinkingState);
-            streamThinkingState = parsed.state;
-            streamedThinkingContent += parsed.thinkingDelta;
-            streamedVisibleContent += parsed.contentDelta;
-          }
-          this.scheduleCloudStreamMessageUpdate(chatSessionId, assistantMessageId, currentStreamRenderContent(), toolTraceLines);
-        }
+        imageDataUrls: this.pendingChatImageDataUrls.slice()
       };
-      let result = await reactAgent.run(contextMessages, this.getCloudConfig(), runOptions);
+      for (let i = 0; i < registeredTools.length; i++) {
+        runtimeTools.push(new ChatToolRuntimeAdapter(registeredTools[i], toolContext));
+      }
+      let runtimeSpec: AgentRuntimeSpec = {
+        systemPrompt: '',
+        model: this.getCloudConfig().plannerModel,
+        maxTokens: 4096,
+        temperature: 0,
+        maxIterations: 30,
+        stream: true,
+        tools: runtimeTools,
+        plugins: []
+      };
+      let runtime = new AgentRuntime({
+        model: new CloudModelPortAdapter(this.cloudClient, (): CloudModelConfig => this.getCloudConfig()),
+        session: new NoopSessionRuntimeAdapter(),
+        pluginHost: new PluginHost([], {
+          onPluginError: (_plugin, _phase, error): void => {
+            this.appendCloudLog('主 Agent Plugin 错误：' + error.message);
+          }
+        }),
+        emit: (event): void => {
+          if (event.kind === 'message_update') {
+            let delta = event.content === undefined ? '' : event.content;
+            streamedContent += delta;
+            if (enableThinking) {
+              let parsed = parseChatStreamThinkingDelta(delta, streamThinkingState);
+              streamThinkingState = parsed.state;
+              streamedThinkingContent += parsed.thinkingDelta;
+              streamedVisibleContent += parsed.contentDelta;
+            }
+            this.scheduleCloudStreamMessageUpdate(chatSessionId, assistantMessageId,
+              currentStreamRenderContent(), toolTraceLines);
+          } else if (event.kind === 'tool_end') {
+            toolTraceLines.push('工具：' + (event.toolName === undefined ? '' : event.toolName) +
+              '\n参数：' + (event.argumentsText === undefined ? '' : event.argumentsText) +
+              '\n结果：' + (event.content === undefined ? '' : event.content));
+            this.scheduleCloudStreamMessageUpdate(chatSessionId, assistantMessageId,
+              currentStreamRenderContent(), toolTraceLines);
+          }
+        }
+      });
+      let scope = this.mainAgentScopeFactory.create({
+        agentId: 'main', userId: 'local-user', sessionId: chatSessionId,
+        runId: 'main-' + new Date().getTime().toString()
+      });
+      let result = await runtime.runPrepared(cloudMessagesToRuntime(contextMessages),
+        { text: task, scope: scope, imageDataUrls: this.pendingChatImageDataUrls }, runtimeSpec);
       let response = result.content;
       let responseForMessage = streamedContent.length > 0 ? currentStreamRenderContent() : response;
       this.finishCloudStreamMessageUpdate(chatSessionId, assistantMessageId, responseForMessage, toolTraceLines);

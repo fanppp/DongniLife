@@ -1,0 +1,166 @@
+import { AgentExecutionTarget, AgentImageAttachments, AgentRunResult, AgentSpec } from './AgentHarnessTypes';
+import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
+import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
+import { AgentRuntimeSpec } from '../agent-core/runtime/AgentRuntimeTypes';
+import { AgentImageEncoder } from './AgentImageEncoder';
+import { AgentEvent, AgentEventListener } from './AgentHarnessTypes';
+import { makeAgentEnd, makeAgentError, makeAgentStart, makeToolEnd, makeToolStart,
+  makeTurnEnd, makeTurnStart } from './AgentEvents';
+import { RuntimeEvent } from '../agent-core/runtime/AgentRuntimeTypes';
+import { ClockPort } from '../agent-core/ports/AgentPorts';
+
+export class RuntimeAgentTarget implements AgentExecutionTarget {
+  private spec: AgentSpec;
+  private runtimeSpec: AgentRuntimeSpec;
+  private runtime: AgentRuntime;
+  private scopeFactory: AgentScopeFactory;
+  private running: boolean = false;
+  private cancelRequested: boolean = false;
+  private lastIterations: number = 0;
+  private lastToolCallCount: number = 0;
+  private listeners: AgentEventListener[] = [];
+  private clock?: ClockPort;
+
+  constructor(spec: AgentSpec, runtimeSpec: AgentRuntimeSpec, runtime: AgentRuntime,
+    scopeFactory: AgentScopeFactory, clock?: ClockPort) {
+    this.spec = spec;
+    this.runtimeSpec = runtimeSpec;
+    this.runtime = runtime;
+    this.scopeFactory = scopeFactory;
+    this.clock = clock;
+    this.runtime.setEventSink((event: RuntimeEvent): void => { this.emitRuntimeEvent(event); });
+  }
+
+  subscribe(listener: AgentEventListener): () => void {
+    this.listeners.push(listener);
+    return (): void => {
+      this.listeners = this.listeners.filter((item: AgentEventListener): boolean => item !== listener);
+    };
+  }
+
+  getSpec(): AgentSpec {
+    return this.spec;
+  }
+
+  get isBusy(): boolean {
+    return this.running;
+  }
+
+  async prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string): Promise<AgentRunResult> {
+    let hasUris = images !== undefined && images.uris !== undefined && images.uris.length > 0;
+    let hasDataUrls = images !== undefined && images.dataUrls !== undefined && images.dataUrls.length > 0;
+    if (hasUris && hasDataUrls) {
+      throw new Error('图片附件 uris 与 dataUrls 不能同时提供。');
+    }
+    if (images !== undefined) {
+      let uriValues = images.uris === undefined ? [] : images.uris;
+      let dataValues = images.dataUrls === undefined ? [] : images.dataUrls;
+      for (let i = 0; i < uriValues.length; i++) {
+        if (uriValues[i].trim().length === 0) {
+          throw new Error('图片路径不能为空。');
+        }
+      }
+      for (let i = 0; i < dataValues.length; i++) {
+        if (dataValues[i].trim().length === 0) {
+          throw new Error('图片 data URL 不能为空。');
+        }
+      }
+    }
+    if (this.running) {
+      throw new Error('该智能体正在处理其他任务，请稍候。');
+    }
+    this.running = true;
+    this.cancelRequested = false;
+    this.lastIterations = 0;
+    this.lastToolCallCount = 0;
+    let runId = (runIdPrefix === undefined ? 'runtime-' : runIdPrefix) + this.now().toString();
+    let scope = this.scopeFactory.create({
+      agentId: this.spec.id,
+      userId: 'agent-user:' + this.spec.id,
+      sessionId: 'agent-session:' + this.spec.id,
+      runId: runId
+    });
+    try {
+      this.emit(makeAgentStart(this.spec.id, runId, this.now(), text, '',
+        this.runtimeSpec.model, this.runtimeSpec.tools.map((tool): string => tool.definition.name)));
+      let dataUrls: string[] = images === undefined || images.dataUrls === undefined ? [] : images.dataUrls.slice();
+      let imagePaths: string[] = [];
+      if (images !== undefined && images.uris !== undefined && images.uris.length > 0) {
+        imagePaths = await this.spec.sessionStore.adoptImages(images.uris);
+        for (let i = 0; i < imagePaths.length; i++) {
+          dataUrls.push(await AgentImageEncoder.encodeUri(imagePaths[i]));
+        }
+      }
+      let result = await this.runtime.prompt({ text: text, scope: scope,
+        imageDataUrls: dataUrls, imagePaths: imagePaths }, this.runtimeSpec);
+      this.emit(makeAgentEnd(this.spec.id, runId, new Date().getTime(), result.content,
+        result.finishReason, result.iterations, result.toolCallCount, result.finishReason === 'limit'));
+      return {
+        runId: runId,
+        agentId: this.spec.id,
+        content: result.content,
+        finishReason: result.finishReason,
+        iterations: result.iterations,
+        toolCallCount: result.toolCallCount,
+        reachedLimit: result.finishReason === 'limit'
+      };
+    } catch (error) {
+      let message = (error as Error).message;
+      if (this.cancelRequested) {
+        this.emit({ kind: 'run_cancelled', agentId: this.spec.id, runId: runId, at: this.now() });
+        this.emit(makeAgentEnd(this.spec.id, runId, this.now(), '', 'cancelled',
+          this.lastIterations, this.lastToolCallCount, false));
+      } else {
+        this.emit(makeAgentError(this.spec.id, runId, this.now(), message));
+        this.emit(makeAgentEnd(this.spec.id, runId, this.now(), '', 'error',
+          this.lastIterations, this.lastToolCallCount, false));
+      }
+      throw error as Error;
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private emitRuntimeEvent(event: RuntimeEvent): void {
+    if (event.iteration > this.lastIterations) {
+      this.lastIterations = event.iteration;
+    }
+    if (event.kind === 'tool_start') {
+      this.lastToolCallCount += 1;
+    }
+    if (event.kind === 'turn_start') {
+      this.emit(makeTurnStart(this.spec.id, event.scope.runId, this.now()));
+    } else if (event.kind === 'turn_end') {
+      this.emit(makeTurnEnd(this.spec.id, event.scope.runId, this.now(), event.content === undefined ? '' : event.content));
+    } else if (event.kind === 'tool_start') {
+      this.emit(makeToolStart(this.spec.id, event.scope.runId, this.now(),
+        event.toolCallId === undefined ? '' : event.toolCallId, event.toolName === undefined ? '' : event.toolName,
+        event.argumentsText === undefined ? '' : event.argumentsText));
+    } else if (event.kind === 'tool_end') {
+      this.emit(makeToolEnd(this.spec.id, event.scope.runId, this.now(),
+        event.toolCallId === undefined ? '' : event.toolCallId, event.toolName === undefined ? '' : event.toolName,
+        event.argumentsText === undefined ? '' : event.argumentsText, event.success === true,
+        event.terminal === true, event.content === undefined ? '' : event.content,
+        event.durationMs === undefined ? 0 : event.durationMs));
+    }
+  }
+
+  private emit(event: AgentEvent): void {
+    let snapshot = this.listeners.slice();
+    for (let i = 0; i < snapshot.length; i++) {
+      try { snapshot[i](event); } catch (_error) { }
+    }
+  }
+
+  abort(): void {
+    if (this.running) {
+      this.cancelRequested = true;
+      this.runtime.cancel();
+      return;
+    }
+  }
+
+  private now(): number {
+    return this.clock === undefined ? new Date().getTime() : this.clock.now();
+  }
+}

@@ -1,9 +1,6 @@
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 import { CloudModelConfig } from '../../utils/CloudModelClient';
-import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
 import { SubAgentRegistry } from '../SubAgentRegistry';
-import { SubAgentRunner } from '../SubAgentRunner';
-import { ScriptedLoop, SubAgentLoop } from '../SubAgentLoop';
 import { SandboxEscapeError, SubAgentSandbox } from '../SubAgentSandbox';
 import { SubAgentMemory } from '../SubAgentMemory';
 import {
@@ -14,9 +11,10 @@ import {
 } from '../SubAgentTypes';
 import { createHealthAgentSpec } from './HealthAgentSpec';
 import { createTravelAgentSpec } from '../travel/TravelAgentSpec';
+import { runRuntimeScript } from '../SubAgentEval';
 
 // 评测用例与框架级检查（设计稿 §8 固定用例 E1-E4）。
-// E4/脚本用例 = SubAgentEvalCase 数组（ScriptedLoop 确定性执行）；
+// E4/脚本用例 = SubAgentEvalCase 数组（ScriptedModelPort + AgentRuntime 确定性执行）；
 // E1/E2/E3 需要沙箱/跨 agent/审计字段级断言，以检查函数导出，随 C4 挂载进 CI。
 
 // —— E4 + 常规脚本用例（走 SubAgentEval 断言链） ——
@@ -108,7 +106,7 @@ export function runSandboxEscapeCheck(storage: DataManagerStorage,
   return failures;
 }
 
-// —— E2 记忆隔离（Runner + ScriptedLoop 全链路） ——
+// —— E2 记忆隔离（AgentRuntime 全链路） ——
 
 export async function runMemoryIsolationCheck(storage: DataManagerStorage,
   filesDir: string, config: CloudModelConfig): Promise<SubAgentEvalFailure[]> {
@@ -120,10 +118,7 @@ export async function runMemoryIsolationCheck(storage: DataManagerStorage,
     { content: '', toolCalls: [{ name: 'save_memory', argumentsText: '{"text":"用户对花生过敏"}' }] },
     { content: '已记录过敏信息。', toolCalls: [] }
   ];
-  let runner = new SubAgentRunner(registry,
-    (toolRegistry: ChatToolRegistry): SubAgentLoop => new ScriptedLoop(toolRegistry, healthSteps),
-    storage);
-  await runner.run('health', '我对花生过敏', config, filesDir);
+  await runRuntimeScript(createHealthAgentSpec(), healthSteps, storage, filesDir, config);
 
   // 主 Agent 只读访问：health 记忆可见
   let healthEntries = registry.readMemory('health', filesDir);
@@ -148,8 +143,6 @@ export async function runMemoryIsolationCheck(storage: DataManagerStorage,
 export async function runAuditCompletenessCheck(storage: DataManagerStorage,
   filesDir: string, config: CloudModelConfig): Promise<SubAgentEvalFailure[]> {
   let failures: SubAgentEvalFailure[] = [];
-  let registry = new SubAgentRegistry(storage);
-  registry.register(createHealthAgentSpec());
   let steps: SubAgentScriptStep[] = [
     {
       content: '',
@@ -160,10 +153,7 @@ export async function runAuditCompletenessCheck(storage: DataManagerStorage,
     },
     { content: '记录完成。', toolCalls: [] }
   ];
-  let runner = new SubAgentRunner(registry,
-    (toolRegistry: ChatToolRegistry): SubAgentLoop => new ScriptedLoop(toolRegistry, steps),
-    storage);
-  let result = await runner.run('health', '记一下午餐', config, filesDir);
+  let result = await runRuntimeScript(createHealthAgentSpec(), steps, storage, filesDir, config);
   let sandbox = new SubAgentSandbox(filesDir, 'health', storage);
   let record = sandbox.readJson<SubAgentAuditRecord | null>('audit/' + result.runId + '.json', null);
   if (record === null) {

@@ -8,8 +8,7 @@ import {
   CloudToolCallFunction
 } from '../utils/CloudModelClient';
 
-// 评测替身（设计稿 §4.7）：按脚本步骤实现 CloudModelPort，替代 ScriptedLoop 的
-// 循环级替身——评测覆盖 loop 全链路（ChatReactAgent 真跑）。
+// 评测替身（设计稿 §4.7）：按脚本步骤实现 CloudModelPort，覆盖 AgentRuntime loop 全链路。
 // 一致性约束（§8）：同一脚本步骤同时驱动 chatCompletion（直接返回完整结果）与
 // chatCompletionStream（content 按 delta 切片回调后返回同一个结果对象），
 // 保证 ChatReactAgent.requestCompletion 的 stream/非 stream 分叉读到同一数据源。

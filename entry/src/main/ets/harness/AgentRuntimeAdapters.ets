@@ -1,0 +1,222 @@
+import {
+  CloudChatCompletionOptions,
+  CloudChatMessage,
+  CloudContentPart,
+  CloudImagePart,
+  CloudTextPart,
+  CloudImageUrl,
+  CloudChatToolDefinition,
+  CloudModelConfig,
+  CloudModelPort,
+  CloudToolCall
+} from '../utils/CloudModelClient';
+import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
+import { AgentSessionStore } from './AgentHarnessTypes';
+import { ChatMessage, CHAT_MESSAGE_KIND_CHAT, createChatMessage } from '../pages/chat/ChatSessionTypes';
+import { ModelPort, ModelRequest, ModelResponse, ModelStreamListener, ModelToolDefinition, ModelToolCall } from '../agent-core/ports/AgentPorts';
+import { RuntimeMessage, RuntimeSessionPort, RuntimeTool, RuntimeToolContext, RuntimeToolResult } from '../agent-core/runtime/AgentRuntimeTypes';
+import { CancellationToken } from '../agent-core/runtime/CancellationToken';
+
+export class CloudModelPortAdapter implements ModelPort {
+  private port: CloudModelPort;
+  private configProvider: () => CloudModelConfig;
+
+  constructor(port: CloudModelPort, configProvider: () => CloudModelConfig) {
+    this.port = port;
+    this.configProvider = configProvider;
+  }
+
+  async complete(request: ModelRequest): Promise<ModelResponse> {
+    let result = await this.port.chatCompletion(this.toOptions(request));
+    return this.toResponse(result.content, result.finishReason, result.toolCalls);
+  }
+
+  async stream(request: ModelRequest, listener: ModelStreamListener): Promise<ModelResponse> {
+    let result = await this.port.chatCompletionStream(this.toOptions(request), {
+      onContentDelta: (delta: string): void => { listener.onContentDelta(delta); }
+    });
+    return this.toResponse(result.content, result.finishReason, result.toolCalls);
+  }
+
+  cancel(): void {
+    this.port.cancelActiveRequests();
+  }
+
+  private toOptions(request: ModelRequest): CloudChatCompletionOptions {
+    let config = this.configProvider();
+    let messages: CloudChatMessage[] = request.messages.map((message: RuntimeMessage): CloudChatMessage => {
+      let imageUrls = message.imageDataUrls === undefined ? [] : message.imageDataUrls;
+      if (imageUrls.length === 0) {
+        let plainMessage: CloudChatMessage = { role: message.role, content: message.content };
+        if (message.toolCallId !== undefined) {
+          plainMessage.tool_call_id = message.toolCallId;
+        }
+        if (message.toolCalls !== undefined) {
+          plainMessage.tool_calls = message.toolCalls.map((call): CloudToolCall => {
+            return { id: call.id, type: 'function', function: {
+              name: call.name, arguments: call.argumentsText
+            } };
+          });
+        }
+        return plainMessage;
+      }
+      let parts: CloudContentPart[] = [];
+      let textPart: CloudTextPart = { type: 'text', text: message.content };
+      parts.push(textPart);
+      for (let i = 0; i < imageUrls.length; i++) {
+        let imageUrl: CloudImageUrl = { url: imageUrls[i] };
+        let imagePart: CloudImagePart = { type: 'image_url', image_url: imageUrl };
+        parts.push(imagePart);
+      }
+      let multipartMessage: CloudChatMessage = { role: message.role, content: parts };
+      if (message.toolCallId !== undefined) {
+        multipartMessage.tool_call_id = message.toolCallId;
+      }
+      if (message.toolCalls !== undefined) {
+        multipartMessage.tool_calls = message.toolCalls.map((call): CloudToolCall => {
+          return { id: call.id, type: 'function', function: {
+            name: call.name, arguments: call.argumentsText
+          } };
+        });
+      }
+      return multipartMessage;
+    });
+    let options: CloudChatCompletionOptions = {
+      baseUrl: config.plannerBaseUrl,
+      apiKey: config.plannerApiKey === undefined ? '' : config.plannerApiKey,
+      model: request.model === 'configured-planner' ? config.plannerModel : request.model,
+      messages: messages,
+      temperature: request.temperature,
+      maxTokens: request.maxTokens,
+      tools: request.tools.map((tool: ModelToolDefinition): CloudChatToolDefinition => {
+        let definition: CloudChatToolDefinition = { type: 'function', function: {
+          name: tool.name, description: tool.description, parameters: tool.parameters, strict: false
+        } };
+        return definition;
+      }),
+      toolChoice: request.tools.length > 0 ? 'auto' : undefined,
+      logResponseContent: false
+    };
+    return options;
+  }
+
+  private toResponse(content: string, finishReason: string, calls: CloudToolCall[]): ModelResponse {
+    return {
+      content: content,
+      finishReason: finishReason,
+      toolCalls: calls.map((call: CloudToolCall): ModelToolCall => {
+        let toolCall: ModelToolCall = { id: call.id, name: call.function.name,
+          argumentsText: call.function.arguments === undefined ? '{}' : call.function.arguments };
+        return toolCall;
+      })
+    };
+  }
+}
+
+export class ChatToolRuntimeAdapter implements RuntimeTool {
+  definition: ModelToolDefinition;
+  private tool: ChatTool;
+  private context: ChatToolExecutionContext;
+
+  constructor(tool: ChatTool, context: ChatToolExecutionContext) {
+    this.tool = tool;
+    this.context = context;
+    this.definition = {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters
+    };
+  }
+
+  setContext(context: RuntimeToolContext): void {
+    this.context = {
+      filesDir: context.filesDir,
+      sessionId: context.sessionId,
+      userMessage: context.userMessage,
+      imageDataUrls: context.imageDataUrls
+    };
+  }
+
+  async execute(_callId: string, argumentsText: string, _token: CancellationToken): Promise<RuntimeToolResult> {
+    let content = await this.tool.execute(argumentsText, this.context);
+    let terminal = this.tool.terminalResultMessage !== undefined &&
+      this.tool.terminalResultMessage(content) !== null;
+    return { content: content, success: true, terminal: terminal };
+  }
+}
+
+export class AgentSessionRuntimeAdapter implements RuntimeSessionPort {
+  private store: AgentSessionStore;
+
+  constructor(store: AgentSessionStore) {
+    this.store = store;
+  }
+
+  async load(): Promise<RuntimeMessage[]> {
+    return this.store.loadHistory().map((message: ChatMessage): RuntimeMessage => {
+      return { role: message.role, content: message.content,
+        imagePaths: message.imagePaths === undefined ? [] : message.imagePaths.slice() };
+    });
+  }
+
+  async append(message: RuntimeMessage): Promise<void> {
+    let chatMessage = createChatMessage('runtime-' + new Date().getTime().toString(),
+      message.role === 'assistant' ? 'assistant' : 'user', CHAT_MESSAGE_KIND_CHAT,
+      message.content, new Date().getTime());
+    if (message.imagePaths !== undefined && message.imagePaths.length > 0) {
+      chatMessage.imagePaths = message.imagePaths.slice();
+    }
+    if (message.role === 'assistant') {
+      this.store.appendAssistant(chatMessage);
+    } else {
+      this.store.appendUser(chatMessage);
+    }
+  }
+
+  async replace(messages: RuntimeMessage[]): Promise<void> {
+    this.store.clear?.();
+    for (let i = 0; i < messages.length; i++) {
+      await this.append(messages[i]);
+    }
+  }
+}
+
+export class NoopSessionRuntimeAdapter implements RuntimeSessionPort {
+  async load(): Promise<RuntimeMessage[]> { return []; }
+  async append(_message: RuntimeMessage): Promise<void> { }
+  async replace(_messages: RuntimeMessage[]): Promise<void> { }
+}
+
+export function cloudMessagesToRuntime(messages: CloudChatMessage[]): RuntimeMessage[] {
+  let result: RuntimeMessage[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    let message = messages[i];
+    let text = '';
+    let images: string[] = [];
+    if (typeof message.content === 'string') {
+      text = message.content;
+    } else {
+      for (let p = 0; p < message.content.length; p++) {
+        let part = message.content[p];
+        if (part.type === 'text') {
+          text += (part as CloudTextPart).text;
+        } else {
+          images.push((part as CloudImagePart).image_url.url);
+        }
+      }
+    }
+    let runtimeMessage: RuntimeMessage = { role: message.role, content: text, imageDataUrls: images };
+    if (message.tool_calls !== undefined) {
+      runtimeMessage.toolCalls = message.tool_calls.map((call: CloudToolCall): ModelToolCall => {
+        let toolCall: ModelToolCall = { id: call.id, name: call.function.name,
+          argumentsText: call.function.arguments === undefined ? '{}' : call.function.arguments };
+        return toolCall;
+      });
+    }
+    if (message.tool_call_id !== undefined) {
+      runtimeMessage.toolCallId = message.tool_call_id;
+    }
+    result.push(runtimeMessage);
+  }
+  return result;
+}
