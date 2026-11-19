@@ -149,11 +149,21 @@
   注：P3 给 SubAgentToolEnv 加了 filesDir 字段、travel 加 save_trip 工具；agents E1-E4
   评测不直接构造 env（走 Runner），未受签名变更影响，但本轮未重跑 agents 套件（仅 recommend 五套）。
   历史发现并修复的真 bug：时钟源混用（RecService 内部 Date.now 与场景注入时间不一致导致幂等误判）。
-- **装机实测：未做**（本轮设备离线，用户确认）。以下链路仅编译+逻辑验证，未经真机：
-  智能体 Tab 交互、ask_sub_agent 真实模型路由、此刻推荐 UI 展示与反馈点击、
-  快递分享→信号→推荐全链路；**P3 新增**：LOCATION 权限弹窗（精确/模糊/拒绝三分支）、
-  真机定位→围栏标签→迁移事件、save_trip 真实模型调用→信号落盘、到达城市→高德
-  regeo+place/around→在途推荐、关开关→清缓存删基线。
+- **装机实测（T1，2026-11-19 真机 4DV0224B07017774 走查）**：已验证 ✅：
+  App 安装启动零 JS_ERROR；智能体 Tab（health 记忆4条/任务4次、travel 列表+详情页记忆/审计/聊天区渲染）；
+  此刻推荐 meal 卡「加点蛋白质？」真实出卡，点「不感兴趣」→ feedback.json(dismissCount=1)+
+  feedback-log(kind=dismissed)+pool item state='dismissed' 全部落盘（60s 去重窗挡住连点，符合设计）；
+  **聊天 save_trip→saveTripSignal 抽取后复用**：发"明天去杭州出差"→trip 信号落盘
+  (place=杭州,time=2026-11-20~2026-11-22,ttlDays=4)+travel 沙箱记忆(source='tool')；
+  **首页 trip R1 行前提醒**「出发去杭州/明天出发今晚收拾行李」出卡；
+  **截图分享→trip 意图卡**：分享高铁票截图→「识别到的意图/上海·11-25/交给旅游助手」卡渲染→
+  点确认→「已添加 ✓」+信号落盘+travel 记忆（与聊天链路同一 saveTripSignal）；
+  **express 负面用例**：分享菜鸟包裹截图（内容含"已从驿站取出"=已取件）→意图卡正确不出；
+  consumeOverlapping 正确性：杭州(11-20~22)与上海(11-25)日期不重叠，两信号共存未误删。
+  未验证（本轮条件不具备）：LOCATION 权限弹窗三分支+真机定位围栏（用户未开位置服务开关）、
+  到达城市→高德 regeo/place-around 在途推荐（人不在目的地城市）、express 意图卡正面用例
+  （未分享未取件截图）、ask_sub_agent 主聊天真实模型转交（历史链路，未重测）。
+  测试数据已清理（trip 信号/travel 记忆/相册测试图/meal dismiss 反馈）。
 - **Jev**：本机实测 api.typesafe.ai 不可达（HTTP=000，2026-11-18）；真实联调 =
   独立验收项（需网络可达 + API key，key 走 env→rawfile 注入不入库）。
 - **P3 网络依赖诚实边界**：高德 place/around、regeocode、getCurrentLocation 均需真机+
@@ -165,7 +175,7 @@
 
 | # | 事项 | 依赖 | 说明 |
 |---|---|---|---|
-| T1 | **装机实测**：子Agent Tab/路由 + 此刻推荐 + 快递链路 + **P3 trip** + **截图意图分发** | 用户启动模拟器或连真机 | 走查剧本：记一餐→饭点出推荐→反馈→池变化；分享快递截图→**意图卡「添加取件提醒」→确认→取件推荐→完成→信号消费**（注意：保存为事实/待办不再自动落快递信号，必须点意图卡）；分享高铁票截图→**意图卡「交给旅游助手」→确认→行前推荐**；分享外卖订单截图→**意图卡「记给健康助手」→确认→智能体页 health 记忆可见**；聊天发健康任务→ask_sub_agent 转交→子Agent沙箱有记忆与审计；**P3：开「位置服务」开关→权限弹窗三分支→聊天让旅游助手 save_trip→行前提醒→（模拟到目的地城市）在途推荐→completed 消费信号→关开关清缓存** |
+| T1 | ~~**装机实测**~~ ✅ **主体已走查**（2026-11-19 真机，详见 §2.4）：智能体Tab/此刻推荐反馈落盘/聊天save_trip/trip行前提醒/**截图分享trip意图卡→确认→信号落盘**/express已取件负面用例 均通过。残留待验：LOCATION权限三分支+定位围栏（需开位置服务开关）、到达城市在途推荐（需人在目的地）、express意图卡正面用例（分享未取件截图） | 用户配合开开关/换地点/分享未取件图 | — |
 | T2 | E1-E4 + recommend 评测挂进 `entry/src/test/`（CI 化） | hvigor test 脚手架确认 | 评测代码已就位（agents/health/HealthEvalCases、recommend/*EvalCases、trip/TripEvalCases）；node harness（tools/build_trip_harness.py）已能实跑，差 hvigor test 入口挂载 |
 | T3 | 完整画像展示页（堵 §2.3 缺口） | 需用户确认做不做 | 把 loadProfileMarkdown 的系统推断画像呈现给用户，与手填资料页并列或合并 |
 
