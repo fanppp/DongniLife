@@ -25,6 +25,30 @@ export function stableTextHash(value: string): string {
   return (hash >>> 0).toString(16);
 }
 
+function requestFingerprint(request: ModelRequest): string {
+  let text = request.model + '|' + request.maxTokens.toString() + '|' + request.temperature.toString();
+  for (let i = 0; i < request.messages.length; i++) {
+    text += '|m:' + request.messages[i].role + ':' + request.messages[i].content;
+  }
+  for (let i = 0; i < request.tools.length; i++) {
+    text += '|t:' + request.tools[i].name + ':' + request.tools[i].description + ':' + JSON.stringify(request.tools[i].parameters);
+  }
+  return stableTextHash(text);
+}
+
+function copyExchange(exchange: RecordedModelExchange): RecordedModelExchange {
+  return { sequence: exchange.sequence,
+    request: { model: exchange.request.model, maxTokens: exchange.request.maxTokens,
+      temperature: exchange.request.temperature,
+      messages: exchange.request.messages.map((message) => ({ role: message.role, content: message.content,
+        imageDataUrls: message.imageDataUrls === undefined ? undefined : message.imageDataUrls.slice() })),
+      tools: exchange.request.tools.map((tool) => ({ name: tool.name, description: tool.description,
+        parameters: tool.parameters })) },
+    response: { content: exchange.response.content, finishReason: exchange.response.finishReason,
+      toolCalls: exchange.response.toolCalls.map((call) => ({ id: call.id, name: call.name,
+        argumentsText: call.argumentsText })) } };
+}
+
 export interface RunRecorder {
   record(exchange: RecordedModelExchange, scope: AgentScope): Promise<void>;
   finish(record: RunRecord, scope: AgentScope): Promise<void>;
@@ -47,18 +71,18 @@ export class InMemoryRunRecorder implements RunRecorder {
       current = [];
       this.exchanges.set(scope.runId, current);
     }
-    current.push({ sequence: exchange.sequence, request: exchange.request, response: exchange.response });
+    current.push(copyExchange(exchange));
   }
 
   async finish(record: RunRecord, scope: AgentScope): Promise<void> {
-    let captured = record.exchanges.length === 0 ? this.getExchanges(scope.runId) : record.exchanges.slice();
+    let captured = record.exchanges.length === 0 ? this.getExchanges(scope.runId) : record.exchanges.map(copyExchange);
     this.exchanges.delete(scope.runId);
     this.records.set(scope.runId, {
       schemaVersion: record.schemaVersion,
       agentId: record.agentId,
       runId: record.runId,
       promptHash: record.promptHash,
-      exchanges: captured,
+      exchanges: captured.map(copyExchange),
       createdAt: record.createdAt
     });
   }
@@ -68,13 +92,13 @@ export class InMemoryRunRecorder implements RunRecorder {
     this.exchanges.delete(scope.runId);
     this.records.set(scope.runId, {
       schemaVersion: 1, agentId: scope.agentId, runId: scope.runId,
-      promptHash: 'failed:' + error.message, exchanges: captured, createdAt: new Date().getTime()
+      promptHash: 'failed:' + error.message, exchanges: captured.map(copyExchange), createdAt: new Date().getTime()
     });
   }
 
   getExchanges(runId: string): RecordedModelExchange[] {
     let current = this.exchanges.get(runId);
-    return current === undefined ? [] : current.slice();
+    return current === undefined ? [] : current.map(copyExchange);
   }
 
   getRecord(runId: string): RunRecord | null {
@@ -87,7 +111,7 @@ export class InMemoryRunRecorder implements RunRecorder {
       agentId: record.agentId,
       runId: record.runId,
       promptHash: record.promptHash,
-      exchanges: record.exchanges.slice(),
+      exchanges: record.exchanges.map(copyExchange),
       createdAt: record.createdAt
     };
   }
@@ -104,7 +128,7 @@ export class ReplayModelPort implements ModelPort {
   async complete(_request: ModelRequest): Promise<ModelResponse> {
     let exchange = this.next();
     this.assertRequest(_request, exchange.request);
-    return exchange.response;
+    return copyExchange(exchange).response;
   }
 
   async stream(_request: ModelRequest, listener: ModelStreamListener): Promise<ModelResponse> {
@@ -114,7 +138,7 @@ export class ReplayModelPort implements ModelPort {
     if (response.content.length > 0) {
       listener.onContentDelta(response.content);
     }
-    return response;
+    return copyExchange({ sequence: exchange.sequence, request: exchange.request, response: response }).response;
   }
 
   cancel(): void { }
@@ -129,9 +153,7 @@ export class ReplayModelPort implements ModelPort {
   }
 
   private assertRequest(actual: ModelRequest, expected: ModelRequest): void {
-    if (actual.model !== expected.model || actual.maxTokens !== expected.maxTokens ||
-      actual.temperature !== expected.temperature || actual.messages.length !== expected.messages.length ||
-      actual.tools.length !== expected.tools.length) {
+    if (requestFingerprint(actual) !== requestFingerprint(expected)) {
       throw new Error('Replay model request mismatch.');
     }
   }
