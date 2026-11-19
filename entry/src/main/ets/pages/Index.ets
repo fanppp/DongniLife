@@ -222,6 +222,7 @@ import { DEBUG_ENABLED_STORAGE_KEY, DebugSettings } from '../utils/DebugSettings
 import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
 import { AgentRuntimeSpec } from '../agent-core/runtime/AgentRuntimeTypes';
+import { AgentRunService } from '../services/agent/AgentRunService';
 import { PluginHost } from '../agent-core/runtime/AgentPlugin';
 import { CloudModelPortAdapter, ChatToolRuntimeAdapter, NoopSessionRuntimeAdapter,
   cloudMessagesToRuntime } from '../harness/AgentRuntimeAdapters';
@@ -546,6 +547,7 @@ struct Index {
   private calendarConsentShownForegroundEpoch: number = -1;
   private calendarConsentPending: boolean = false;
   private startupServicesReady: boolean = false;
+  private agentRunService: AgentRunService = new AgentRunService();
 
   @StorageProp('appForegroundEpoch') @Watch('maybeShowCalendarConsent')
   private appForegroundEpoch: number = 0;
@@ -3817,7 +3819,7 @@ struct Index {
         agentId: 'main', userId: 'local-user', sessionId: chatSessionId,
         runId: 'main-' + new Date().getTime().toString()
       });
-      let result = await runtime.runPrepared(cloudMessagesToRuntime(contextMessages),
+      let result = await this.agentRunService.runPrepared(runtime, cloudMessagesToRuntime(contextMessages),
         { text: task, scope: scope, imageDataUrls: this.pendingChatImageDataUrls }, runtimeSpec);
       let response = result.content;
       let responseForMessage = streamedContent.length > 0 ? currentStreamRenderContent() : response;
