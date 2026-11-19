@@ -285,9 +285,16 @@ export namespace fileIo {
       try { resolve(fs.writeSync(fd, Buffer.from(buffer))); } catch (e) { reject(e as Error); }
     });
   }
-  export function stat(path: string): Promise<{ size: number }> {
+  export function stat(path: string | number): Promise<{ size: number }> {
     return new Promise<{ size: number }>((resolve, reject) => {
-      try { let s = fs.statSync(path); resolve({ size: s.size }); } catch (e) { reject(e as Error); }
+      try {
+        if (typeof path === 'number') {
+          let st = fs.fstatSync(path);
+          resolve({ size: st.size });
+          return;
+        }
+        let s = fs.statSync(path); resolve({ size: s.size });
+      } catch (e) { reject(e as Error); }
     });
   }
 }

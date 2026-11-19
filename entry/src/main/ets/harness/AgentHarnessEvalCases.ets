@@ -5,6 +5,7 @@ import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { SubAgentAuditRecord } from '../agents/SubAgentTypes';
 import { AgentHarness } from './AgentHarness';
 import { ScriptedModelPort, ScriptedModelPortOptions, ScriptedStep, scriptedToolCall } from './ScriptedModelPort';
+import { fileIoOpenTarget } from './SubAgentSessionStore';
 import { AuditWriter } from './AuditWriter';
 import { parseJsonCompat } from '../utils/JsonCompat';
 import {
@@ -445,6 +446,27 @@ function delay(ms: number): Promise<void> {
   return new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 }
 
+// ⑩ 图片 URI 处理回归（曾把 file://media/... 误剥前缀致 no such file）
+export function harnessImageUriChecks(): HarnessEvalFailure[] {
+  let failures: HarnessEvalFailure[] = [];
+  // datashare URI（相册/相机）必须原样保留，交给 fileIo.open 走 URI 授权
+  let datashare = 'file://media/Photo/12/IMG_0001/IMG_0001.jpg';
+  if (fileIoOpenTarget(datashare) !== datashare) {
+    failures.push(fail('uri-datashare', 'datashare URI altered: ' + fileIoOpenTarget(datashare)));
+  }
+  // file:/// 三斜杠=真实路径，剥 file:// 前缀得 /storage/...
+  let real = 'file:///storage/Users/currentUser/photo.jpg';
+  if (fileIoOpenTarget(real) !== '/storage/Users/currentUser/photo.jpg') {
+    failures.push(fail('uri-realpath', 'file:/// not stripped: ' + fileIoOpenTarget(real)));
+  }
+  // 裸路径原样
+  let bare = '/data/storage/el2/base/files/x.jpg';
+  if (fileIoOpenTarget(bare) !== bare) {
+    failures.push(fail('uri-bare', 'bare path altered: ' + fileIoOpenTarget(bare)));
+  }
+  return failures;
+}
+
 export async function runAllHarnessChecks(): Promise<HarnessEvalFailure[]> {
   let all: HarnessEvalFailure[] = [];
   all = all.concat(await harnessStreamChecks());
@@ -456,5 +478,6 @@ export async function runAllHarnessChecks(): Promise<HarnessEvalFailure[]> {
   all = all.concat(await harnessBusyChecks());
   all = all.concat(await harnessErrorCleanupChecks());
   all = all.concat(await harnessMultiTurnChecks());
+  all = all.concat(harnessImageUriChecks());
   return all;
 }

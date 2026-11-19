@@ -19,8 +19,15 @@ function emptySessionFile(): SubAgentSessionFile {
   return { messages: [] };
 }
 
-function stripFileUri(path: string): string {
-  return path.startsWith('file://') ? path.substring(7) : path;
+// 对齐主聊天已验证的 fileIoOpenTarget：只剥 file:/// （三斜杠=真实文件路径），
+// datashare URI（file://media/...）原样保留交给 fileIo.open（系统走 URI 授权）。
+// export 供评测回归（曾把 file://media 误剥成 media/ 导致 no such file）。
+export function fileIoOpenTarget(uri: string): string {
+  let normalized = uri.trim();
+  if (normalized.startsWith('file:///')) {
+    return normalized.substring('file://'.length);
+  }
+  return normalized;
 }
 
 function fileNameFromPath(path: string): string {
@@ -64,17 +71,18 @@ export class SubAgentSessionStore implements AgentSessionStore {
   async adoptImages(uris: string[]): Promise<string[]> {
     let adopted: string[] = [];
     for (let i = 0; i < uris.length; i++) {
-      let source = stripFileUri(uris[i].trim());
-      if (source.length === 0) {
+      let uri = uris[i].trim();
+      if (uri.length === 0) {
         throw new Error('第' + (i + 1).toString() + '张图片路径为空');
       }
-      let fileName = fileNameFromPath(source);
-      if (fileName.length === 0) {
+      // 文件名取自 URI 末段（datashare URI 也适用）；取不到则用时间戳兜底。
+      let fileName = fileNameFromPath(uri);
+      if (fileName.length === 0 || fileName.indexOf('.') < 0) {
         fileName = 'image-' + new Date().getTime().toString() + '-' + i.toString() + '.jpg';
       }
       let relative = ASSETS_DIR + '/' + this.uniqueAssetName(fileName);
       let target = this.sandbox.resolve(relative);
-      await this.copyFile(source, target);
+      await this.copyFile(uri, target);
       adopted.push('file://' + target);
     }
     return adopted;
@@ -97,14 +105,16 @@ export class SubAgentSessionStore implements AgentSessionStore {
     }
   }
 
-  private async copyFile(sourcePath: string, targetPath: string): Promise<void> {
+  private async copyFile(sourceUri: string, targetPath: string): Promise<void> {
     this.sandbox.storageRef().ensureDir(this.sandbox.resolve(ASSETS_DIR));
     let sourceFile: fileIo.File | null = null;
     let targetFile: fileIo.File | null = null;
     try {
-      sourceFile = await fileIo.open(sourcePath, fileIo.OpenMode.READ_ONLY);
+      // source 用 fileIoOpenTarget（datashare URI 原样、file:/// 剥前缀），系统走 URI 授权。
+      sourceFile = await fileIo.open(fileIoOpenTarget(sourceUri), fileIo.OpenMode.READ_ONLY);
       targetFile = await fileIo.open(targetPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
-      let stat = await fileIo.stat(sourcePath);
+      // stat 用 fd（datashare URI 不能按路径 stat）。单次读满 size，与主聊天 copyFile 一致。
+      let stat = await fileIo.stat(sourceFile.fd);
       let buffer = new ArrayBuffer(stat.size);
       await fileIo.read(sourceFile.fd, buffer);
       await fileIo.write(targetFile.fd, buffer);
