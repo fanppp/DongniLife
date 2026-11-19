@@ -8,6 +8,7 @@ import { ChatReactAgentRunOptions } from '../utils/ChatReactAgent';
 import { CloudChatMessage, CloudContentPart, CloudImagePart, CloudImageUrl, CloudModelConfig, CloudTextPart } from '../utils/CloudModelClient';
 import { SubAgentSandbox } from './SubAgentSandbox';
 import { SubAgentMemory, SubAgentMemoryEntry } from './SubAgentMemory';
+import { createMemoryTools } from './SubAgentMemoryTools';
 import { SubAgentAudit } from './SubAgentAudit';
 import { SubAgentLoop, SubAgentLoopFactory } from './SubAgentLoop';
 import { SubAgentRegistry } from './SubAgentRegistry';
@@ -232,96 +233,7 @@ export class SubAgentRunner {
   }
 
   private createBuiltinMemoryTools(env: SubAgentToolEnv): ChatTool[] {
-    let saveTool: ChatTool = {
-      name: SAVE_MEMORY_TOOL_NAME,
-      description: '把一条值得长期记住的事实写入本助手自己的记忆库。只存与本助手领域相关的稳定事实。',
-      parameters: this.saveMemoryParams(),
-      strict: false,
-      execute: async (argsText: string, _ctx: ChatToolExecutionContext): Promise<string> => {
-        return this.executeSaveMemory(env, argsText);
-      }
-    };
-    let recallTool: ChatTool = {
-      name: RECALL_MEMORY_TOOL_NAME,
-      description: '检索本助手已保存的记忆条目。返回最近若干条记忆文本。',
-      parameters: this.recallMemoryParams(),
-      strict: false,
-      execute: async (argsText: string, _ctx: ChatToolExecutionContext): Promise<string> => {
-        return this.executeRecallMemory(env, argsText);
-      }
-    };
-    return [saveTool, recallTool];
-  }
-
-  private saveMemoryParams(): Object {
-    let textProp: SchemaStringProp = {
-      type: 'string',
-      description: '要记住的一条事实文本。'
-    };
-    let properties: Record<string, Object> = { 'text': textProp as Object };
-    let params: SaveMemoryParams = {
-      type: 'object',
-      description: '保存一条记忆。',
-      properties: properties,
-      additionalProperties: false
-    };
-    return params as Object;
-  }
-
-  private recallMemoryParams(): Object {
-    let limitProp: SchemaNumberProp = {
-      type: 'number',
-      description: '最多返回多少条记忆，省略默认 20。'
-    };
-    let properties: Record<string, Object> = { 'limit': limitProp as Object };
-    let params: SaveMemoryParams = {
-      type: 'object',
-      description: '检索已保存的记忆。',
-      properties: properties,
-      additionalProperties: false
-    };
-    return params as Object;
-  }
-
-  private async executeSaveMemory(env: SubAgentToolEnv, argsText: string): Promise<string> {
-    try {
-      let args = parseJsonCompat<SaveMemoryArgs>(argsText.trim().length === 0 ? '{}' : argsText.trim());
-      let text = args.text === undefined ? '' : args.text;
-      if (text.trim().length === 0) {
-        return this.errorPayload('text 不能为空');
-      }
-      let entry = await env.memory.add(text, 'tool');
-      let payload: SaveMemoryOkPayload = { ok: true, id: entry.id };
-      return this.stringify(payload as Object);
-    } catch (e) {
-      let err = e as Error;
-      return this.errorPayload(err.message);
-    }
-  }
-
-  private async executeRecallMemory(env: SubAgentToolEnv, argsText: string): Promise<string> {
-    try {
-      let args = parseJsonCompat<RecallMemoryArgs>(argsText.trim().length === 0 ? '{}' : argsText.trim());
-      let entries = env.memory.list();
-      let limit = args.limit === undefined ? 20 : args.limit;
-      if (limit > 0 && entries.length > limit) {
-        entries = entries.slice(entries.length - limit);
-      }
-      let payload: RecallMemoryOkPayload = { ok: true, entries: entries };
-      return this.stringify(payload as Object);
-    } catch (e) {
-      let err = e as Error;
-      return this.errorPayload(err.message);
-    }
-  }
-
-  private errorPayload(message: string): string {
-    let payload: ToolErrorPayload = { ok: false, error: message };
-    return this.stringify(payload as Object);
-  }
-
-  private stringify(payload: Object): string {
-    return stringifyJsonCompat(payload);
+    return createMemoryTools(env.memory);
   }
 
   /**

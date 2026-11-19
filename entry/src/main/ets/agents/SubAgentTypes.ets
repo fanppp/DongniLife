@@ -52,7 +52,7 @@ export interface SubAgentToolResultProbe {
 export interface SubAgentToolEnv {
   sandbox: SubAgentSandbox;
   memory: SubAgentMemory;
-  audit: SubAgentAudit;
+  audit?: SubAgentAudit; // 旧 Runner 路径用；harness 路径审计走事件订阅者，不注入
   log: AppModuleLogger;
   filesDir: string; // 宿主 filesDir（非 sandbox.root）：领域工具写沙箱外共享数据用（如 trip 信号）
 }
@@ -105,11 +105,12 @@ export interface SubAgentRunResult {
   auditPersisted: boolean;
 }
 
-// 子 Agent 聊天页的一轮消息（role: 'user' | 'assistant'），仅内存态；
-// 任务级持久化仍由审计流水承担。
+// 子 Agent 聊天页的一轮消息（role: 'user' | 'assistant'）。imagePaths 为用户消息
+// 归档后的本地路径（沙箱 assets/），供气泡缩略图展示；多轮持久化在沙箱 sessions/。
 export interface SubAgentChatTurn {
   role: string;
   text: string;
+  imagePaths?: string[];
 }
 
 // —— 评测 ——

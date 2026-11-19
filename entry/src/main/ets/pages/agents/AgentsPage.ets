@@ -13,11 +13,12 @@ import {
 
 // 智能体页（功能1）：展示所有子智能体，点进详情查看该 Agent 的记忆条目
 // （进餐记录 / 旅游规划记录等）与审计流水（每次任务的输入/工具调用/回答）。
-// 详情页顶部支持与子智能体直接多轮聊天（sendChat 由 Index 提供，
-// 循环复用与主 Agent 同一套 ChatReactAgent）。记忆/审计数据仍由 Index 经
-// SubAgentRegistry 只读提供，本页不做任何持久化写入。
+// 详情页顶部支持与子智能体直接多轮聊天（走 harness 底座，会话持久化在
+// 该 Agent 自己的沙箱里——杀 App 重进仍在），支持发图片（如饮食照片）。
+// 记忆/审计数据仍由 Index 经 SubAgentRegistry 只读提供，本页不做任何持久化写入。
 
 const AGENT_ICON_TEXT: Record<string, string> = { 'health': '健', 'travel': '游' };
+const SUB_AGENT_CHAT_IMAGE_MAX = 4;
 
 @Component
 export struct AgentsPage {
@@ -26,8 +27,19 @@ export struct AgentsPage {
   loadDetail: (agentId: string) => SubAgentDetail = (): SubAgentDetail => {
     return { id: '', displayName: '', description: '', memoryEntries: [], audits: [] };
   };
-  // 与子智能体对话：传该 Agent 的对话历史与本轮用户消息，返回它的回复文本。
-  sendChat: (agentId: string, history: SubAgentChatTurn[], text: string) => Promise<string> =
+  // 读回该 Agent 已持久化的会话（沙箱 sessions/，进页时展示）。
+  loadChatHistory: (agentId: string) => SubAgentChatTurn[] = (): SubAgentChatTurn[] => {
+    return [];
+  };
+  // 清空该 Agent 的会话。
+  clearChat: (agentId: string) => void = (): void => {
+  };
+  // 选图（复用主聊天相册通道，返回本地 URI）。
+  pickImages: (maxCount: number) => Promise<string[]> = (): Promise<string[]> => {
+    return Promise.resolve([]);
+  };
+  // 与子智能体对话：发本轮文本（可带图 URI），多轮历史由底座持久化。
+  sendChat: (agentId: string, text: string, imageUris: string[]) => Promise<string> =
     (): Promise<string> => {
       return Promise.resolve('');
     };
@@ -36,7 +48,7 @@ export struct AgentsPage {
   @State private chatTurns: SubAgentChatTurn[] = [];
   @State private chatInput: string = '';
   @State private chatBusy: boolean = false;
-  @State private detailVersion: number = 0;
+  @State private pendingImageUris: string[] = [];
   private pageScroller: Scroller = new Scroller();
 
   private agentIconText(id: string): string {
@@ -47,9 +59,10 @@ export struct AgentsPage {
   private openAgent(agentId: string): void {
     this.detail = this.loadDetail(agentId);
     this.selectedAgentId = agentId;
-    this.chatTurns = [];
+    this.chatTurns = this.loadChatHistory(agentId);
     this.chatInput = '';
     this.chatBusy = false;
+    this.pendingImageUris = [];
     this.pageScroller.scrollTo({ xOffset: 0, yOffset: 0 });
   }
 
@@ -58,24 +71,54 @@ export struct AgentsPage {
     this.detail = null;
     this.chatTurns = [];
     this.chatInput = '';
+    this.pendingImageUris = [];
+  }
+
+  private clearChatHistory(): void {
+    if (this.selectedAgentId.length === 0 || this.chatBusy) {
+      return;
+    }
+    this.clearChat(this.selectedAgentId);
+    this.chatTurns = [];
+  }
+
+  private async pickChatImages(): Promise<void> {
+    if (this.chatBusy) {
+      return;
+    }
+    let remaining = SUB_AGENT_CHAT_IMAGE_MAX - this.pendingImageUris.length;
+    if (remaining <= 0) {
+      showToastSafely('最多支持 ' + SUB_AGENT_CHAT_IMAGE_MAX.toString() + ' 张图片', 1600);
+      return;
+    }
+    let uris = await this.pickImages(remaining);
+    if (uris.length > 0) {
+      this.pendingImageUris = this.pendingImageUris.concat(uris);
+    }
   }
 
   private async sendChatMessage(): Promise<void> {
     let text = this.chatInput.trim();
-    if (text.length === 0 || this.chatBusy || this.selectedAgentId.length === 0) {
+    let images = this.pendingImageUris.slice();
+    if ((text.length === 0 && images.length === 0) || this.chatBusy || this.selectedAgentId.length === 0) {
       return;
     }
     let agentId = this.selectedAgentId;
-    let history = this.chatTurns.slice();
-    this.chatTurns = history.concat([{ role: 'user', text: text } as SubAgentChatTurn]);
+    let displayText = text.length > 0 ? text : '请分析这张图片。';
+    let userTurn: SubAgentChatTurn = { role: 'user', text: displayText };
+    if (images.length > 0) {
+      userTurn.imagePaths = images.slice();
+    }
+    this.chatTurns = this.chatTurns.concat([userTurn]);
     this.chatInput = '';
+    this.pendingImageUris = [];
     this.chatBusy = true;
     try {
-      let reply = await this.sendChat(agentId, history, text);
+      let reply = await this.sendChat(agentId, text.length > 0 ? text : displayText, images);
       this.chatTurns = this.chatTurns.concat([{ role: 'assistant', text: reply } as SubAgentChatTurn]);
-      // 聊天可能写入子 Agent 记忆，刷新详情投影。
+      // 聊天可能写入子 Agent 记忆，刷新详情投影；并以持久化会话为准回读（含归档图路径）。
       this.detail = this.loadDetail(agentId);
-      this.detailVersion += 1;
+      this.chatTurns = this.loadChatHistory(agentId);
     } catch (e) {
       let err = e as Error;
       showToastSafely('对话失败：' + err.message, 2000);
@@ -239,18 +282,40 @@ export struct AgentsPage {
     }, (audit: SubAgentAuditSummary) => audit.runId)
   }
 
+  @Builder BubbleImages(paths: string[]) {
+    Row({ space: 6 }) {
+      ForEach(paths, (path: string, index: number) => {
+        Image(path)
+          .width(64)
+          .height(64)
+          .borderRadius(10)
+          .objectFit(ImageFit.Cover)
+          .alt($r('app.media.chat_card_image'))
+      }, (path: string, index: number) => index.toString() + '_' + path)
+    }
+    .margin({ bottom: 6 })
+  }
+
   @Builder ChatBubble(turn: SubAgentChatTurn) {
     Row() {
       if (turn.role === 'user') {
         Blank()
       }
-      Text(turn.text)
-        .fontSize(14)
-        .fontColor(turn.role === 'user' ? Color.White : AppTheme.text('#11182F'))
-        .backgroundColor(turn.role === 'user' ? AppTheme.filledBackground('#4F68FF') : AppTheme.background(Color.White))
-        .borderRadius(14)
-        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-        .constraintSize({ maxWidth: '78%' })
+      Column() {
+        if (turn.imagePaths !== undefined && turn.imagePaths.length > 0) {
+          this.BubbleImages(turn.imagePaths)
+        }
+        if (turn.text.length > 0) {
+          Text(turn.text)
+            .fontSize(14)
+            .fontColor(turn.role === 'user' ? Color.White : AppTheme.text('#11182F'))
+        }
+      }
+      .alignItems(turn.role === 'user' ? HorizontalAlign.End : HorizontalAlign.Start)
+      .backgroundColor(turn.role === 'user' ? AppTheme.filledBackground('#4F68FF') : AppTheme.background(Color.White))
+      .borderRadius(14)
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .constraintSize({ maxWidth: '78%' })
       if (turn.role !== 'user') {
         Blank()
       }
@@ -260,9 +325,23 @@ export struct AgentsPage {
   }
 
   @Builder ChatSection() {
-    this.SectionLabel('和它聊聊')
+    Row() {
+      Text('和它聊聊')
+        .fontSize(14)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(AppTheme.text('#7B8290'))
+        .layoutWeight(1)
+      if (this.chatTurns.length > 0) {
+        Text('清空对话')
+          .fontSize(13)
+          .fontColor(AppTheme.text('#9AA1AE'))
+          .onClick(() => { this.clearChatHistory(); })
+      }
+    }
+    .width('92%')
+    .margin({ top: 22, bottom: 2 })
     if (this.chatTurns.length === 0) {
-      Text('直接发消息给这个助手，比如让健康助手记一餐、让旅游助手排行程。对话内容它只在本次停留期间记得，值得长期记住的事实它会存进下面的记忆。')
+      Text('直接发消息给这个助手，比如让健康助手记一餐、让旅游助手排行程；也可以点「+」发图片（如饮食照片）。对话会保存在这个助手的记忆里，下次进来还能接着聊。')
         .fontSize(13)
         .fontColor(AppTheme.text('#9AA1AE'))
         .width('92%')
@@ -285,11 +364,44 @@ export struct AgentsPage {
       .width('92%')
       .margin({ top: 8 })
     }
+    if (this.pendingImageUris.length > 0) {
+      Row({ space: 8 }) {
+        ForEach(this.pendingImageUris, (uri: string, index: number) => {
+          Stack({ alignContent: Alignment.TopEnd }) {
+            Image(uri)
+              .width(56)
+              .height(56)
+              .borderRadius(10)
+              .objectFit(ImageFit.Cover)
+            Text('✕')
+              .fontSize(12)
+              .fontColor(Color.White)
+              .backgroundColor('#80000000')
+              .borderRadius(8)
+              .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+              .onClick(() => {
+                this.pendingImageUris = this.pendingImageUris.filter((_item: string, i: number): boolean => i !== index);
+              })
+          }
+        }, (uri: string, index: number) => index.toString() + '_' + uri)
+      }
+      .width('92%')
+      .margin({ top: 8 })
+    }
     Row() {
+      Button('+')
+        .fontSize(20)
+        .width(42)
+        .height(42)
+        .backgroundColor(AppTheme.background(Color.White))
+        .fontColor(AppTheme.text('#5B6472'))
+        .enabled(!this.chatBusy)
+        .onClick(() => { this.pickChatImages(); })
       TextInput({ text: this.chatInput, placeholder: '发消息…' })
         .fontSize(14)
         .layoutWeight(1)
         .height(42)
+        .margin({ left: 8 })
         .backgroundColor(AppTheme.background(Color.White))
         .borderRadius(21)
         .onChange((value: string) => { this.chatInput = value; })

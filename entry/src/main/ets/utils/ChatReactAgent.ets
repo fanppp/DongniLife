@@ -3,8 +3,8 @@ import {
   CloudChatCompletionResult,
   CloudChatMessage,
   CloudChatToolDefinition,
-  CloudModelClient,
   CloudModelConfig,
+  CloudModelPort,
   cloudPlannerApiKey
 } from './CloudModelClient';
 import {
@@ -14,6 +14,20 @@ import {
 } from './ChatToolRegistry';
 export type ChatReactTraceHandler = (line: string) => void;
 export type ChatReactContentDeltaHandler = (delta: string) => void;
+
+// 结构化工具执行回调（设计稿 §4.2a）：与字符串 onTrace 并存（P3 删字符串版），
+// 供 harness 桥接成类型化事件，杜绝审计侧对 trace 字符串的反解析。
+export interface ChatToolStructuredEnd {
+  toolCallId: string;
+  toolName: string;
+  argumentsText: string;
+  success: boolean;
+  terminal: boolean;
+  content: string;
+  durationMs: number;
+}
+export type ChatToolStartHandler = (toolCallId: string, toolName: string, argumentsText: string) => void;
+export type ChatToolEndHandler = (result: ChatToolStructuredEnd) => void;
 
 export interface ChatReactAgentRunOptions {
   maxIterations?: number;
@@ -30,6 +44,8 @@ export interface ChatReactAgentRunOptions {
   beforeIteration?: () => Promise<void>;
   onTrace?: ChatReactTraceHandler;
   onContentDelta?: ChatReactContentDeltaHandler;
+  onToolExecutionStart?: ChatToolStartHandler;
+  onToolExecutionEnd?: ChatToolEndHandler;
 }
 
 export interface ChatReactAgentResult {
@@ -73,10 +89,10 @@ const QWEN_GENERAL_INSTRUCT_PRESET: QwenChatSamplingPreset = {
 };
 
 export class ChatReactAgent {
-  private client: CloudModelClient;
+  private client: CloudModelPort;
   private registry: ChatToolRegistry;
 
-  constructor(client: CloudModelClient, registry: ChatToolRegistry = createDefaultChatToolRegistry()) {
+  constructor(client: CloudModelPort, registry: ChatToolRegistry = createDefaultChatToolRegistry()) {
     this.client = client;
     this.registry = registry;
   }
@@ -115,10 +131,27 @@ export class ChatReactAgent {
           userMessage: options.userMessage === undefined ? '' : options.userMessage,
           imageDataUrls: options.imageDataUrls
         };
+        let rawArgsText = toolCall.function.arguments === undefined ? '' : toolCall.function.arguments;
+        if (options.onToolExecutionStart !== undefined) {
+          options.onToolExecutionStart(toolCall.id, toolCall.function.name, rawArgsText);
+        }
+        let toolStartedAt = Date.now();
         let toolResult = await this.registry.executeToolCall(toolCall, toolContext);
         toolCallCount += 1;
         if (options.onTrace !== undefined) {
           options.onTrace(toolResult.traceLine);
+        }
+        if (options.onToolExecutionEnd !== undefined) {
+          let structuredEnd: ChatToolStructuredEnd = {
+            toolCallId: toolResult.toolCallId,
+            toolName: toolResult.toolName,
+            argumentsText: toolResult.argumentsText,
+            success: toolResult.success,
+            terminal: toolResult.terminal,
+            content: toolResult.content,
+            durationMs: Date.now() - toolStartedAt
+          };
+          options.onToolExecutionEnd(structuredEnd);
         }
         if (toolResult.terminal) {
           // 用户已经拒绝或取消具备设备副作用的操作，不再请求下一轮模型，避免再次发起同一工具调用。

@@ -161,6 +161,10 @@ import { SubAgentRegistry } from '../agents/SubAgentRegistry';
 import { createAskSubAgentTool, buildSubAgentRoutingPromptBlock } from '../agents/SubAgentHostTool';
 import { createHealthAgentSpec } from '../agents/health/HealthAgentSpec';
 import { createTravelAgentSpec } from '../agents/travel/TravelAgentSpec';
+import { AgentHarness } from '../harness/AgentHarness';
+import { AgentHarnessRegistry } from '../harness/AgentHarnessRegistry';
+import { createSubAgentHarness, SubAgentHarnessBundle } from '../harness/SubAgentHarnessFactory';
+import { AgentDeps, AgentImageAttachments, AgentSpec } from '../harness/AgentHarnessTypes';
 import {
   SubAgentAuditRecord,
   SubAgentAuditSummary,
@@ -168,8 +172,6 @@ import {
   SubAgentDetail,
   SubAgentOverview
 } from '../agents/SubAgentTypes';
-import { SubAgentRunner } from '../agents/SubAgentRunner';
-import { ReactLoop, SubAgentLoop } from '../agents/SubAgentLoop';
 import { SubAgentMemoryEntry } from '../agents/SubAgentMemory';
 import { AgentsPage } from './agents/AgentsPage';
 import { RecService } from '../recommend/RecService';
@@ -511,6 +513,9 @@ struct Index {
   private dataManagerFacade: DataManagerFacade | null = null;
   private subAgentStorage: DataManagerStorage = new DataManagerStorage();
   private subAgentRegistry: SubAgentRegistry | null = null;
+  // 执行层：子 Agent harness 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
+  // subAgentRegistry 仅作只读投影（读沙箱 memory/audit 文件），执行全走 harness。
+  private subAgentHarnessRegistry: AgentHarnessRegistry = new AgentHarnessRegistry();
   // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），
   // 供 runOptions.imageDataUrls 透传给工具（ask_sub_agent 转发给子 Agent）。
   private pendingChatImageDataUrls: string[] = [];
@@ -1753,19 +1758,30 @@ struct Index {
       dataManagerWarn('initSubAgents skipped: filesDir is empty');
       return;
     }
+    // 只读投影层（读沙箱 memory/audit 文件，供智能体页展示）
     let registry = new SubAgentRegistry(this.subAgentStorage);
     registry.register(createHealthAgentSpec());
     registry.register(createTravelAgentSpec());
     this.subAgentRegistry = registry;
-    // 主→子编排：把「转交子智能体」注册成主 Agent 的工具，主 Agent 在 ReAct 循环里自主决定何时调用。
-    this.chatToolRegistry.registerTool(createAskSubAgentTool(
-      registry,
-      this.cloudClient,
-      (): CloudModelConfig => this.getCloudConfig(),
-      (): string => this.filesDir
-    ));
+
+    // 执行层：每个子 Agent 一个常驻 harness 实例（会话/记忆/权限沙箱隔离）。
+    let depsBase: AgentDeps = {
+      modelPort: this.cloudClient,
+      storage: this.subAgentStorage,
+      filesDirProvider: (): string => this.filesDir,
+      configProvider: (): CloudModelConfig => this.getCloudConfig()
+    };
+    let healthBundle: SubAgentHarnessBundle =
+      createSubAgentHarness(createHealthAgentSpec(), this.subAgentStorage, this.filesDir, depsBase);
+    let travelBundle: SubAgentHarnessBundle =
+      createSubAgentHarness(createTravelAgentSpec(), this.subAgentStorage, this.filesDir, depsBase);
+    this.subAgentHarnessRegistry.register(healthBundle.harness);
+    this.subAgentHarnessRegistry.register(travelBundle.harness);
+
+    // 主→子编排：把「转交子智能体」注册成主 Agent 的工具（转发到 harness 实例）。
+    this.chatToolRegistry.registerTool(createAskSubAgentTool(this.subAgentHarnessRegistry));
     this.refreshSubAgentOverviews();
-    dataManagerInfo('initSubAgents done: agents=' + registry.list().length);
+    dataManagerInfo('initSubAgents done: agents=' + this.subAgentHarnessRegistry.list().length);
   }
 
   private initRecService(): void {
@@ -2039,13 +2055,14 @@ struct Index {
   }
 
   /**
-   * 子智能体聊天（AgentsPage sendChat 回调）：把页内对话历史转成模型消息，
-   * 经 SubAgentRunner 跑一轮——循环本体与主聊天同一套 ChatReactAgent（ReactLoop 端口），
-   * 沙箱/记忆/审计照常生效。
+   * 子智能体聊天（AgentsPage sendChat 回调）：转发到该 agent 的常驻 harness 实例。
+   * 多轮历史由 harness 的 sessionStore 持久化（沙箱 sessions/），本方法只发本轮——
+   * 杀 App 重进、切页再回来都能续上（loadSubAgentChatHistory 读回展示）。
+   * imageUris 非空时走图片路径（harness 内 adopt+编码）；循环/沙箱/记忆/审计全走同一套底座。
    */
-  private async sendSubAgentChat(agentId: string, history: SubAgentChatTurn[], text: string): Promise<string> {
-    let registry = this.subAgentRegistry;
-    if (registry === null || registry.get(agentId) === null) {
+  private async sendSubAgentChat(agentId: string, text: string, imageUris: string[]): Promise<string> {
+    let target = this.subAgentHarnessRegistry.get(agentId);
+    if (target === null) {
       throw new Error('子智能体未注册：' + agentId);
     }
     if (this.filesDir.length === 0) {
@@ -2054,15 +2071,65 @@ struct Index {
     if (!this.isCloudConfigReady()) {
       throw new Error('请先在设置中配置模型服务。');
     }
-    let historyMessages: CloudChatMessage[] = [];
-    for (let i = 0; i < history.length; i++) {
-      historyMessages.push({ role: history[i].role, content: history[i].text });
+    if (imageUris.length === 0) {
+      let result = await target.prompt(text);
+      return result.content;
     }
-    let runner = new SubAgentRunner(registry,
-      (toolRegistry: ChatToolRegistry): SubAgentLoop => new ReactLoop(this.cloudClient, toolRegistry),
-      this.subAgentStorage);
-    let result = await runner.run(agentId, text, this.getCloudConfig(), this.filesDir, historyMessages);
+    let attachments: AgentImageAttachments = { uris: imageUris };
+    let result = await target.prompt(text, attachments);
     return result.content;
+  }
+
+  /** 读回子智能体已持久化的会话（转 SubAgentChatTurn 供 AgentsPage 展示）。 */
+  private loadSubAgentChatHistory(agentId: string): SubAgentChatTurn[] {
+    let target = this.subAgentHarnessRegistry.get(agentId);
+    if (target === null) {
+      return [];
+    }
+    let messages = target.getSpec().sessionStore.loadHistory();
+    let turns: SubAgentChatTurn[] = [];
+    for (let i = 0; i < messages.length; i++) {
+      let message = messages[i];
+      if (message.kind !== CHAT_MESSAGE_KIND_CHAT || message.content.trim().length === 0) {
+        continue;
+      }
+      if (message.role === 'user' || message.role === 'assistant') {
+        let turn: SubAgentChatTurn = { role: message.role, text: message.content };
+        if (message.role === 'user') {
+          let paths = message.imagePaths === undefined ? [] : message.imagePaths;
+          if (paths.length > 0) {
+            turn.imagePaths = paths.slice();
+          }
+        }
+        turns.push(turn);
+      }
+    }
+    return turns;
+  }
+
+  /** 清空子智能体会话（AgentsPage「清空对话」）。 */
+  private clearSubAgentChat(agentId: string): void {
+    let target = this.subAgentHarnessRegistry.get(agentId);
+    if (target === null) {
+      return;
+    }
+    let store = target.getSpec().sessionStore;
+    if (store.clear !== undefined) {
+      store.clear();
+    }
+  }
+
+  /** 子智能体聊天选图（AgentsPage pickImages 回调）：复用主聊天的相册取图通道。 */
+  private async pickSubAgentImages(maxCount: number): Promise<string[]> {
+    try {
+      let picker = new GalleryPhotoPicker();
+      return await picker.selectImageUris(maxCount);
+    } catch (e) {
+      let err = e as Error;
+      AppLogger.warnCause('SubAgent.Attachment', 'pick image failed', err);
+      showToastSafely('选择图片失败：' + err.message, 1800);
+      return [];
+    }
   }
 
   private reloadDataManagerViewModels(): void {
@@ -2087,11 +2154,9 @@ struct Index {
     let content = roleBlock + '\n\n' + timeBlock +
       '\n\n只传当前任务必要资料，不发送无关个人记忆。' +
       '回答基于已有资料时说明信息来源或不确定性；资料缺失时主动询问用户是否补充。';
-    if (this.subAgentRegistry !== null) {
-      let routingBlock = buildSubAgentRoutingPromptBlock(this.subAgentRegistry);
-      if (routingBlock.length > 0) {
-        content += '\n\n' + routingBlock;
-      }
+    let routingBlock = buildSubAgentRoutingPromptBlock(this.subAgentHarnessRegistry);
+    if (routingBlock.length > 0) {
+      content += '\n\n' + routingBlock;
     }
     if (profileBlock.length > 0) {
       content += '\n\n' + profileBlock;
@@ -4267,8 +4332,11 @@ struct Index {
         overviews: this.subAgentOverviews,
         navigationBottomInset: this.mainTabBottomInset(),
         loadDetail: (agentId: string): SubAgentDetail => { return this.loadSubAgentDetail(agentId); },
-        sendChat: (agentId: string, history: SubAgentChatTurn[], text: string): Promise<string> => {
-          return this.sendSubAgentChat(agentId, history, text);
+        loadChatHistory: (agentId: string): SubAgentChatTurn[] => { return this.loadSubAgentChatHistory(agentId); },
+        clearChat: (agentId: string): void => { this.clearSubAgentChat(agentId); },
+        pickImages: (maxCount: number): Promise<string[]> => { return this.pickSubAgentImages(maxCount); },
+        sendChat: (agentId: string, text: string, imageUris: string[]): Promise<string> => {
+          return this.sendSubAgentChat(agentId, text, imageUris);
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])

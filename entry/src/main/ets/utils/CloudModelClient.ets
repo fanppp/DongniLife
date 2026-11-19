@@ -299,7 +299,18 @@ interface GalleryFieldAnalysisBundle {
   rawText: string;
 }
 
-export class CloudModelClient {
+// 模型端口（设计稿 §4.7，O2 关闭）：ChatReactAgent/AgentHarness 依赖本接口而非
+// 具体类，使评测可注入 fake（ScriptedModelPort）。CloudModelClient 直接 implements
+// 本接口（纯声明、零方法改动，由编译器保证契约满足；不另设 adapter 对象，避免死代码）。
+// 评测 fake：同一脚本同时驱动流式/非流式两方法，验收断言两条路径结果逐字段一致。
+export interface CloudModelPort {
+  chatCompletion(options: CloudChatCompletionOptions): Promise<CloudChatCompletionResult>;
+  chatCompletionStream(options: CloudChatCompletionOptions,
+    callbacks: CloudChatCompletionStreamCallbacks): Promise<CloudChatCompletionResult>;
+  cancelActiveRequests(): void;
+}
+
+export class CloudModelClient implements CloudModelPort {
   private activeRequests: http.HttpRequest[] = [];
   private readonly galleryChatOptions: CloudChatOptions = {
     temperature: 0,
