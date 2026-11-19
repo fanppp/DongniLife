@@ -43,12 +43,14 @@ import {
   fallbackShareInsight
 } from '../../utils/ShareInsightService';
 import { ShareMemoryWriter } from '../../utils/ShareMemoryWriter';
+import { ShareIntentProposal, ShareIntentRouter } from '../../utils/ShareIntentRouter';
 
 const PAGE_BACKGROUND_COLOR: string = '#F7FAFE';
 
 interface ShareResultItem {
   result: GalleryAnalysisResult;
   insight: ShareInsight;
+  proposals: ShareIntentProposal[];
   savedAs: string;
 }
 
@@ -70,6 +72,10 @@ struct ShareResultPage {
   @State items: ShareResultItem[] = [];
   @State errorText: string = '';
   @State sensitiveConfirmed: boolean = false;
+  // 意图卡状态：一律按 proposal.uid 增删（稳定键，不依赖可变 index）
+  @State executedUids: string[] = [];
+  @State dismissedUids: string[] = [];
+  @State executingUid: string = '';
 
   @StorageLink('galleryApiBaseUrl') galleryApiBaseUrl: string = DEFAULT_GALLERY_API_BASE_URL;
   @StorageLink('galleryApiKey') galleryApiKey: string = DEFAULT_GALLERY_API_KEY;
@@ -210,9 +216,16 @@ struct ShareResultPage {
         } else {
           insight = fallbackShareInsight(valid[i]);
         }
-        collected.push({ result: valid[i], insight: insight, savedAs: '' });
+        collected.push({
+          result: valid[i],
+          insight: insight,
+          proposals: ShareIntentRouter.buildProposals(valid[i], insight),
+          savedAs: ''
+        });
       }
       this.items = collected;
+      this.executedUids = [];
+      this.dismissedUids = [];
       this.analyzing = false;
       // 用户在分析期间离开：按“仅本次查看”清理刚落盘的结果。
       if (this.dismissed) { this.discardResults(); }
@@ -299,6 +312,63 @@ struct ShareResultPage {
 
   private subAgentPlaceholder(domain: string): void {
     showToastSafely(domain + ' Agent 即将上线，当前可先保存为记忆', 2000);
+  }
+
+  // —— 意图卡（IntentRoutingDesign §3.4）：用户点「确认」才执行，防重复只认 uid ——
+
+  private isProposalHandled(proposal: ShareIntentProposal): boolean {
+    return this.dismissedUids.indexOf(proposal.uid) >= 0;
+  }
+
+  private isProposalExecuted(proposal: ShareIntentProposal): boolean {
+    return this.executedUids.indexOf(proposal.uid) >= 0;
+  }
+
+  private confirmIntent(proposal: ShareIntentProposal): void {
+    if (this.isProposalExecuted(proposal) || this.executingUid.length > 0) { return; }
+    if (this.hasSensitiveUnconfirmed()) {
+      this.showSensitiveIntentConfirm(proposal);
+      return;
+    }
+    this.runIntent(proposal);
+  }
+
+  private showSensitiveIntentConfirm(proposal: ShareIntentProposal): void {
+    this.getUIContext().showAlertDialog({
+      title: '包含敏感内容',
+      message: '识别到截图可能包含个人敏感资料（证件、住址、病历等）。确认执行「' + proposal.title + '」吗？',
+      autoCancel: true,
+      primaryButton: {
+        value: '取消',
+        action: () => {}
+      },
+      secondaryButton: {
+        value: '确认执行',
+        fontColor: '#E5484D',
+        action: () => {
+          this.sensitiveConfirmed = true;
+          this.runIntent(proposal);
+        }
+      }
+    });
+  }
+
+  private async runIntent(proposal: ShareIntentProposal): Promise<void> {
+    this.executingUid = proposal.uid;
+    try {
+      let message = await ShareIntentRouter.execute(this.filesDir, proposal);
+      this.executedUids = this.executedUids.concat(proposal.uid);
+      showToastSafely(message, 2000);
+    } catch (e) {
+      AppLogger.errorCause('Share', 'Execute share intent failed', e as Error);
+      showToastSafely('执行失败：' + (e as Error).message, 2500);
+    }
+    this.executingUid = '';
+  }
+
+  private dismissIntent(proposal: ShareIntentProposal): void {
+    if (this.isProposalExecuted(proposal) || this.isProposalHandled(proposal)) { return; }
+    this.dismissedUids = this.dismissedUids.concat(proposal.uid);
   }
 
   @Builder HeaderBuilder() {
@@ -433,6 +503,71 @@ struct ShareResultPage {
     }
   }
 
+  @Builder IntentCards(item: ShareResultItem) {
+    if (item.proposals.length > 0) {
+      Column({ space: 8 }) {
+        ForEach(item.proposals, (proposal: ShareIntentProposal) => {
+          if (!this.isProposalHandled(proposal)) {
+            Column({ space: 8 }) {
+              Row({ space: 6 }) {
+                Text(proposal.title)
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#4F68FF')
+                  .backgroundColor('#EAF1FF')
+                  .borderRadius(8)
+                  .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                Text('识别到的意图')
+                  .fontSize(11)
+                  .fontColor(AppTheme.text('#A2A8B5'))
+              }
+              .width('100%')
+              Text(proposal.summary)
+                .fontSize(13)
+                .lineHeight(20)
+                .fontColor(AppTheme.text('#3D4351'))
+                .width('100%')
+              if (this.isProposalExecuted(proposal)) {
+                Text('已添加 ✓')
+                  .fontSize(12)
+                  .fontColor('#0F9D58')
+                  .width('100%')
+              } else {
+                Row({ space: 10 }) {
+                  Button('忽略')
+                    .fontSize(12)
+                    .fontColor(AppTheme.text('#7B8290'))
+                    .backgroundColor(AppTheme.background('#E9EDF5'))
+                    .borderRadius(14)
+                    .height(28)
+                    .layoutWeight(1)
+                    .enabled(this.executingUid.length === 0)
+                    .onClick(() => { this.dismissIntent(proposal); })
+                  Button(this.executingUid === proposal.uid ? '执行中…' : proposal.actionLabel)
+                    .fontSize(12)
+                    .fontColor(Color.White)
+                    .backgroundColor('#4F68FF')
+                    .borderRadius(14)
+                    .height(28)
+                    .layoutWeight(2)
+                    .enabled(this.executingUid.length === 0)
+                    .onClick(() => { this.confirmIntent(proposal); })
+                }
+                .width('100%')
+              }
+            }
+            .width('100%')
+            .padding(10)
+            .backgroundColor('#F5F8FF')
+            .borderRadius(12)
+            .alignItems(HorizontalAlign.Start)
+          }
+        }, (proposal: ShareIntentProposal) => proposal.uid)
+      }
+      .width('100%')
+    }
+  }
+
   @Builder ResultCard(item: ShareResultItem) {
     Column({ space: 10 }) {
       Row({ space: 12 }) {
@@ -476,6 +611,7 @@ struct ShareResultPage {
           .width('100%')
       }
       this.DomainChips(item)
+      this.IntentCards(item)
       this.StructuredRows(item)
       ForEach(item.result.details, (detail: string) => {
         Text('· ' + detail)

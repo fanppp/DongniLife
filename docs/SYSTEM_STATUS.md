@@ -1,8 +1,9 @@
 # 懂你 Life · 系统现状与待做清单
 
-> 更新：2026-11-19（P3 行程位置推荐落地后）。本文档只描述**当前代码真实状态**；
+> 更新：2026-11-19（截图意图分发落地后）。本文档只描述**当前代码真实状态**；
 > 设计过程稿见 `docs/SubAgentsDesign.md`、`docs/RecommendationDesign.md`、
-> `docs/TripScenarioDesign.md`（P3 详设，含 codex 4 轮审核记录），
+> `docs/TripScenarioDesign.md`（P3 详设，含 codex 4 轮审核记录）、
+> `docs/IntentRoutingDesign.md`（意图分发，一轮窄审），
 > 产品范围见 `docs/PRODUCT_REQUIREMENTS_V1.md`。
 
 ## 一、系统全景（现在的 App 长什么样）
@@ -81,7 +82,33 @@
   RuleDecisionClient（默认）+ JevClient（配置门控，未启用）+ FakeJevClient（测试）；
   Jev→Rule 回退链已评测验证。
 
-### 2.2b 定位服务（`utils/RecLocationService.ets` + `recommend/LocationLabel.ets`）✅ P3 新增
+### 2.2b 截图意图分发（`utils/ShareIntentRouter.ets` 等）✅ 新增（本轮）
+
+- **多意图提取**：ShareInsightService 模型输出增 `intents[]`（type/confidence/detail/fields），
+  端侧白名单（trip/express/food）+ confidence≥0.5 门槛 + 降序取前 3；模型不可用 fallback 恒空。
+  搭现有 chatPlanner 调用顺风车，零新增网络请求。
+- **意图→处理器注册表**（照 RecScenario 模式）：`INTENT_HANDLERS` 数组 = 单一扩展点，
+  新意图 = 新 handler + 数组加一行。半自动：结果页出「建议卡」，用户点确认才 execute。
+- **三处理器**：
+  - trip → `agents/travel/TripSignalWriter.ets` 的 `saveTripSignal`（从 executeSaveTrip
+    抽出的单一实现：校验+consumeOverlapping+落信号+travel 沙箱记忆；聊天 save_trip
+    工具改为薄壳调同一函数，两条链路同一代码路径）。
+  - express → 端侧校验 picked_up≠true 才出卡；execute 落 express 信号
+    （place=驿站, order=取件码）。**收编**：ShareMemoryWriter 不再自动落快递信号，
+    统一改为意图确认制（行为变化：保存为事实/待办不再顺带触发取件推荐）。
+  - food → 写 health 沙箱记忆 `用户用餐记录：… 吃了 …`，含 MEAL_KEYWORDS 关键词，
+    meal 场景推荐零改动接通。诚实边界：SubAgentMemory.createdAt=写入时刻，
+    餐段猜定可能偏移（晚上确认午餐截图会被猜成宵夜段），根治属 T9 结构化餐食。
+- **UI**：ShareResultPage 每张截图卡下 `IntentCards` 区（title/summary/忽略/确认按钮，
+  已执行→"已添加 ✓"禁用），状态一律按 proposal.uid（装配期稳定键）增删，
+  敏感内容过既有 showAlertDialog 确认流。
+- **验证**：node harness `tools/build_intent_harness.py`（新增）实跑
+  pure/integration 两套全过（验收矩阵 1-6：门槛/白名单/降序/uid/信号落盘/
+  consumeOverlapping/express 字段/food→MealScenario.assemble 公开路径消费/fallback 空）；
+  trip harness 五套回归全过 TOTAL FAILURES:0；assembleHap BUILD SUCCESSFUL+signed hap
+  （编译期 warning 落在 ShareResultPage 新代码行 = 编译图证据）。**装机未测**（设备离线）→ 并入 T1。
+
+### 2.2c 定位服务（`utils/RecLocationService.ets` + `recommend/LocationLabel.ets`）✅ P3 新增
 
 - **单次定位**：`geoLocationManager.getCurrentLocation`（首页可见时，10 分钟节流，8s 超时，
   失败安全不 throw）；不做后台订阅/持续定位（三方 App 功耗与权限边界，产品边界见设计稿 §3）。
@@ -138,7 +165,7 @@
 
 | # | 事项 | 依赖 | 说明 |
 |---|---|---|---|
-| T1 | **装机实测**：子Agent Tab/路由 + 此刻推荐 + 快递链路 + **P3 trip** | 用户启动模拟器或连真机 | 走查剧本：记一餐→饭点出推荐→反馈→池变化；分享快递截图→取件推荐→完成→信号消费；聊天发健康任务→ask_sub_agent 转交→子Agent沙箱有记忆与审计；**P3：开「位置服务」开关→权限弹窗三分支→聊天让旅游助手 save_trip→行前提醒→（模拟到目的地城市）在途推荐→completed 消费信号→关开关清缓存** |
+| T1 | **装机实测**：子Agent Tab/路由 + 此刻推荐 + 快递链路 + **P3 trip** + **截图意图分发** | 用户启动模拟器或连真机 | 走查剧本：记一餐→饭点出推荐→反馈→池变化；分享快递截图→**意图卡「添加取件提醒」→确认→取件推荐→完成→信号消费**（注意：保存为事实/待办不再自动落快递信号，必须点意图卡）；分享高铁票截图→**意图卡「交给旅游助手」→确认→行前推荐**；分享外卖订单截图→**意图卡「记给健康助手」→确认→智能体页 health 记忆可见**；聊天发健康任务→ask_sub_agent 转交→子Agent沙箱有记忆与审计；**P3：开「位置服务」开关→权限弹窗三分支→聊天让旅游助手 save_trip→行前提醒→（模拟到目的地城市）在途推荐→completed 消费信号→关开关清缓存** |
 | T2 | E1-E4 + recommend 评测挂进 `entry/src/test/`（CI 化） | hvigor test 脚手架确认 | 评测代码已就位（agents/health/HealthEvalCases、recommend/*EvalCases、trip/TripEvalCases）；node harness（tools/build_trip_harness.py）已能实跑，差 hvigor test 入口挂载 |
 | T3 | 完整画像展示页（堵 §2.3 缺口） | 需用户确认做不做 | 把 loadProfileMarkdown 的系统推断画像呈现给用户，与手填资料页并列或合并 |
 
@@ -151,7 +178,7 @@
 | T6 | Jev 真实联调（配置门控已留好） | 网络可达 + API key |
 | T7 | LLM 文案润色启用（llmPrompt 接口已留位，P1/P2/P3 纯端侧模板） | 真机体验评估后决定 |
 | T8 | 首页三推荐区（待办/此刻/猜你喜欢）长期融合评估 | P3 后 |
-| T13 | P3 遗留（TripScenarioDesign §12）：save_trip storage 依赖注入化、adcode 级城市标识（替代 canonical 字符串全等）、分享截图 structured.travel→trip 信号 | 产品化阶段按需 |
+| T13 | P3 遗留（TripScenarioDesign §12）：save_trip storage 依赖注入化、adcode 级城市标识（替代 canonical 字符串全等）（分享截图→trip 信号已由意图分发落地，见 §2.2b） | 产品化阶段按需 |
 
 ### 3.3 子 Agent 框架后续（设计稿 SubAgentsDesign §9）
 
@@ -173,14 +200,15 @@
 ## 四、Git 近况（本轮工作）
 
 ```
-6ba0f66 推荐模块 P3：行程位置场景（trip）+ 定位服务 + save_trip 工具   ← 本轮
+11b608f 子Agent路由与聊天（主聊天路由指引+图片透传+智能体页聊天）
+6ba0f66 推荐模块 P3：行程位置场景（trip）+ 定位服务 + save_trip 工具
 f060c66 新增系统现状文档：模块全景/验证边界/待做清单
 b25b49d 推荐模块 P2：快递取件场景（express）
 12e637b 推荐模块 P1：多餐饮食场景 + 首页「此刻推荐」
 1b18432 接入子 Agent：智能体 Tab + 主 Agent 自动路由（功能1/2）
-fa648b7 新增子 Agent 框架（agents/）          ← 从混合 commit 拆出
-6c7c05d 补齐资料卡改版+截图分享洞察层           ← 另一会话的工作
-e02606c 用户资料抽成公共可变区，全模型入口注入    ← 另一会话的工作
+fa648b7 新增子 Agent 框架（agents/）
+6c7c05d 补齐资料卡改版+截图分享洞察层
+e02606c 用户资料抽成公共可变区，全模型入口注入
 ```
 
 分支 master，无 remote（纯本地）。备份分支 `backup-before-split-c51630f`

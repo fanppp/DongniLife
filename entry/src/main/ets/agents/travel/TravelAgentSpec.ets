@@ -1,10 +1,7 @@
 import { ChatTool, ChatToolExecutionContext } from '../../utils/ChatToolRegistry';
 import { SubAgentSpec, SubAgentToolEnv } from '../SubAgentTypes';
-import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
-import { RecSignals, REC_SIGNALS_FILE_TRIP } from '../../recommend/RecSignals';
-import { RecSignal } from '../../recommend/RecTypes';
-import { buildTripSignalId, computeTripTtlDays } from '../../recommend/trip/TripScenario';
+import { saveTripSignal } from './TripSignalWriter';
 
 // 旅游子 Agent（PRD 第5章）：计划 → 行程 → 动态助手；硬边界：禁自动预订支付。
 // P3 工具集 = save_trip（行程落结构化信号，TripScenarioDesign §9）+ 框架内置 save_memory/recall_memory。
@@ -51,26 +48,6 @@ interface TripToolSchema {
   additionalProperties: boolean;
 }
 
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const DESTINATION_MAX_LENGTH = 20;
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-function isValidLocalDate(text: string): boolean {
-  if (!DATE_PATTERN.test(text)) { return false; }
-  let parsed = new Date(text + 'T00:00:00');
-  if (isNaN(parsed.getTime())) { return false; }
-  // 回写校验：防 2026-02-31 这类溢出日期
-  let month = (parsed.getMonth() + 1).toString().padStart(2, '0');
-  let day = parsed.getDate().toString().padStart(2, '0');
-  return parsed.getFullYear().toString() + '-' + month + '-' + day === text;
-}
-
-function localDateKey(date: Date): string {
-  let month = (date.getMonth() + 1).toString().padStart(2, '0');
-  let day = date.getDate().toString().padStart(2, '0');
-  return date.getFullYear().toString() + '-' + month + '-' + day;
-}
-
 function saveTripParams(): Object {
   let destinationProp: TripToolSchemaProp = {
     type: 'string',
@@ -102,47 +79,11 @@ function saveTripParams(): Object {
 async function executeSaveTrip(env: SubAgentToolEnv, argsText: string): Promise<string> {
   try {
     let args = parseJsonCompat<SaveTripArgs>(argsText.trim().length === 0 ? '{}' : argsText.trim());
-    let destination = args.destination === undefined ? '' : String(args.destination).trim();
-    let startDate = args.start_date === undefined ? '' : String(args.start_date).trim();
-    let endDate = args.end_date === undefined ? '' : String(args.end_date).trim();
-    if (destination.length === 0 || destination.length > DESTINATION_MAX_LENGTH) {
-      return tripError('destination 必须为 1-' + DESTINATION_MAX_LENGTH.toString() + ' 字的标准城市名');
-    }
-    if (!isValidLocalDate(startDate)) {
-      return tripError('start_date 格式应为 YYYY-MM-DD 且是有效日期');
-    }
-    if (endDate.length === 0) { endDate = startDate; }
-    if (!isValidLocalDate(endDate)) {
-      return tripError('end_date 格式应为 YYYY-MM-DD 且是有效日期');
-    }
-    if (endDate < startDate) {
-      return tripError('end_date 不能早于 start_date');
-    }
-    let nowMs = Date.now();
-    let yesterdayKey = localDateKey(new Date(nowMs - DAY_MS));
-    if (startDate < yesterdayKey) {
-      return tripError('start_date 早于昨天，无法用于行前/在途提醒');
-    }
-    let storage = new DataManagerStorage(); // 临时兼容方案（TripScenarioDesign §9/§12：后续依赖注入化）
-    let signalId = buildTripSignalId(destination, startDate, endDate, storage);
-    let signal: RecSignal = {
-      id: signalId,
-      kind: 'trip',
-      place: destination,
-      order: '',
-      time: startDate + '~' + endDate,
-      detectedAt: new Date(nowMs).toISOString(),
-      ttlDays: computeTripTtlDays(endDate, nowMs)
-      // arrived/到达字段不写：合并是 RecSignals.add 的存储层不变量
-    };
-    let signals = new RecSignals(env.filesDir, storage, REC_SIGNALS_FILE_TRIP);
-    // 先删后加（非事务，顺序固定，TripScenarioDesign §11.5-12）：
-    // 覆盖日期区间重叠的旧行程（含旧目的地已到达信号，杜绝 stale 补发）
-    signals.consumeOverlapping(startDate, endDate, signalId);
-    signals.add(signal);
-    await env.memory.add('行程：' + destination + ' ' + startDate + '~' + endDate, 'tool');
-    // 无需 AppStorage 信箱：Index 首页可见时恒发 trip_planned（与 express_detected 同款，
-    // RecService contextHash 幂等吸收重复）——比设计稿 §9-6 的信箱更简（实现期收敛）。
+    let destination = args.destination === undefined ? '' : String(args.destination);
+    let startDate = args.start_date === undefined ? '' : String(args.start_date);
+    let endDate = args.end_date === undefined ? '' : String(args.end_date);
+    // 校验+信号+记忆写入的单一实现（TripSignalWriter，与截图分享链路共用）
+    let signalId = await saveTripSignal(env.filesDir, destination, startDate, endDate);
     let payload: SaveTripOkPayload = { ok: true, id: signalId };
     return stringifyJsonCompat(payload as Object);
   } catch (e) {
