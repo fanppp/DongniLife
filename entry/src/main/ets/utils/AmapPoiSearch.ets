@@ -3,6 +3,7 @@ import { JSON as ArkJSON } from '@kit.ArkTS';
 import { http } from '@kit.NetworkKit';
 
 const AMAP_PLACE_TEXT_URL = 'https://restapi.amap.com/v3/place/text';
+const AMAP_PLACE_AROUND_URL = 'https://restapi.amap.com/v3/place/around';
 
 type AmapJson = Record<string, Object | string | number | boolean | null>;
 
@@ -59,6 +60,37 @@ export class AmapPoiSearch {
       });
     });
     return items;
+  }
+
+  /**
+   * P3 周边搜索（place/around，TripScenarioDesign §7.4 在途推荐）：
+   * 给定高德坐标（regeocode 副产物），返回半径内 top N 的 POI 名称列表。
+   * 失败/为空返回 []（调用方宁缺毋滥，不出空尾巴文案）。
+   */
+  static async searchAroundNames(latitude: number, longitude: number, radiusMeters: number,
+    limit: number, apiKey: string): Promise<string[]> {
+    let key = apiKey.trim();
+    if (key.length === 0) { return []; }
+    let url = AMAP_PLACE_AROUND_URL +
+      '?location=' + encodeURIComponent(longitude.toFixed(6) + ',' + latitude.toFixed(6)) +
+      '&radius=' + Math.max(100, Math.min(50000, Math.round(radiusMeters))).toString() +
+      '&offset=' + Math.max(1, Math.min(25, Math.round(limit))).toString() +
+      '&page=1' +
+      '&extensions=base' +
+      '&output=json' +
+      '&key=' + encodeURIComponent(key);
+    let payload = await AmapPoiSearch.requestJson(url);
+    if (AmapPoiSearch.getString(payload, 'status') !== '1') {
+      throw new Error('高德周边搜索失败：' + AmapPoiSearch.getString(payload, 'info'));
+    }
+    let pois = payload['pois'];
+    if (!Array.isArray(pois)) { return []; }
+    let names: string[] = [];
+    (pois as AmapJson[]).forEach((poi: AmapJson) => {
+      let name = AmapPoiSearch.getString(poi, 'name');
+      if (name.length > 0 && names.length < limit) { names.push(name); }
+    });
+    return names;
   }
 
   private static async requestJson(url: string): Promise<AmapJson> {

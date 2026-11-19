@@ -1,13 +1,19 @@
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { RecSignal } from './RecTypes';
 
-// 外部信号存储（设计稿 §7.2）：分享链路识别出的快递取件信号持久化在
-// <filesDir>/recommend/signals/express.json。
+// 外部信号存储（设计稿 §7.2 / TripScenarioDesign §5.2）：
+//   P2 快递信号 → recommend/signals/express.json
+//   P3 行程信号 → recommend/signals/trip.json
 // 文件持久化（不用 AppStorage）：App 重启不丢未消费信号；消费后标记，幂等键含
 // 信号 id 集合，重复消费不重复出推荐。
 
-const SIGNALS_FILE = 'recommend/signals/express.json';
+// 受控文件名：只接受这两个模块级常量（防路径注入/误写，构造器内校验）
+export const REC_SIGNALS_FILE_EXPRESS: string = 'recommend/signals/express.json';
+export const REC_SIGNALS_FILE_TRIP: string = 'recommend/signals/trip.json';
+
 const SIGNAL_TTL_DAYS = 3;
+const SIGNAL_TTL_MIN_DAYS = 1;
+const SIGNAL_TTL_MAX_DAYS = 60;
 
 export interface RecSignalDocument {
   signals: RecSignal[];
@@ -17,17 +23,55 @@ function emptySignalDoc(): RecSignalDocument {
   return { signals: [] };
 }
 
+/** 每条信号有效 TTL 天数：缺省/非法 → 默认 3 天（express 行为零变化）。 */
+function effectiveTtlDays(signal: RecSignal): number {
+  let days = signal.ttlDays;
+  if (typeof days === 'number' && days >= SIGNAL_TTL_MIN_DAYS && days <= SIGNAL_TTL_MAX_DAYS) {
+    return days;
+  }
+  return SIGNAL_TTL_DAYS;
+}
+
+/** 解析 trip 信号 time='YYYY-MM-DD~YYYY-MM-DD'；失败返回 null（信号不动/不参与）。 */
+export interface RecSignalDateRange {
+  start: string;
+  end: string;
+}
+
+export function parseSignalDateRange(time: string): RecSignalDateRange | null {
+  if (typeof time !== 'string') { return null; }
+  let parts = time.split('~');
+  if (parts.length !== 2) { return null; }
+  let start = parts[0].trim();
+  let end = parts[1].trim();
+  let datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  if (!datePattern.test(start) || !datePattern.test(end)) { return null; }
+  if (isNaN(new Date(start + 'T00:00:00').getTime()) || isNaN(new Date(end + 'T00:00:00').getTime())) {
+    return null;
+  }
+  if (end < start) { return null; }
+  return { start: start, end: end };
+}
+
 export class RecSignals {
   private storage: DataManagerStorage;
   private filesDir: string;
 
-  constructor(filesDir: string, storage: DataManagerStorage) {
+  constructor(filesDir: string, storage: DataManagerStorage,
+    fileName: string = REC_SIGNALS_FILE_EXPRESS) {
+    // 受控文件名校验：编程错误早暴露（设计稿 §5.2）
+    if (fileName !== REC_SIGNALS_FILE_EXPRESS && fileName !== REC_SIGNALS_FILE_TRIP) {
+      throw new Error('RecSignals: uncontrolled file name: ' + fileName);
+    }
     this.filesDir = filesDir;
     this.storage = storage;
+    this.fileName = fileName;
   }
 
+  private fileName: string;
+
   private path(): string {
-    return this.storage.join(this.filesDir, SIGNALS_FILE);
+    return this.storage.join(this.filesDir, this.fileName);
   }
 
   /** 未过期信号列表（读时惰性清理过期项）。 */
@@ -38,7 +82,7 @@ export class RecSignals {
     for (let i = 0; i < doc.signals.length; i++) {
       let signal = doc.signals[i];
       let detected = new Date(signal.detectedAt).getTime();
-      if (isNaN(detected) || nowMs - detected > SIGNAL_TTL_DAYS * 24 * 60 * 60 * 1000) {
+      if (isNaN(detected) || nowMs - detected > effectiveTtlDays(signal) * 24 * 60 * 60 * 1000) {
         changed = true;
         continue; // 过期丢弃
       }
@@ -51,8 +95,10 @@ export class RecSignals {
   }
 
   /**
-   * 追加一条信号。同 id 已存在则更新（截图重复保存场景）。
-   * 返回是否有新增/变化（供调用方决定是否触发推荐）。
+   * 追加一条信号。同 id 已存在则更新（截图重复保存/行程重存场景）。
+   * 更新分支做到达状态不变量合并（TripScenarioDesign §5.2）：
+   *   arrived = 旧true || 新true；arrivedCity/arrivedPois 新值非空取新、否则保留旧。
+   * express 信号这些字段恒 undefined/false，合并逻辑对其行为零影响。
    */
   add(signal: RecSignal): boolean {
     let doc = this.storage.readJson<RecSignalDocument>(this.path(), emptySignalDoc());
@@ -60,7 +106,7 @@ export class RecSignals {
     let signals: RecSignal[] = [];
     for (let i = 0; i < doc.signals.length; i++) {
       if (doc.signals[i].id === signal.id) {
-        signals.push(signal);
+        signals.push(RecSignals.mergeArrivalState(doc.signals[i], signal));
         replaced = true;
       } else {
         signals.push(doc.signals[i]);
@@ -73,6 +119,32 @@ export class RecSignals {
     return true;
   }
 
+  private static mergeArrivalState(old: RecSignal, incoming: RecSignal): RecSignal {
+    let merged: RecSignal = {
+      id: incoming.id,
+      kind: incoming.kind,
+      place: incoming.place,
+      order: incoming.order,
+      time: incoming.time,
+      detectedAt: incoming.detectedAt
+    };
+    if (incoming.ttlDays !== undefined) { merged.ttlDays = incoming.ttlDays; }
+    merged.arrived = old.arrived === true || incoming.arrived === true;
+    let city = incoming.arrivedCity;
+    if (city !== undefined && city.length > 0) {
+      merged.arrivedCity = city;
+    } else if (old.arrivedCity !== undefined && old.arrivedCity.length > 0) {
+      merged.arrivedCity = old.arrivedCity;
+    }
+    let pois = incoming.arrivedPois;
+    if (pois !== undefined && pois.length > 0) {
+      merged.arrivedPois = pois;
+    } else if (old.arrivedPois !== undefined && old.arrivedPois.length > 0) {
+      merged.arrivedPois = old.arrivedPois;
+    }
+    return merged;
+  }
+
   /** 消费成功出推荐后调用：删除信号（一次性信号语义）。 */
   consume(signalIds: string[]): void {
     let doc = this.storage.readJson<RecSignalDocument>(this.path(), emptySignalDoc());
@@ -80,6 +152,36 @@ export class RecSignals {
     for (let i = 0; i < doc.signals.length; i++) {
       if (signalIds.indexOf(doc.signals[i].id) < 0) {
         kept.push(doc.signals[i]);
+      }
+    }
+    if (kept.length !== doc.signals.length) {
+      this.writeAll(kept);
+    }
+  }
+
+  /**
+   * 删除日期区间与 [startDate,endDate] 闭区间重叠、且 id != exceptId 的信号
+   * （TripScenarioDesign §5.2/§9：save_trip 覆盖旧行程，杜绝旧目的地 stale 补发）。
+   * 区间解析失败的信号不动。只在 trip.json 上调用。
+   */
+  consumeOverlapping(startDate: string, endDate: string, exceptId: string): void {
+    let doc = this.storage.readJson<RecSignalDocument>(this.path(), emptySignalDoc());
+    let kept: RecSignal[] = [];
+    for (let i = 0; i < doc.signals.length; i++) {
+      let signal = doc.signals[i];
+      if (signal.id === exceptId) {
+        kept.push(signal);
+        continue;
+      }
+      let range = parseSignalDateRange(signal.time);
+      if (range === null) {
+        kept.push(signal); // 解析失败不动
+        continue;
+      }
+      // 闭区间重叠：start <= otherEnd && end >= otherStart（字符串日期序即时间序）
+      let overlaps = startDate <= range.end && endDate >= range.start;
+      if (!overlaps) {
+        kept.push(signal);
       }
     }
     if (kept.length !== doc.signals.length) {

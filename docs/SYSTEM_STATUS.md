@@ -1,7 +1,8 @@
 # 懂你 Life · 系统现状与待做清单
 
-> 更新：2026-11-18（commit b25b49d 后）。本文档只描述**当前代码真实状态**；
-> 设计过程稿见 `docs/SubAgentsDesign.md`、`docs/RecommendationDesign.md`（含审核记录），
+> 更新：2026-11-19（P3 行程位置推荐落地后）。本文档只描述**当前代码真实状态**；
+> 设计过程稿见 `docs/SubAgentsDesign.md`、`docs/RecommendationDesign.md`、
+> `docs/TripScenarioDesign.md`（P3 详设，含 codex 4 轮审核记录），
 > 产品范围见 `docs/PRODUCT_REQUIREMENTS_V1.md`。
 
 ## 一、系统全景（现在的 App 长什么样）
@@ -45,13 +46,13 @@
     详情页看该 Agent 的记忆条目（进餐/旅游记录）与审计流水。
   - 功能2：主→子自动路由 = `ask_sub_agent` 工具注册进主 Agent 工具表，
     主 Agent 在 ReAct 循环里自主决定转交健康/旅游任务。
-- **边界**：health/travel 领域工具集为空（只有内置 save_memory/recall_memory），
-  领域工具随功能迭代加。
+- **边界**：health 领域工具集为空（只有内置 save_memory/recall_memory）；travel 已有
+  `save_trip` 领域工具（P3，行程落结构化信号），领域工具随功能迭代加。
 
-### 2.2 推荐管线（`entry/src/main/ets/recommend/`，15 文件）✅ P1+P2 已实现已接线
+### 2.2 推荐管线（`entry/src/main/ets/recommend/`，17 文件）✅ P1+P2+P3 已实现已接线
 
 - **管线**：信号→触发器→上下文装配→脱敏→候选生成→排序去重→推荐池→呈现。
-  `RecScenario` 是扩展点（P2 express 接入时 meal 框架零改动，已验证）。
+  `RecScenario` 是扩展点（P2 express、P3 trip 接入时 meal 框架零改动，已验证）。
 - **P1 多餐饮食（meal）**：饭点 time_window + meal_logged（health memory ID集合hash）
   触发；4 条端侧规则（外卖偏多/本餐未记录/辛辣偏多/蛋白不足）；首页「此刻推荐」
   section（空池隐藏）+ 三态反馈（有用/不感兴趣/完成）→ 主题级冷却
@@ -59,15 +60,42 @@
 - **P2 快递取件（express）**：分享截图保存时识别 pickup/order → RecSignals 文件
   持久化（TTL 3天）→ 触发「取快递」推荐（desc 含驿站+取件码，证据 ref=signal-<id>）；
   completed 反馈消费信号（一次性语义，onFeedback 钩子）。
+- **P3 行程位置（trip，2026-11-19 落地）**：travel 子 Agent `save_trip` 工具落结构化
+  行程信号（`recommend/signals/trip.json`，含 ttlDays/arrived/arrivedCity/arrivedPois）；
+  三触发（trip_planned 首页恒发 / location_fence 围栏迁移 / location_fence 到达城市）；
+  三条端侧规则 R1 行前提醒 / R2 在途推荐（高德 place/around top3 POI）/ R3 到家联动，
+  优先序 R2>R3>R1，每信号≤1条；仅 R2 completed 消费信号。**网络/定位放 probe 探测层**
+  （RecScenarioDeps 全同步，场景内零网络），产物经 `trigger.payload`（TripFencePayload）
+  传入；崩溃恢复靠到达结果随 arrived=true 同一次 add 原子持久化，分支B 零网络补发；
+  改目的地用 `consumeOverlapping`（闭区间）先删重叠旧信号，杜绝旧城市 stale 补发。
+  详设 `docs/TripScenarioDesign.md`（codex 4 轮到「可以开工」）。
 - **幂等**：`scenario+timeSlot+businessDate+contextHash` 键；contextHash 装配期
   预计算（无循环）；夜宵跨午夜归 21:00 起始日；RecService 单一可注入时钟。
 - **隐私（硬纪律，已评测验证）**：`RecSafeContext` 是所有外发模型请求唯一形态；
   toSafeContext 丢弃原文/坐标/姓名；标签抽取协议 = 白名单词表 + SYNONYM_TAGS +
   否定窗（"不吃辣"→avoid:辛辣）+ 正负冲突双丢弃；审计只存白名单摘要；
-  模板文案（title/desc/reason）仅端侧展示与落池，绝不外发。
-- **决策层**：端侧规则粗排（P1/P2 精排关闭）；`IDecisionModelClient` 抽象 +
+  模板文案（title/desc/reason）仅端侧展示与落池，绝不外发。**P3 trip 目的地/城市/POI
+  原文同样只进池与 UI，不进 SafeContext（recToSafeContext 不读 signals，已核实）；
+  trip 场景 llmPrompt 恒 null（评测断言），坐标只发高德做城市反查/周边搜索。**
+- **决策层**：端侧规则粗排（P1/P2/P3 精排关闭）；`IDecisionModelClient` 抽象 +
   RuleDecisionClient（默认）+ JevClient（配置门控，未启用）+ FakeJevClient（测试）；
   Jev→Rule 回退链已评测验证。
+
+### 2.2b 定位服务（`utils/RecLocationService.ets` + `recommend/LocationLabel.ets`）✅ P3 新增
+
+- **单次定位**：`geoLocationManager.getCurrentLocation`（首页可见时，10 分钟节流，8s 超时，
+  失败安全不 throw）；不做后台订阅/持续定位（三方 App 功耗与权限边界，产品边界见设计稿 §3）。
+- **围栏语义化**：`recFenceLabel`（P1 写好的 haversine 300m 围栏首次接活）→ 在家/在公司/离家Xkm；
+  家/公司坐标取自 UserProfileStore（资料卡手填的高德经纬度）。
+- **迁移检测**：持久化基线 `recommend/location-state.json`（schemaVersion+lastLabel+updatedAt）；
+  基线新鲜(≤24h)且标签变化才产 transition（首次/过旧/未知版本只重建基线，防长期离线误报到家）。
+- **失效代际**：关「位置服务」开关 → bump generation + 清缓存 + 删基线；在途 probe 写回前
+  校验代际，防旧值回灌。
+- **权限**：module.json5 声明 APPROXIMATELY_LOCATION + LOCATION；设置页「位置服务」开关
+  （采集设置内，默认关）打开时 requestPermissionsFromUser；只授权模糊 → 降级文案（围栏失效、
+  城市级到达仍可用）。
+- **城市反查**：复用 GalleryReverseGeocoder（WGS84→高德 convert + regeo），仅在有活跃 trip
+  信号且不在家/公司时执行（省配额）；到达判定用 normalizeCityName canonical 全等（非包含匹配）。
 
 ### 2.3 用户画像（现状答复，无代码变更）
 
@@ -80,18 +108,29 @@
 
 ### 2.4 验证现状（诚实边界）
 
-- **编译**：hvigorw assembleHap BUILD SUCCESSFUL 0 error，signed hap 产出；
-  每次都用探针实验确认新文件真进 ArkTS 编译图（防"未引用不编译"假绿）。
-- **逻辑评测**：node harness（tsc 编 CJS + fs/crypto 真桩）**实跑**：
-  agents E1-E4 + recommend pure/decision-fallback/integration-meal/integration-express
-  全过（TOTAL FAILURES: 0）。评测中发现并修复的真 bug：时钟源混用（RecService
-  内部 Date.now 与场景注入时间不一致导致幂等误判）。
-- **装机实测：未做**。无真机、模拟器未运行、无已配置 AVD 镜像（需用户在 DevEco
-  Device Manager GUI 创建并启动）。以下链路仅编译+逻辑验证，未经真机：
+- **编译**：hvigorw assembleHap BUILD SUCCESSFUL 0 error，signed hap 产出（33MB，
+  entry-default-signed.hap，2026-11-19）。P3 编译图证据：首次构建曾**因 SettingsCenterPage
+  内 P3 新代码的 3 个 ArkTS 错误而 FAIL**（PermissionRequestResult 命名空间/any 联合类型），
+  修复后才转绿——错误定位在新文件内即证明编译器真进入了 P3 代码（Index.ets 有 18 处
+  TripScenario/RecLocationService 引用，新文件均在可达 import 图内）。
+- **逻辑评测**：node harness（tsc 编 CJS + fs/crypto 真桩）**实跑**（工具 `tools/build_trip_harness.py`）：
+  recommend 五套 pure-meal/integration-meal/integration-express/pure-trip/integration-trip
+  全过（TOTAL FAILURES: 0，本轮实跑输出）。P3 评测覆盖围栏基线/迁移/过旧/未知版本、
+  城市归一化、信号 TTL/到达字段合并/consumeOverlapping、payload 逐字段解析、R1/R2/R3 规则与优先序、
+  反馈消费、幂等复用、SafeContext 脱敏（目的地/城市/POI 零泄漏）、过期时间、代际保护。
+  meal+express 回归同跑全过（证明 P3 改的共享 RecSignals/RecTypes 未破坏 P1/P2）。
+  注：P3 给 SubAgentToolEnv 加了 filesDir 字段、travel 加 save_trip 工具；agents E1-E4
+  评测不直接构造 env（走 Runner），未受签名变更影响，但本轮未重跑 agents 套件（仅 recommend 五套）。
+  历史发现并修复的真 bug：时钟源混用（RecService 内部 Date.now 与场景注入时间不一致导致幂等误判）。
+- **装机实测：未做**（本轮设备离线，用户确认）。以下链路仅编译+逻辑验证，未经真机：
   智能体 Tab 交互、ask_sub_agent 真实模型路由、此刻推荐 UI 展示与反馈点击、
-  快递分享→信号→推荐全链路。
+  快递分享→信号→推荐全链路；**P3 新增**：LOCATION 权限弹窗（精确/模糊/拒绝三分支）、
+  真机定位→围栏标签→迁移事件、save_trip 真实模型调用→信号落盘、到达城市→高德
+  regeo+place/around→在途推荐、关开关→清缓存删基线。
 - **Jev**：本机实测 api.typesafe.ai 不可达（HTTP=000，2026-11-18）；真实联调 =
   独立验收项（需网络可达 + API key，key 走 env→rawfile 注入不入库）。
+- **P3 网络依赖诚实边界**：高德 place/around、regeocode、getCurrentLocation 均需真机+
+  网络+权限，harness 内不打桩这些（纯逻辑段全评测，网络/定位段留真机验收）。
 
 ## 三、待做清单（按优先级）
 
@@ -99,40 +138,43 @@
 
 | # | 事项 | 依赖 | 说明 |
 |---|---|---|---|
-| T1 | **装机实测**：子Agent Tab/路由 + 此刻推荐 + 快递链路 | 用户启动模拟器或连真机 | 走查剧本：记一餐→饭点出推荐→反馈→池变化；分享快递截图→取件推荐→完成→信号消费；聊天发健康任务→ask_sub_agent 转交→子Agent沙箱有记忆与审计 |
-| T2 | E1-E4 + recommend 评测挂进 `entry/src/test/`（CI 化） | hvigor test 脚手架确认 | 评测代码已就位（agents/health/HealthEvalCases、recommend/*EvalCases），差 test 入口挂载 |
+| T1 | **装机实测**：子Agent Tab/路由 + 此刻推荐 + 快递链路 + **P3 trip** | 用户启动模拟器或连真机 | 走查剧本：记一餐→饭点出推荐→反馈→池变化；分享快递截图→取件推荐→完成→信号消费；聊天发健康任务→ask_sub_agent 转交→子Agent沙箱有记忆与审计；**P3：开「位置服务」开关→权限弹窗三分支→聊天让旅游助手 save_trip→行前提醒→（模拟到目的地城市）在途推荐→completed 消费信号→关开关清缓存** |
+| T2 | E1-E4 + recommend 评测挂进 `entry/src/test/`（CI 化） | hvigor test 脚手架确认 | 评测代码已就位（agents/health/HealthEvalCases、recommend/*EvalCases、trip/TripEvalCases）；node harness（tools/build_trip_harness.py）已能实跑，差 hvigor test 入口挂载 |
 | T3 | 完整画像展示页（堵 §2.3 缺口） | 需用户确认做不做 | 把 loadProfileMarkdown 的系统推断画像呈现给用户，与手填资料页并列或合并 |
 
 ### 3.2 推荐管线后续期（设计稿已定，见 RecommendationDesign §10）
 
 | # | 事项 | 依赖 |
 |---|---|---|
-| T4 | P3 行程位置场景（trip）：LOCATION 权限申请 + LocationLabel 实现（haversine 围栏已写好待接）+ 高德 regeocode/place-around 扩展 + travel memory 结构化行程要点 | module.json5 权限 + 用户授权流程 |
+| ~~T4~~ | ✅ **P3 行程位置场景（trip）已落地**（2026-11-19，详设 TripScenarioDesign.md）：LOCATION 权限 + RecLocationService（定位/围栏/迁移）+ 高德 place/around + trip 场景三规则 | 装机实测见 T1 |
 | T5 | P4 桌面主动卡片：FormExtensionAbility + form_config（整个未开工），onUpdateForm 只读 pool.json，postCardAction 反馈回写 | PRD 第4章里程碑 |
 | T6 | Jev 真实联调（配置门控已留好） | 网络可达 + API key |
-| T7 | LLM 文案润色启用（llmPrompt 接口已留位，P1/P2 纯端侧模板） | 真机体验评估后决定 |
+| T7 | LLM 文案润色启用（llmPrompt 接口已留位，P1/P2/P3 纯端侧模板） | 真机体验评估后决定 |
 | T8 | 首页三推荐区（待办/此刻/猜你喜欢）长期融合评估 | P3 后 |
+| T13 | P3 遗留（TripScenarioDesign §12）：save_trip storage 依赖注入化、adcode 级城市标识（替代 canonical 字符串全等）、分享截图 structured.travel→trip 信号 | 产品化阶段按需 |
 
 ### 3.3 子 Agent 框架后续（设计稿 SubAgentsDesign §9）
 
 | # | 事项 | 说明 |
 |---|---|---|
 | T9 | health 领域工具（饮食照片分析→结构化餐食） | 现在餐食靠关键词解析 memory 文本，照片分析可提升信号质量 |
-| T10 | travel 行程结构化（目的地+日期落成 RecSignal 或结构化 memory） | P3 trip 场景的前置 |
-| T11 | ChatReactAgent/ChatToolRegistry 依赖抽象（C5/C6） | 根治 mock 注入与 trace 文本解析，非紧急 |
+| ~~T10~~ | ✅ **travel 行程结构化已落地**（P3，save_trip 工具→结构化 trip 信号） | 已作为 P3 trip 场景的数据源接通 |
+| T11 | ChatReactAgent/ChatToolRegistry 依赖抽象（C5/C6）+ save_trip 的 storage 注入化（T13 同批） | 根治 mock 注入与 trace 文本解析，非紧急 |
 | T12 | 子 Agent run 完成事件推送（替代首页轮询检查 meal_logged） | 非紧急 |
 
 ### 3.4 工程债备忘
 
-- Index.ets 已 4100+ 行，推荐/子Agent 接线都在里面；再长下去应考虑把
-  recService/subAgentRegistry 装配抽成独立 controller 类。
-- 审计与信号文件只增不删（设计如此），产品化时需要清理策略（按天数滚动）。
+- Index.ets 已 4200+ 行，推荐/子Agent/定位探测链接线都在里面；再长下去应考虑把
+  recService/subAgentRegistry/recTripProbeChain 装配抽成独立 controller 类。
+- 审计与信号文件只增不删（设计如此）；trip 信号有 TTL 惰性清理，但审计/product化时仍需清理策略（按天数滚动）。
 - `docs/PRODUCT_REQUIREMENTS_V1.md` 的六支柱中：桌面卡片（第4章）未开工、
-  位置/剪切板采集未开工、分享链路已通但推荐联动是 P2 才补上的。
+  **位置采集已开工（P3 定位服务，独立开关+权限）**、剪切板采集未开工、分享链路已通且推荐联动 P2/P3 已补。
 
 ## 四、Git 近况（本轮工作）
 
 ```
+<P3>    推荐模块 P3：行程位置场景（trip）+ 定位服务 + save_trip 工具   ← 本轮
+f060c66 新增系统现状文档：模块全景/验证边界/待做清单
 b25b49d 推荐模块 P2：快递取件场景（express）
 12e637b 推荐模块 P1：多餐饮食场景 + 首页「此刻推荐」
 1b18432 接入子 Agent：智能体 Tab + 主 Agent 自动路由（功能1/2）

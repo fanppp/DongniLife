@@ -101,7 +101,8 @@ export class SubAgentRunner {
       sandbox: sandbox,
       memory: memory,
       audit: audit,
-      log: log
+      log: log,
+      filesDir: filesDir
     };
     let registeredTools = this.registerTools(toolRegistry, spec, env);
     audit.setRegisteredTools(registeredTools);

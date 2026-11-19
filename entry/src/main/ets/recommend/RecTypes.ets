@@ -17,6 +17,8 @@ export interface RecTrigger {
 export const REC_TRIGGER_MEAL_LOGGED: string = 'meal_logged';
 export const REC_TRIGGER_TIME_WINDOW: string = 'time_window';
 export const REC_TRIGGER_EXPRESS_DETECTED: string = 'express_detected';
+export const REC_TRIGGER_TRIP_PLANNED: string = 'trip_planned';
+export const REC_TRIGGER_LOCATION_FENCE: string = 'location_fence';
 export const REC_TRIGGER_MANUAL_REFRESH: string = 'manual_refresh';
 
 // —— 端侧上下文（含原文，仅端侧可见，永不外发） ——
@@ -28,14 +30,18 @@ export interface RecMealEntry {
   slotGuess: string; // 端侧按 createdAt 时刻猜的餐段
 }
 
-// 外部信号（P2 快递：分享链路识别出的取件信号）
+// 外部信号（P2 快递：分享链路识别出的取件信号；P3 行程：travel 子 Agent save_trip 落盘）
 export interface RecSignal {
-  id: string;         // 稳定 id（分享结果 id），幂等/证据 ref 用
-  kind: string;       // 'express'
-  place: string;      // 驿站/地点（端侧原文，只进池与 UI，不外发）
-  order: string;      // 取件码/订单号（同上）
-  time: string;       // 截图中的时间提示
+  id: string;         // 稳定 id（分享结果 id / 行程哈希），幂等/证据 ref 用
+  kind: string;       // 'express' | 'trip'
+  place: string;      // express:驿站/地点 / trip:目的地城市名（canonical）——端侧原文，只进池与 UI，不外发
+  order: string;      // express:取件码/订单号 / trip:''（语义不复用）
+  time: string;       // express:截图中的时间提示 / trip:'YYYY-MM-DD~YYYY-MM-DD' 日期区间
   detectedAt: string; // ISO
+  ttlDays?: number;   // 可选；缺省/非法 → 3 天（express 行为不变）。TTL = detectedAt + ttlDays×24h
+  arrived?: boolean;  // trip 专用到达标记；缺省 false（旧信号/express 天然 false）
+  arrivedCity?: string;   // trip 到达时 canonical 城市名（持久化，崩溃恢复零网络）
+  arrivedPois?: string[]; // trip 到达时 place/around top3 名称（端侧原文只进模板）
 }
 
 // IndexedEvent 映射后的命名结构（禁隐式类型转换）

@@ -172,7 +172,17 @@ import { AgentsPage } from './agents/AgentsPage';
 import { RecService } from '../recommend/RecService';
 import { MealScenario, MEAL_SCENARIO_ID, mapEatEventToSummary } from '../recommend/meal/MealScenario';
 import { ExpressScenario, EXPRESS_SCENARIO_ID } from '../recommend/express/ExpressScenario';
-import { RecSignals } from '../recommend/RecSignals';
+import {
+  TripScenario,
+  TRIP_SCENARIO_ID,
+  TripFencePayload,
+  emptyTripFencePayload,
+  normalizeCityName,
+  stringifyTripFencePayload
+} from '../recommend/trip/TripScenario';
+import { RecSignals, REC_SIGNALS_FILE_EXPRESS, REC_SIGNALS_FILE_TRIP } from '../recommend/RecSignals';
+import { RecLocationService } from '../utils/RecLocationService';
+import { AmapPoiSearch } from '../utils/AmapPoiSearch';
 import {
   RecPoolItem,
   RecScenarioDeps,
@@ -180,12 +190,14 @@ import {
   RecSignal,
   RecTrigger,
   REC_TRIGGER_EXPRESS_DETECTED,
+  REC_TRIGGER_LOCATION_FENCE,
   REC_TRIGGER_MEAL_LOGGED,
-  REC_TRIGGER_TIME_WINDOW
+  REC_TRIGGER_TIME_WINDOW,
+  REC_TRIGGER_TRIP_PLANNED
 } from '../recommend/RecTypes';
 import { recTimeSlotOf, recIsMealSlot } from '../recommend/RecTime';
 import { USER_PROFILE_FIELDS, UserProfileFieldDef, UserProfileStore, UserProfileValue, UserProfileValues } from '../utils/UserProfileStore';
-import { recLocationLabelP1 } from '../recommend/LocationLabel';
+import { DEFAULT_GALLERY_AMAP_WEB_KEY } from '../utils/gallery/GallerySettingsDefaults';
 import { nowIsoLocal, summarizeText } from '../datamanager/DataManagerUtils';
 import {
   AvatarGenerateRequest,
@@ -500,6 +512,8 @@ struct Index {
   private recService: RecService | null = null;
   @State momentRecommendations: RecPoolItem[] = [];
   private momentRecRefreshing: boolean = false;
+  private tripProbeInFlight: boolean = false;
+  @StorageLink('galleryAmapWebKey') galleryAmapWebKeyForRec: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
   private homeRecommendationViewDateKey: string = '';
   private homeTaskSuggestionBatch: number = 0;
   private homeComfortConcernBatch: number = 0;
@@ -1755,7 +1769,8 @@ struct Index {
       (scenarioId: string): RecScenarioDeps => this.buildRecScenarioDeps(scenarioId));
     this.recService.register(new MealScenario(this.subAgentStorage));
     this.recService.register(new ExpressScenario(this.subAgentStorage, (): string => this.filesDir));
-    dataManagerInfo('initRecService done: scenarios=meal,express');
+    this.recService.register(new TripScenario(this.subAgentStorage, (): string => this.filesDir));
+    dataManagerInfo('initRecService done: scenarios=meal,express,trip');
   }
 
   // P1 画像白名单字段（设计稿 §6.1/§7.1：仅饮食相关字段参与推荐上下文）
@@ -1821,10 +1836,12 @@ struct Index {
         }
       },
       readSignals: (): RecSignal[] => {
-        return new RecSignals(this.filesDir, this.subAgentStorage).load(Date.now());
+        // 按场景读各自信号文件（trip → trip.json；meal/express → express.json）
+        let fileName = scenarioId === TRIP_SCENARIO_ID ? REC_SIGNALS_FILE_TRIP : REC_SIGNALS_FILE_EXPRESS;
+        return new RecSignals(this.filesDir, this.subAgentStorage, fileName).load(Date.now());
       },
       profileLines: (): string[] => this.recProfileLines(),
-      locationLabel: (): string => recLocationLabelP1(),
+      locationLabel: (): string => RecLocationService.cachedLabel(),
       now: (): Date => new Date()
     };
   }
@@ -1849,14 +1866,112 @@ struct Index {
       }
       // express_detected：始终发（信号文件有未消费快递信号则出推荐；无信号时场景候选为空，幂等）
       triggers.push({ kind: REC_TRIGGER_EXPRESS_DETECTED, scenarioId: EXPRESS_SCENARIO_ID, firedAt: nowIso, payload: '' });
+      // trip_planned：始终发（有行程信号则 R1 行前提醒；幂等吸收重复）
+      triggers.push({ kind: REC_TRIGGER_TRIP_PLANNED, scenarioId: TRIP_SCENARIO_ID, firedAt: nowIso, payload: '' });
       for (let i = 0; i < triggers.length; i++) {
         await service.onTrigger(triggers[i]);
       }
+      this.momentRecommendations = service.poolItems();
+      // P3：定位探测链（围栏迁移/到达城市，TripScenarioDesign §7.4）
+      await this.runTripProbeChain(service);
       this.momentRecommendations = service.poolItems();
     } catch (e) {
       AppLogger.warnCause('RecService', 'refresh moment recommendations failed', e as Error);
     } finally {
       this.momentRecRefreshing = false;
+    }
+  }
+
+  /**
+   * P3 定位探测链（TripScenarioDesign §7.4）：单入口、函数级互斥、await 串行。
+   * step2 probe（节流在 service 内）→ step3 围栏迁移触发 → step4 到达处理（双分支）。
+   * 任何一步失败只记日志，不影响 meal/express 推荐主流程。
+   */
+  private async runTripProbeChain(svc: RecService): Promise<void> {
+    if (this.tripProbeInFlight || this.filesDir.length === 0) { return; }
+    if (!RecLocationService.isEnabled(this.filesDir)) { return; }
+    this.tripProbeInFlight = true;
+    try {
+      let tripSignals = new RecSignals(this.filesDir, this.subAgentStorage, REC_SIGNALS_FILE_TRIP)
+        .load(Date.now());
+      let amapKey = configuredEndpointSecretOrDefault(this.galleryAmapWebKeyForRec, DEFAULT_GALLERY_AMAP_WEB_KEY);
+      let probe = await RecLocationService.probe({
+        context: getContext(this) as common.UIAbilityContext,
+        filesDir: this.filesDir,
+        amapKey: amapKey,
+        hasActiveTripSignal: RecLocationService.hasActiveTripSignal(tripSignals),
+        nowMs: Date.now()
+      });
+      if (!probe.ok || probe.throttled) { return; }
+      // step3 围栏迁移触发（R3 到家联动的唯一入口）
+      if (probe.transition !== null) {
+        let payload: TripFencePayload = emptyTripFencePayload();
+        payload.fenceLabel = probe.label;
+        payload.fenceChanged = true;
+        await svc.onTrigger({
+          kind: REC_TRIGGER_LOCATION_FENCE, scenarioId: TRIP_SCENARIO_ID,
+          firedAt: new Date().toISOString(), payload: stringifyTripFencePayload(payload)
+        });
+      }
+      // step4 到达处理（双分支，§7.4）
+      let storage = this.subAgentStorage;
+      let signals = new RecSignals(this.filesDir, storage, REC_SIGNALS_FILE_TRIP);
+      for (let i = 0; i < tripSignals.length; i++) {
+        let signal = tripSignals[i];
+        if (signal.kind !== 'trip') { continue; }
+        if (signal.arrived === true) {
+          // 分支B：崩溃恢复/重复 probe——零网络，用持久化到达字段补发
+          let city = signal.arrivedCity === undefined ? '' : signal.arrivedCity;
+          let pois = signal.arrivedPois === undefined ? [] : signal.arrivedPois;
+          if (city.length === 0 || pois.length === 0) {
+            dataManagerWarn('trip arrival state incomplete, skip re-fire: ' + signal.id);
+            continue; // 第3轮清单#4 防线：历史/异常信号不补发
+          }
+          let payloadB: TripFencePayload = emptyTripFencePayload();
+          payloadB.fenceLabel = probe.label;
+          payloadB.arrivedCity = city;
+          payloadB.pois = pois;
+          await svc.onTrigger({
+            kind: REC_TRIGGER_LOCATION_FENCE, scenarioId: TRIP_SCENARIO_ID,
+            firedAt: new Date().toISOString(), payload: stringifyTripFencePayload(payloadB)
+          });
+          continue;
+        }
+        // 分支A：首次到达判定（canonical 城市全等）
+        if (probe.city.length === 0 || probe.amapPoint === null) { continue; }
+        if (normalizeCityName(probe.city) !== normalizeCityName(signal.place)) { continue; }
+        let amapPoint = probe.amapPoint;
+        let pois: string[] = [];
+        try {
+          pois = await AmapPoiSearch.searchAroundNames(amapPoint.latitude, amapPoint.longitude,
+            3000, 3, amapKey);
+        } catch (e) {
+          dataManagerWarn('trip searchAround failed: ' + (e as Error).message);
+          pois = [];
+        }
+        if (pois.length === 0) { continue; } // 宁缺毋滥，不出空尾巴
+        // 一次 add 原子落盘到达三字段（先落盘成功才触发）
+        let arrivedSignal: RecSignal = {
+          id: signal.id, kind: signal.kind, place: signal.place, order: signal.order,
+          time: signal.time, detectedAt: signal.detectedAt,
+          ttlDays: signal.ttlDays, arrived: true,
+          arrivedCity: normalizeCityName(signal.place), // canonical（§11.5-13）
+          arrivedPois: pois
+        };
+        signals.add(arrivedSignal);
+        let payloadA: TripFencePayload = emptyTripFencePayload();
+        payloadA.fenceLabel = probe.label;
+        payloadA.arrivedCity = arrivedSignal.arrivedCity === undefined ? '' : arrivedSignal.arrivedCity;
+        payloadA.pois = pois;
+        await svc.onTrigger({
+          kind: REC_TRIGGER_LOCATION_FENCE, scenarioId: TRIP_SCENARIO_ID,
+          firedAt: new Date().toISOString(), payload: stringifyTripFencePayload(payloadA)
+        });
+      }
+    } catch (e) {
+      AppLogger.warnCause('RecService', 'trip probe chain failed', e as Error);
+    } finally {
+      this.tripProbeInFlight = false;
     }
   }
 

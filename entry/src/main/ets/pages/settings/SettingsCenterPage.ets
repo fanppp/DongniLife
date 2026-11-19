@@ -4,7 +4,7 @@ import { CalendarMemoryPanel } from '../../components/CalendarMemoryPanel';
 import { MailSettingsPanel } from '../../components/MailSettingsPanel';
 import { FrostedPage } from '../../components/FrostedPage';
 import { FrameCallback, promptAction, router } from '@kit.ArkUI';
-import { common } from '@kit.AbilityKit';
+import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import { APP_HEADER_CONTENT_GAP, AppHeader } from '../../components/AppHeader';
 import { DEFAULT_ENDPOINT_CONFIG } from '../../config/DefaultEndpointConfig';
 import { CloudModelConfig } from '../../utils/CloudModelClient';
@@ -48,6 +48,7 @@ import {
   migrateDefaultSettingValue
 } from '../../utils/DefaultSettingVisibility';
 import { showToastSafely } from '../../utils/PromptSafe';
+import { RecLocationService } from '../../utils/RecLocationService';
 import { DEBUG_ENABLED_STORAGE_KEY, DebugSettings } from '../../utils/DebugSettings';
 import {
   MIMO_CHINESE_VOICE_PRESETS,
@@ -180,10 +181,13 @@ export struct SettingsCenterPage {
   onMailChanged: () => void = (): void => {};
   onSyncMail: () => Promise<void> = async (): Promise<void> => {};
   @StorageLink(STARTUP_SOURCE_SYNC_ENABLED_KEY) private startupSyncEnabled: boolean = true;
+  @State private locationServiceEnabled: boolean = false;
+  @State private locationDegraded: boolean = false; // 只授权模糊定位（精确拒绝）
 
   aboutToAppear(): void {
     this.scheduleDetailScroll();
     this.startupSyncEnabled = new StartupSourceSync((getContext(this) as common.Context).filesDir).isEnabled();
+    this.locationServiceEnabled = RecLocationService.isEnabled((getContext(this) as common.Context).filesDir);
     try { DebugSettings.initialize(getContext(this) as common.Context); } catch (e) {
       showToastSafely('读取 Debug 设置失败：' + (e as Error).message, 2500);
     }
@@ -771,6 +775,40 @@ export struct SettingsCenterPage {
     } catch (e) { showToastSafely('自动更新设置未保存，请重试'); }
   }
 
+  // P3 位置服务开关（TripScenarioDesign §8）：打开时申请权限；关闭时清缓存+删基线。
+  private async changeLocationServiceEnabled(enabled: boolean): Promise<void> {
+    let ctx = getContext(this) as common.UIAbilityContext;
+    let filesDir = ctx.filesDir;
+    if (!enabled) {
+      RecLocationService.clearCache(filesDir);
+      RecLocationService.setEnabled(filesDir, false);
+      this.locationServiceEnabled = false;
+      this.locationDegraded = false;
+      return;
+    }
+    let permissions: Permissions[] = ['ohos.permission.APPROXIMATELY_LOCATION', 'ohos.permission.LOCATION'];
+    let approxGranted = false;
+    let preciseGranted = false;
+    try {
+      let result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(ctx, permissions);
+      let authResults = result.authResults;
+      // 两个权限顺序与 permissions 数组一致：[0]=模糊 [1]=精确
+      approxGranted = authResults.length > 0 && authResults[0] === 0;
+      preciseGranted = authResults.length > 1 && authResults[1] === 0;
+    } catch (e) {
+      showToastSafely('定位授权失败，请重试');
+      return;
+    }
+    if (!approxGranted) {
+      // 连模糊定位都拒绝 → 开关回弹关
+      showToastSafely('未获得定位授权，位置相关推荐不可用');
+      return;
+    }
+    RecLocationService.setEnabled(filesDir, true);
+    this.locationServiceEnabled = true;
+    this.locationDegraded = !preciseGranted;
+  }
+
   @Builder StartupSyncSettings() {
     CollectionFormSwitch({ label: '每日自动更新', selected: this.startupSyncEnabled,
       detail: '距离上次成功满24小时后，检查已开启的邮件、日历和新增聊天',
@@ -897,6 +935,15 @@ export struct SettingsCenterPage {
   }
 
   @Builder MapSettingsGroup() {
+    CollectionFormSwitch({ label: '位置服务', selected: this.locationServiceEnabled,
+      detail: '开启后在首页可见时单次定位，用于到家提醒与行程到达推荐；关闭即清除本地位置缓存',
+      onChangeValue: (enabled: boolean): void => { this.changeLocationServiceEnabled(enabled); } })
+    if (this.locationServiceEnabled && this.locationDegraded) {
+      Text('未获得精确定位：到家/离家围栏提醒不可用，行程城市级到达推荐仍可用。')
+        .fontSize(12).lineHeight(18).fontColor(AppTheme.text('#B26A00'))
+        .width('100%').padding({ left: 16, right: 16, bottom: 8 })
+    }
+    CollectionFormDivider()
     CollectionFormInput({ label: '图片分析缩放比例', value: this.galleryImageScale, placeholder: DEFAULT_GALLERY_IMAGE_SCALE,
       onChangeValue: (value: string): void => { this.galleryImageScale = value; } })
     CollectionFormDivider()

@@ -54,6 +54,7 @@ export interface SubAgentToolEnv {
   memory: SubAgentMemory;
   audit: SubAgentAudit;
   log: AppModuleLogger;
+  filesDir: string; // 宿主 filesDir（非 sandbox.root）：领域工具写沙箱外共享数据用（如 trip 信号）
 }
 
 export interface SubAgentSpec {

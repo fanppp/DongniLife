@@ -19,6 +19,10 @@
     {
       "name": "reason_for_microphone",
       "value": "用于在聊天中进行语音输入和语音转写"
+    },
+    {
+      "name": "reason_for_location",
+      "value": "用于判断你是否到家或到达行程目的地，仅在首页可见时单次定位；坐标只用于本机判断与地图城市反查，不发送给大模型"
     }
   ]
 }

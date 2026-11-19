@@ -51,3 +51,110 @@ export function recFenceLabel(current: RecGeoPoint, home: RecGeoPoint | null,
   }
   return '';
 }
+
+// —— P3：围栏迁移检测（持久化基线，TripScenarioDesign §6）——
+// 纯函数/纯模块状态，零 @kit 依赖，node harness 可评测。
+
+export interface RecFenceTransition {
+  fromLabel: string; // 上次标签（''=基线缺失）
+  toLabel: string;   // 本次标签
+  at: string;        // ISO
+}
+
+export interface RecLocationState {
+  schemaVersion: number;
+  lastLabel: string;
+  updatedAt: string; // ISO
+}
+
+export const REC_LOCATION_STATE_VERSION: number = 1;
+const FENCE_BASELINE_FRESH_MS: number = 24 * 60 * 60 * 1000;
+
+/** 基线是否可用（版本认识 + 有标签 + 24h 内新鲜）。 */
+export function recLocationStateUsable(state: RecLocationState | null, nowMs: number): boolean {
+  if (state === null) { return false; }
+  if (state.schemaVersion !== REC_LOCATION_STATE_VERSION) { return false; }
+  if (typeof state.lastLabel !== 'string' || state.lastLabel.length === 0) { return false; }
+  let updated = new Date(state.updatedAt).getTime();
+  if (isNaN(updated)) { return false; }
+  return nowMs - updated <= FENCE_BASELINE_FRESH_MS;
+}
+
+export interface RecFenceStepResult {
+  state: RecLocationState;                 // 写回的新基线（调用方持久化）
+  transition: RecFenceTransition | null;   // 仅基线新鲜且标签变化时非空
+}
+
+/**
+ * 一次成功定位观测 → 新基线 + 可选迁移事件。
+ * 首次/基线过旧/版本不认识 → 只重建基线不产迁移（防长期离线后误报到家联动）。
+ */
+export function recApplyFenceObservation(prev: RecLocationState | null, label: string,
+  nowMs: number): RecFenceStepResult {
+  let nowIso = new Date(nowMs).toISOString();
+  let next: RecLocationState = {
+    schemaVersion: REC_LOCATION_STATE_VERSION,
+    lastLabel: label,
+    updatedAt: nowIso
+  };
+  if (label.length === 0) {
+    // 无标签观测（家坐标未配置等）：不产迁移；保留旧基线标签防止抖动
+    if (prev !== null && recLocationStateUsable(prev, nowMs)) {
+      return { state: { schemaVersion: REC_LOCATION_STATE_VERSION, lastLabel: prev.lastLabel, updatedAt: nowIso }, transition: null };
+    }
+    return { state: next, transition: null };
+  }
+  if (!recLocationStateUsable(prev, nowMs)) {
+    return { state: next, transition: null }; // 只建基线
+  }
+  let previous: RecLocationState = prev as RecLocationState;
+  if (previous.lastLabel === label) {
+    return { state: next, transition: null };
+  }
+  return {
+    state: next,
+    transition: { fromLabel: previous.lastLabel, toLabel: label, at: nowIso }
+  };
+}
+
+/**
+ * 进程内标签缓存 + 失效代际（TripScenarioDesign §6）：
+ * clearCache（关开关）bump generation；probe 写回前校验代际，防止在途 probe 回写旧值。
+ */
+export class RecLocationCache {
+  private static generationValue: number = 0;
+  private static labelValue: string = '';
+  private static lastSuccessMs: number = 0;
+
+  static generation(): number {
+    return RecLocationCache.generationValue;
+  }
+
+  /** 关开关/清缓存：先 bump 代际再清（在途 probe 的写回全部作废）。 */
+  static clear(): void {
+    RecLocationCache.generationValue += 1;
+    RecLocationCache.labelValue = '';
+    RecLocationCache.lastSuccessMs = 0;
+  }
+
+  /** 成功观测写回（代际不符则丢弃，返回 false）。 */
+  static commitIfCurrent(myGeneration: number, label: string, nowMs: number): boolean {
+    if (myGeneration !== RecLocationCache.generationValue) { return false; }
+    RecLocationCache.labelValue = label;
+    RecLocationCache.lastSuccessMs = nowMs;
+    return true;
+  }
+
+  /** 基线文件写回前的代际校验（写文件动作在调用方）。 */
+  static isCurrent(myGeneration: number): boolean {
+    return myGeneration === RecLocationCache.generationValue;
+  }
+
+  static cachedLabel(): string {
+    return RecLocationCache.labelValue;
+  }
+
+  static lastSuccessProbeAt(): number {
+    return RecLocationCache.lastSuccessMs;
+  }
+}
