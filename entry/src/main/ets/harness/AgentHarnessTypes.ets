@@ -1,7 +1,5 @@
-import { ChatTool } from '../utils/ChatToolRegistry';
 import { ChatMessage } from '../pages/chat/ChatSessionTypes';
 import { CloudModelConfig, CloudModelPort } from '../utils/CloudModelClient';
-import { AppModuleLogger } from '../utils/AppLogger';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 
 // Harness adapter contracts shared by the Agent targets.
@@ -160,31 +158,11 @@ export interface AgentSessionStore {
 }
 
 // —— 上下文策略（D6）：主=summary（P2 接线），子=truncate，评测=none ——
-export type AgentContextPolicy = 'summary' | 'truncate' | 'none';
-
-// —— 工具环境（§4.3）：harness 只提供通用环境；子 Agent 的 sandbox/memory 由
-// 各自 spec 工厂在 createTools 闭包里自带（隔离在工厂内，harness 不感知沙箱细节，
-// 也不反向依赖 agents/）。主实例工具（query_events/ask_sub_agent）用 filesDir 足够。 ——
-export interface AgentToolEnv {
-  log: AppModuleLogger;
-  filesDir: string;
-}
-
-// —— 实例配置（差异全在这里，代码路径唯一） ——
-export interface AgentSpec {
+export interface AgentTargetSpec {
   id: string;
   displayName: string;
   description: string;
-  systemPromptProvider: () => string;
-  createTools: (env: AgentToolEnv) => ChatTool[];
   sessionStore: AgentSessionStore;
-  contextPolicy: AgentContextPolicy;
-  truncateMaxTurns: number;       // truncate 策略的轮数上限（D6/O4：子=40）
-  streamReply: boolean;
-  enableThinking: boolean;
-  maxIterations: number;
-  maxTokens: number;
-  persistErrorAsMessage: boolean;
 }
 
 // —— 依赖注入（§4.1） ——

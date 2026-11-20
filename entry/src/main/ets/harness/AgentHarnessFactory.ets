@@ -1,4 +1,4 @@
-import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
+import { ChatToolExecutionContext } from '../utils/ChatToolRegistry';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { formatLocalDateKey, localWeekdayLabel } from '../utils/DateUtils';
 import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
@@ -25,8 +25,7 @@ import { McpToolCatalog } from '../agent-core/plugins/mcp/McpProvider';
 import { SandboxCheckpointStore } from './SandboxCheckpointStore';
 import {
   AgentDeps,
-  AgentSpec,
-  AgentToolEnv
+  AgentTargetSpec
 } from './AgentHarnessTypes';
 
 interface ModuleHarnessDefinition {
@@ -46,7 +45,7 @@ interface ModuleHarnessDefinition {
 // 每个子 Agent 一个常驻实例（§4.6），audit/log 订阅者在构造时注册一次。
 
 export interface AgentHarnessBundle {
-  spec: AgentSpec;
+  spec: AgentTargetSpec;
   runtime: AgentRuntime;
   runtimeSpec: AgentRuntimeSpec;
   scopeFactory: AgentScopeFactory;
@@ -102,7 +101,6 @@ export function createAgentModuleHarness(module: AgentModule, storage: DataManag
     tools: moduleRuntimeTools,
     plugins: moduleSpec.plugins.slice()
   };
-  bundle.spec.systemPromptProvider = (): string => buildAgentSystemPrompt(moduleDefinition.systemPrompt, bundle.memory);
   return bundle;
 }
 
@@ -118,21 +116,11 @@ function createModuleHarness(subSpec: ModuleHarnessDefinition, moduleTools: Runt
     options.auditWriter : new SandboxAuditWriter(sandbox);
   let auditSubscriber = new AuditEventSubscriber(auditWriter, memory);
 
-  let spec: AgentSpec = {
+  let spec: AgentTargetSpec = {
     id: subSpec.id,
     displayName: subSpec.displayName,
     description: subSpec.description,
-    // 组装 Runtime system prompt：spec prompt + 日期 + 记忆摘要 + 用户资料块
-    systemPromptProvider: (): string => buildAgentSystemPrompt(subSpec.systemPrompt, memory),
-    createTools: (_env: AgentToolEnv): ChatTool[] => createMemoryTools(memory),
     sessionStore: sessionStore,
-    contextPolicy: 'truncate',
-    truncateMaxTurns: 40,
-    streamReply: false,
-    enableThinking: false,
-    maxIterations: moduleSpec.maxIterations,
-    maxTokens: moduleSpec.maxTokens,
-    persistErrorAsMessage: false
   };
 
   // Adapt the shared memory tools to the canonical Runtime tool port.
@@ -142,7 +130,7 @@ function createModuleHarness(subSpec: ModuleHarnessDefinition, moduleTools: Runt
     sessionId: 'main',
     userMessage: ''
   };
-  let memoryTools = spec.createTools({ log: AppLogger.forModule('AgentRuntime:' + subSpec.id), filesDir: filesDir });
+  let memoryTools = createMemoryTools(memory);
   for (let i = 0; i < memoryTools.length; i++) {
     runtimeTools.push(new ChatToolRuntimeAdapter(memoryTools[i], runtimeToolContext));
   }

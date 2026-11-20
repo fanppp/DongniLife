@@ -166,7 +166,7 @@ import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
 import { AgentTargetRegistry } from '../harness/AgentTargetRegistry';
 import { createAgentModuleHarness, AgentHarnessBundle } from '../harness/AgentHarnessFactory';
 import { RuntimeAgentTarget } from '../harness/RuntimeAgentTarget';
-import { AgentDeps, AgentImageAttachments, AgentSpec } from '../harness/AgentHarnessTypes';
+import { AgentDeps, AgentImageAttachments } from '../harness/AgentHarnessTypes';
 import {
   AgentAuditRecord,
   AgentAuditSummary,

@@ -1,4 +1,4 @@
-import { AgentExecutionTarget, AgentImageAttachments, AgentRunResult, AgentSpec } from './AgentHarnessTypes';
+import { AgentExecutionTarget, AgentImageAttachments, AgentRunResult, AgentTargetSpec } from './AgentHarnessTypes';
 import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
 import { AgentRuntimeSpec } from '../agent-core/runtime/AgentRuntimeTypes';
@@ -10,7 +10,7 @@ import { RuntimeEvent } from '../agent-core/runtime/AgentRuntimeTypes';
 import { ClockPort } from '../agent-core/ports/AgentPorts';
 
 export class RuntimeAgentTarget implements AgentExecutionTarget {
-  private spec: AgentSpec;
+  private spec: AgentTargetSpec;
   private runtimeSpec: AgentRuntimeSpec;
   private runtime: AgentRuntime;
   private scopeFactory: AgentScopeFactory;
@@ -21,7 +21,7 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
   private listeners: AgentEventListener[] = [];
   private clock?: ClockPort;
 
-  constructor(spec: AgentSpec, runtimeSpec: AgentRuntimeSpec, runtime: AgentRuntime,
+  constructor(spec: AgentTargetSpec, runtimeSpec: AgentRuntimeSpec, runtime: AgentRuntime,
     scopeFactory: AgentScopeFactory, clock?: ClockPort) {
     this.spec = spec;
     this.runtimeSpec = runtimeSpec;
