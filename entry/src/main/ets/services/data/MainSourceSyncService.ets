@@ -12,6 +12,9 @@ export class MainSourceSyncService {
     ]);
   }
   isMailBusy(): boolean { return MailService.isBusy(); }
+  async requestCalendarAccess(context: common.UIAbilityContext): Promise<void> {
+    await CalendarMemoryService.requestAccess(context);
+  }
 
   async refreshCalendar(context: common.Context, onProgress: (progress: DataManagerProgress) => void): Promise<void> {
     await CalendarMemoryService.refresh(context, onProgress);

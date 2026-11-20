@@ -2890,7 +2890,7 @@ struct Index {
       store.saveConsentChoice(choice);
     });
     if (!enable || !this.pageVisible) { return; }
-    await CalendarMemoryService.requestAccess(getContext(this) as common.UIAbilityContext);
+    await this.mainSourceSyncService.requestCalendarAccess(getContext(this) as common.UIAbilityContext);
     let settings = store.settings();
     settings.enabled = true;
     store.saveSettings(settings);
