@@ -789,7 +789,8 @@ struct Index {
   }
 
   private applyVoiceSnapshotFromOrchestrator(): void {
-    let snapshot = this.voiceOrchestrator().snapshot();
+    let snapshot = this.mainVoiceService.snapshot();
+    if (snapshot === null) { return; }
     this.voiceStatus = snapshot.status;
     this.voicePartialTranscript = snapshot.partialTranscript.length > 0 ? snapshot.partialTranscript :
       snapshot.finalTranscript;
