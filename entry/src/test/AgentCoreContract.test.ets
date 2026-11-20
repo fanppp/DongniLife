@@ -13,6 +13,8 @@ import { BackpressureGate, splitIntoChunks } from '../main/ets/agent-core/orches
 import { McpToolCatalog, StaticMcpProvider } from '../main/ets/agent-core/plugins/mcp/McpProvider';
 import { RuntimeTool, RuntimeToolResult } from '../main/ets/agent-core/runtime/AgentRuntimeTypes';
 import { CancellationToken } from '../main/ets/agent-core/runtime/CancellationToken';
+import { AgentSession } from '../main/ets/agent-core/session/AgentSession';
+import { AgentSessionMessage, AgentSessionStore } from '../main/ets/agent-core/session/AgentSessionTypes';
 
 class MemoryFiles implements FileStorePort {
   values: Map<string, string> = new Map<string, string>();
@@ -26,6 +28,13 @@ class MemoryFiles implements FileStorePort {
   async delete(path: string): Promise<void> { this.values.delete(path); }
 }
 
+class MemorySessionStore implements AgentSessionStore {
+  messages: AgentSessionMessage[] = [];
+  async load(): Promise<AgentSessionMessage[]> { return this.messages.slice(); }
+  async append(message: AgentSessionMessage): Promise<void> { this.messages.push(message); }
+  async replace(messages: AgentSessionMessage[]): Promise<void> { this.messages = messages.slice(); }
+}
+
 export default function agentCoreContractTest() {
   describe('agentCoreContract', () => {
     it('isolates scope namespaces and derives trace id', 0, () => {
@@ -37,6 +46,21 @@ export default function agentCoreContractTest() {
       expect(scope.traceId).assertEqual('run-1');
       expect(scope.sessionNamespace).assertEqual('s-health');
       expect(scope.memoryNamespace).assertEqual('m-health');
+    });
+
+    it('keeps ordered session entries and compaction boundaries', 0, async () => {
+      let store = new MemorySessionStore();
+      let session = new AgentSession(store, {
+        agentId: 'main', userId: 'u', namespace: 'session/main', sessionId: 's1', schemaVersion: 1
+      });
+      await session.append({ role: 'user', content: 'one', createdAt: 1 });
+      await session.append({ role: 'assistant', content: 'two', createdAt: 2 });
+      expect(session.entrySnapshot().length).assertEqual(2);
+      expect(session.entrySnapshot()[1].sequence).assertEqual(2);
+      await session.compact('summary', 1);
+      expect(session.snapshot().length).assertEqual(1);
+      expect(session.entrySnapshot()[2].type).assertEqual('compaction');
+      expect(session.entrySnapshot()[2].sequence).assertEqual(3);
     });
 
     it('replays model exchanges deterministically', 0, async () => {
