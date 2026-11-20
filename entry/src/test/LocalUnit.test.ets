@@ -5,6 +5,7 @@ import { DataSyncProgressProjector } from '../main/ets/services/data/DataSyncPro
 import { DataSyncOutcomePolicy } from '../main/ets/services/data/DataSyncOutcomePolicy';
 import { DataSyncRetryPolicy } from '../main/ets/services/data/DataSyncRetryPolicy';
 import { DataSyncLifecycleService, DataSyncLifecycleCallbacks } from '../main/ets/services/data/DataSyncLifecycleService';
+import { DataSyncCommandService } from '../main/ets/services/data/DataSyncCommandService';
 import { DataManagerProgress } from '../main/ets/datamanager/DataManagerTypes';
 
 export default function localUnitTest() {
@@ -72,6 +73,28 @@ export default function localUnitTest() {
       expect(lifecycle.begin('mail', '邮件', '', callbacks) === null).assertEqual(true);
       lifecycle.end(callbacks);
       expect(events.join('|')).assertEqual('clear|stop|startup|running|每日自动更新:准备中|start|refresh|stop|no-startup|idle');
+    });
+
+    it('data sync command routes every operation kind', 0, async () => {
+      let service = new DataSyncCommandService();
+      let calls: string[] = [];
+      await service.retry('mail', { mail: async (): Promise<void> => { calls.push('mail'); },
+        calendar: async (): Promise<void> => { calls.push('calendar'); },
+        startup: async (): Promise<void> => { calls.push('startup'); },
+        refresh: async (plan): Promise<void> => { calls.push(plan.mode + ':' + String(plan.readCalendar)); } });
+      await service.retry('calendar', { mail: async (): Promise<void> => { calls.push('mail'); },
+        calendar: async (): Promise<void> => { calls.push('calendar'); },
+        startup: async (): Promise<void> => { calls.push('startup'); },
+        refresh: async (plan): Promise<void> => { calls.push(plan.mode + ':' + String(plan.readCalendar)); } });
+      await service.retry('startup-retry', { mail: async (): Promise<void> => { calls.push('mail'); },
+        calendar: async (): Promise<void> => { calls.push('calendar'); },
+        startup: async (): Promise<void> => { calls.push('startup'); },
+        refresh: async (plan): Promise<void> => { calls.push(plan.mode + ':' + String(plan.readCalendar)); } });
+      await service.retry('collection', { mail: async (): Promise<void> => { calls.push('mail'); },
+        calendar: async (): Promise<void> => { calls.push('calendar'); },
+        startup: async (): Promise<void> => { calls.push('startup'); },
+        refresh: async (plan): Promise<void> => { calls.push(plan.mode + ':' + String(plan.collectionOnly)); } });
+      expect(calls.join('|')).assertEqual('mail|calendar|startup|collection:true');
     });
 
     it('data sync progress projector maps and clamps ranges', 0, () => {
