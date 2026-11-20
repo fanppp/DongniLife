@@ -6,7 +6,7 @@ import {
   CloudModelPort,
   CloudToolCall,
   CloudToolCallFunction
-} from '../utils/CloudModelClient';
+} from '../../utils/CloudModelClient';
 
 // 评测替身（设计稿 §4.7）：按脚本步骤实现 CloudModelPort，覆盖 AgentRuntime loop 全链路。
 // 一致性约束（§8）：同一脚本步骤同时驱动 chatCompletion（直接返回完整结果）与

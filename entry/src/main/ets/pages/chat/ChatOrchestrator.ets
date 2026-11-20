@@ -4,7 +4,7 @@ import { AgentRunService } from '../../services/agent/AgentRunService';
 import { AgentScope } from '../../agent-core/runtime/AgentScope';
 import { PluginHost } from '../../agent-core/runtime/AgentPlugin';
 import { RuntimeObservability } from '../../agent-core/observability/RuntimeObservability';
-import { CloudModelPortAdapter, NoopSessionRuntimeAdapter } from '../../harness/AgentRuntimeAdapters';
+import { CloudModelPortAdapter, NoopSessionRuntimeAdapter } from '../../adapters/agent/AgentRuntimeAdapters';
 import { CloudModelClient, CloudModelConfig } from '../../utils/CloudModelClient';
 import { FileStorePort } from '../../agent-core/ports/AgentPorts';
 import { AgentSession } from '../../agent-core/session/AgentSession';

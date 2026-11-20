@@ -1,5 +1,5 @@
-import { ChatMessage, CHAT_MESSAGE_KIND_CHAT } from '../pages/chat/ChatSessionTypes';
-import { AgentSandbox } from '../services/agent/AgentSandbox';
+import { ChatMessage, CHAT_MESSAGE_KIND_CHAT } from '../../pages/chat/ChatSessionTypes';
+import { AgentSandbox } from '../../services/agent/AgentSandbox';
 import { AgentSessionStore as HarnessSessionStore } from './AgentHarnessTypes';
 import { fileIo } from '@kit.CoreFileKit';
 

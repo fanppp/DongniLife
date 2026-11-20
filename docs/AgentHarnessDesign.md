@@ -30,7 +30,7 @@
 | 2 | 事件类型覆盖不足，无法替代 onTrace 反解析+三段式审计；ArkTS 判别联合有编译风险；订阅者异常未隔离 | §4.2 重写：具名 interface + `kind: string` 公共字段 + 显式 switch（不用 TS 判别联合）；补 thinking_update/tool_execution_start/run_cancelled/审计终态字段；补 ChatReactAgent 结构化回调改造（§4.2a）；订阅者异常隔离规则 |
 | 3 | 图片契约错误：ctx.imageDataUrls 已是 data URL，prompt 又按 URI 二次编码 | §4.4 重写：全链路统一 **data URL 契约**，编码只发生在 UI 边界一次；ask_sub_agent 直传不重编码 |
 | 4 | 实例生命周期/并发/registry 未定义；转发与直聊共用 session 但 audit 按 run 独立未闭合 | 新增 §4.6：registry 生命周期、实例复用、busy 互斥、session 共用 + audit per-run 语义（保留 running/finish/fail/写失败/孤儿跳过） |
-| 5 | P1 一步删 Runner 改五处，无法独立构建 | §5 重写：P1 保留 LegacyRunner，harness 经 adapter 接入现有 Loop；删除推迟到 P3 |
+| 5 | P1 一步删 Runner 改五处，无法独立构建 | §5 重写：P1 保留 LegacyRunner，adapters/agent 经 Runtime 接入现有 Loop；删除推迟到 P3 |
 | 6 | P2 直接动 Index 4300 行回归风险高 | P2 拆两步：先抽 ChatOrchestrator 中间层（行为不变），再切 harness |
 | 7 | O2 fake CloudModelClient 不可直接落地（具体 class） | §4.7 新增 CloudModelPort 具名接口 + 生产适配器；O2 关闭，验收含 fake 流式/thinking/tool call/取消 |
 | — | 每期验收缺自动化最小项 | §5 每期补验收清单（冷启动恢复/取消后再发/模型错误/工具 terminal/摘要复用/图片转发/审计写失败） |
@@ -78,7 +78,7 @@ pi 的核心（读自 `packages/agent/src/types.ts` / `agent.ts`，2026-11）：
 ## 3. 目标 / 非目标
 
 **目标**
-1. 新目录 `harness/`：一个 `AgentTarget` 类 + 事件类型 + 实例配置（spec）。
+1. 新目录 `adapters/agent/`：一个 `AgentTarget` 类 + 事件类型 + 实例配置（spec）。
 2. 子 Agent 完整迁移到 harness：多轮会话持久化（沙箱内 sessions）、图片输入、
    审计/记忆变成事件订阅者——补齐用户两个抱怨（多轮、图片）。
 3. 主聊天迁移到 harness：上下文组装、循环调用、流式渲染、取消、持久化全部走
@@ -102,7 +102,7 @@ utils/ChatReactAgent.ets        ← 循环层（改造：字符串回调→结�
 utils/ChatToolRegistry.ets      ← 工具层（不动）
 utils/ChatSessionStorage.ets    ← 会话存储（不动，按命名空间复用）
 
-harness/                        ← 新底座
+adapters/agent/                        ← 新底座
   AgentTargetTypes.ets         事件/spec/依赖 全部具名类型
   AgentTarget.ets              AgentTarget 类（唯一入口）
   AgentEventLog.ets             事件→hilog 通用订阅者
@@ -394,7 +394,7 @@ export interface CloudModelPort {
 - 生产实现 `CloudModelClientAdapter implements CloudModelPort`：三方法逐一
   委托 CloudModelClient 实例（组合不继承——ArkTS 下继承具体类覆盖方法不作
   先验假设，直接规避）。
-- harness/ChatReactAgent 依赖 CloudModelPort 而非具体类。
+- adapters/agent/ChatReactAgent 依赖 CloudModelPort 而非具体类。
 - 评测 fake：`ScriptedModelPort implements CloudModelPort`——按脚本返回
   预设结果（含 toolCalls/流式 delta 切片/thinking 标签文本/可触发取消的
   永不 resolve + cancelActiveRequests 置标志），替代 ScriptedLoop 的循环级
@@ -419,7 +419,7 @@ export interface CloudModelPort {
   assembleHap 验证 ArkTS 严格模式可编译（O1 实证关闭）。样例并入 P1 正式代码。
 
 **P1 harness 核心 + 子 Agent 接入（兼容层，不删任何现有文件）**
-- 新建 harness/ 7 文件（§4 清单，含 AuditWriter 接口）+ ChatReactAgent
+- 新建 adapters/agent/ 7 文件（§4 清单，含 AuditWriter 接口）+ ChatReactAgent
   结构化回调（并存）+ AgentSessionStore + AgentsPage 聊天改走 harness
   实例（多轮持久化+图片输入）。
 - **LegacyRunner 保留但仅剩评测在用**：新增 `AgentRuntimeTarget`

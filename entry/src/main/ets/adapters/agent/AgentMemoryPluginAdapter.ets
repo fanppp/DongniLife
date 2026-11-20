@@ -1,6 +1,6 @@
-import { MemoryPort, MemoryRecord } from '../agent-core/plugins/memory/MemoryPlugin';
-import { AgentScope } from '../agent-core/runtime/AgentScope';
-import { AgentMemory } from '../services/agent/AgentMemory';
+import { MemoryPort, MemoryRecord } from '../../agent-core/plugins/memory/MemoryPlugin';
+import { AgentScope } from '../../agent-core/runtime/AgentScope';
+import { AgentMemory } from '../../services/agent/AgentMemory';
 
 export class AgentMemoryPluginAdapter implements MemoryPort {
   private memory: AgentMemory;

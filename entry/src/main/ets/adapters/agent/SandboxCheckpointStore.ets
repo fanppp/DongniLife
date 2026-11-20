@@ -1,6 +1,6 @@
-import { CheckpointStore, AgentCheckpoint } from '../agent-core/orchestration/CheckpointStore';
-import { AgentScope } from '../agent-core/runtime/AgentScope';
-import { AgentSandbox } from '../services/agent/AgentSandbox';
+import { CheckpointStore, AgentCheckpoint } from '../../agent-core/orchestration/CheckpointStore';
+import { AgentScope } from '../../agent-core/runtime/AgentScope';
+import { AgentSandbox } from '../../services/agent/AgentSandbox';
 
 export class SandboxCheckpointStore implements CheckpointStore {
   private sandbox: AgentSandbox;

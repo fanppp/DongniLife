@@ -1,5 +1,5 @@
-import { FileStorePort } from '../agent-core/ports/AgentPorts';
-import { DataManagerStorage } from '../datamanager/DataManagerStorage';
+import { FileStorePort } from '../../agent-core/ports/AgentPorts';
+import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 
 export class DataManagerFileStoreAdapter implements FileStorePort {
   private storage: DataManagerStorage;

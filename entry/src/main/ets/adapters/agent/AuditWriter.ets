@@ -1,7 +1,7 @@
-import { DataManagerStorage } from '../datamanager/DataManagerStorage';
-import { stringifyJsonCompat } from '../utils/JsonCompat';
-import { AgentSandbox } from '../services/agent/AgentSandbox';
-import { AgentAuditRecord, AgentToolCallRecord } from '../services/agent/AgentTypes';
+import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
+import { stringifyJsonCompat } from '../../utils/JsonCompat';
+import { AgentSandbox } from '../../services/agent/AgentSandbox';
+import { AgentAuditRecord, AgentToolCallRecord } from '../../services/agent/AgentTypes';
 
 // 审计写入端口（设计稿 §4.6）：四方法显式区分 start/append/finish/fail，
 // 任一返回 false=写失败，订阅者只记 error+置 isPersisted=false，绝不影响 run 结果。

@@ -1,13 +1,13 @@
 import { AgentExecutionTarget, AgentImageAttachments, AgentRunResult, AgentTargetSpec } from './AgentHarnessTypes';
-import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
-import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
-import { AgentRuntimeSpec } from '../agent-core/runtime/AgentRuntimeTypes';
+import { AgentRuntime } from '../../agent-core/runtime/AgentRuntime';
+import { AgentScopeFactory } from '../../agent-core/module/AgentScopeFactory';
+import { AgentRuntimeSpec } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { AgentImageEncoder } from './AgentImageEncoder';
 import { AgentEvent, AgentEventListener, AgentTargetDescriptor } from './AgentHarnessTypes';
 import { makeAgentEnd, makeAgentError, makeAgentStart, makeToolEnd, makeToolStart,
   makeTurnEnd, makeTurnStart } from './AgentEvents';
-import { RuntimeEvent } from '../agent-core/runtime/AgentRuntimeTypes';
-import { ClockPort } from '../agent-core/ports/AgentPorts';
+import { RuntimeEvent } from '../../agent-core/runtime/AgentRuntimeTypes';
+import { ClockPort } from '../../agent-core/ports/AgentPorts';
 
 export class RuntimeAgentTarget implements AgentExecutionTarget {
   private spec: AgentTargetSpec;

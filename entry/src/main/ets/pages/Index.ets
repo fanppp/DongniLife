@@ -162,8 +162,8 @@ import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
-import { AgentTargetRegistry } from '../harness/AgentTargetRegistry';
-import { AgentImageAttachments } from '../harness/AgentHarnessTypes';
+import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
+import { AgentImageAttachments } from '../adapters/agent/AgentHarnessTypes';
 import {
   AgentAuditRecord,
   AgentAuditSummary,
@@ -218,11 +218,11 @@ import { DEBUG_ENABLED_STORAGE_KEY, DebugSettings } from '../utils/DebugSettings
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
 import { AgentRunService } from '../services/agent/AgentRunService';
 import { ChatToolRuntimeAdapter,
-  cloudMessagesToRuntime } from '../harness/AgentRuntimeAdapters';
+  cloudMessagesToRuntime } from '../adapters/agent/AgentRuntimeAdapters';
 import { ChatOrchestrator } from './chat/ChatOrchestrator';
 import { ChatPageViewModel } from './chat/ChatPageViewModel';
 import { ChatContextComposer } from './chat/ChatContextComposer';
-import { DataManagerFileStoreAdapter } from '../harness/DataManagerFileStoreAdapter';
+import { DataManagerFileStoreAdapter } from '../adapters/agent/DataManagerFileStoreAdapter';
 import { initializeChatCloudConfigStorage, readChatCloudConfig } from '../utils/ChatCloudConfig';
 import { ChatSessionStorage } from '../utils/ChatSessionStorage';
 import { ChatToolExecutionContext, ChatToolRegistry, createDefaultChatToolRegistry } from '../utils/ChatToolRegistry';

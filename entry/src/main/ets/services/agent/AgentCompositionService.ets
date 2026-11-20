@@ -6,10 +6,10 @@ import { HealthAgentModule } from '../../agents/health/HealthAgentModule';
 import { TravelAgentModule } from '../../agents/travel/TravelAgentModule';
 import { PersonalMemoryAgentModule } from '../../agents/personal-memory/PersonalMemoryAgentModule';
 import { AgentDirectory } from './AgentDirectory';
-import { AgentDeps } from '../../harness/AgentHarnessTypes';
-import { createAgentModuleHarness, AgentHarnessBundle } from '../../harness/AgentHarnessFactory';
-import { RuntimeAgentTarget } from '../../harness/RuntimeAgentTarget';
-import { AgentTargetRegistry } from '../../harness/AgentTargetRegistry';
+import { AgentDeps } from '../../adapters/agent/AgentHarnessTypes';
+import { createAgentModuleHarness, AgentHarnessBundle } from '../../adapters/agent/AgentHarnessFactory';
+import { RuntimeAgentTarget } from '../../adapters/agent/RuntimeAgentTarget';
+import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
 
 export interface AgentCompositionResult {
   directory: AgentDirectory;

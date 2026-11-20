@@ -1,5 +1,5 @@
-import { FileStorePort } from '../agent-core/ports/AgentPorts';
-import { AgentSandbox } from '../services/agent/AgentSandbox';
+import { FileStorePort } from '../../agent-core/ports/AgentPorts';
+import { AgentSandbox } from '../../services/agent/AgentSandbox';
 
 export class SandboxFileStoreAdapter implements FileStorePort {
   private sandbox: AgentSandbox;

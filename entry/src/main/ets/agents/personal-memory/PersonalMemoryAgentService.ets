@@ -16,8 +16,8 @@ import { AgentScopeFactory } from '../../agent-core/module/AgentScopeFactory';
 import { AgentRuntimeSpec, RuntimeTool } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { PluginHost } from '../../agent-core/runtime/AgentPlugin';
 import { CloudModelPortAdapter, ChatToolRuntimeAdapter, NoopSessionRuntimeAdapter,
-  cloudMessagesToRuntime } from '../../harness/AgentRuntimeAdapters';
-import { DataManagerFileStoreAdapter } from '../../harness/DataManagerFileStoreAdapter';
+  cloudMessagesToRuntime } from '../../adapters/agent/AgentRuntimeAdapters';
+import { DataManagerFileStoreAdapter } from '../../adapters/agent/DataManagerFileStoreAdapter';
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 import { isBlockedPersonalMemoryContent, PersonalMemoryAnswer, personalMemorySafeQueryResult } from './PersonalMemoryQuery';
 

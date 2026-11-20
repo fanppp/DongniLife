@@ -1,4 +1,4 @@
-import { AppLogger, AppModuleLogger } from '../utils/AppLogger';
+import { AppLogger, AppModuleLogger } from '../../utils/AppLogger';
 import {
   AGENT_EVENT_END,
   AGENT_EVENT_START,
@@ -13,8 +13,8 @@ import {
   auditContentPreview,
   createEmptyAuditRecord
 } from './AuditWriter';
-import { AgentAuditRecord, AgentToolCallRecord } from '../services/agent/AgentTypes';
-import { AgentMemory } from '../services/agent/AgentMemory';
+import { AgentAuditRecord, AgentToolCallRecord } from '../../services/agent/AgentTypes';
+import { AgentMemory } from '../../services/agent/AgentMemory';
 
 // 审计事件订阅者（设计稿 §4.2/§4.6）：把 harness 类型化事件落成三段式审计，
 // Structured Runtime events are consumed directly; no trace-string parsing is needed.

@@ -1,7 +1,7 @@
 import { parseJsonCompat, stringifyJsonCompat } from '../utils/JsonCompat';
 import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
-import { AgentTargetRegistry } from '../harness/AgentTargetRegistry';
-import { AgentImageAttachments, AgentTargetDescriptor } from '../harness/AgentHarnessTypes';
+import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
+import { AgentImageAttachments, AgentTargetDescriptor } from '../adapters/agent/AgentHarnessTypes';
 
 // 主→子编排（设计稿 §4.5）：把「转交给子 Agent」注册成主 Agent 的一个 ChatTool。
 // 主 Agent 在 ReAct 循环里自主决定何时调用——与 query_events 同构。

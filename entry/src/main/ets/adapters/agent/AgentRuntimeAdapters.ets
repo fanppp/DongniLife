@@ -9,13 +9,13 @@ import {
   CloudModelConfig,
   CloudModelPort,
   CloudToolCall
-} from '../utils/CloudModelClient';
-import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
+} from '../../utils/CloudModelClient';
+import { ChatTool, ChatToolExecutionContext } from '../../utils/ChatToolRegistry';
 import { AgentSessionStore } from './AgentHarnessTypes';
-import { ChatMessage, CHAT_MESSAGE_KIND_CHAT, createChatMessage } from '../pages/chat/ChatSessionTypes';
-import { ModelPort, ModelRequest, ModelResponse, ModelStreamListener, ModelToolDefinition, ModelToolCall } from '../agent-core/ports/AgentPorts';
-import { RuntimeMessage, RuntimeSessionPort, RuntimeTool, RuntimeToolContext, RuntimeToolResult } from '../agent-core/runtime/AgentRuntimeTypes';
-import { CancellationToken } from '../agent-core/runtime/CancellationToken';
+import { ChatMessage, CHAT_MESSAGE_KIND_CHAT, createChatMessage } from '../../pages/chat/ChatSessionTypes';
+import { ModelPort, ModelRequest, ModelResponse, ModelStreamListener, ModelToolDefinition, ModelToolCall } from '../../agent-core/ports/AgentPorts';
+import { RuntimeMessage, RuntimeSessionPort, RuntimeTool, RuntimeToolContext, RuntimeToolResult } from '../../agent-core/runtime/AgentRuntimeTypes';
+import { CancellationToken } from '../../agent-core/runtime/CancellationToken';
 
 export class CloudModelPortAdapter implements ModelPort {
   private port: CloudModelPort;
