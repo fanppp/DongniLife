@@ -17,6 +17,8 @@ import { AgentRuntimeSpec, RuntimeTool } from '../../agent-core/runtime/AgentRun
 import { PluginHost } from '../../agent-core/runtime/AgentPlugin';
 import { CloudModelPortAdapter, ChatToolRuntimeAdapter, NoopSessionRuntimeAdapter,
   cloudMessagesToRuntime } from '../../harness/AgentRuntimeAdapters';
+import { DataManagerFileStoreAdapter } from '../../harness/DataManagerFileStoreAdapter';
+import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 import { isBlockedPersonalMemoryContent, PersonalMemoryAnswer, personalMemorySafeQueryResult } from './PersonalMemoryQuery';
 
 export const PERSONAL_MEMORY_AGENT_TIMEOUT: string = 'A2A memory agent timed out';
@@ -154,7 +156,8 @@ export class PersonalMemoryAgentService {
       agentId: 'personal-memory', userId: 'a2a', sessionId: 'memory',
       runId: 'memory-' + new Date().getTime().toString()
     });
-    let runtimeObservability = new RuntimeObservability();
+    let runtimeObservability = new RuntimeObservability(
+      new DataManagerFileStoreAdapter(new DataManagerStorage(), context.filesDir), 'observability');
     let runtime = new AgentRuntime({
       model: new CloudModelPortAdapter(this.client, (): CloudModelConfig => config),
       session: new NoopSessionRuntimeAdapter(),
