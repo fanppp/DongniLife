@@ -2757,14 +2757,16 @@ struct Index {
     let actions: StartupSourceActions = {
       mail: async (): Promise<void> => {
         this.dataManagerProgressStage = '自动更新邮件';
-        await this.mainSourceSyncService.refreshMail(this.filesDir, this.getDataManagerModelConfig(), (_message: string): void => {},
+        let result = await this.mainSourceSyncService.executeMail(this.filesDir, this.getDataManagerModelConfig(), (_message: string): void => {},
           (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value); });
+        if (!result.ok) { throw new Error(result.error); }
       },
       calendar: async (): Promise<void> => {
         this.dataManagerProgressStage = '自动更新日历';
         let inlineMemory = AiServiceAccess.isAllowed() && !selection.chat;
-        await this.mainSourceSyncService.refreshCalendar(getContext(this) as common.Context,
+        let result = await this.mainSourceSyncService.executeCalendarRead(getContext(this) as common.Context, this.filesDir,
           (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value, 0, inlineMemory ? 25 : 100); });
+        if (!result.ok) { throw new Error(result.error); }
         if (inlineMemory && AiServiceAccess.isAllowed()) {
           await facade.refreshSourceMemory(this.getDataManagerModelConfig(), false, true,
             (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value, 25, 75); });
