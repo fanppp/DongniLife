@@ -1699,8 +1699,7 @@ struct Index {
         return this.agentWorkspace.memoryEntries('health');
       },
       queryEatEvents: (days: number, limit: number): RecEventSummary[] => {
-        let facade = this.dataManagerFacade;
-        if (facade === null) { return []; }
+        if (!this.mainDataManagerService.isReady()) { return []; }
         let today = new Date();
         let startDate = formatLocalDateKey(offsetLocalDate(today, -days));
         let options: QueryOptions = {
@@ -1715,7 +1714,7 @@ struct Index {
           limit: limit
         };
         try {
-          let events = facade.queryIndexedEvents(options).events;
+          let events = this.mainDataManagerService.queryIndexedEvents(options).events;
           let summaries: RecEventSummary[] = [];
           for (let i = 0; i < events.length; i++) {
             let event = events[i];
@@ -2728,9 +2727,8 @@ struct Index {
   }
 
   private async syncDailyStartupSources(retryFailed: boolean = false): Promise<void> {
-    const facade = this.dataManagerFacade;
     if (!retryFailed && this.dataManagerSyncFailed) { return; }
-    if (facade === null || this.dataManagerRefreshing || this.mainSourceSyncService.isMailBusy()) { return; }
+    if (!this.mainDataManagerService.isReady() || this.dataManagerRefreshing || this.mainSourceSyncService.isMailBusy()) { return; }
     let scheduler = new StartupSourceSync(this.filesDir);
     if (!retryFailed && !scheduler.isEnabled()) { return; }
     let mail = new MailStore(this.filesDir).settings();
