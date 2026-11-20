@@ -2766,7 +2766,7 @@ struct Index {
   private async syncDailyStartupSources(retryFailed: boolean = false): Promise<void> {
     const facade = this.dataManagerFacade;
     if (!retryFailed && this.dataManagerSyncFailed) { return; }
-    if (facade === null || this.dataManagerRefreshing || MailService.isBusy()) { return; }
+    if (facade === null || this.dataManagerRefreshing || this.mainSourceSyncService.isMailBusy()) { return; }
     let scheduler = new StartupSourceSync(this.filesDir);
     if (!retryFailed && !scheduler.isEnabled()) { return; }
     let mail = new MailStore(this.filesDir).settings();
@@ -2778,8 +2778,9 @@ struct Index {
     if (!due.mail && !due.calendar && !due.chat) { return; }
     let readinessStarted = Date.now();
     let readinessEpoch = this.memoryOperationEpoch;
-    const calendarReady = calendarConfigured && await CalendarMemoryService.canAutoRefresh(getContext(this) as common.Context);
-    let mailReady = due.mail && await MailService.canAutoRefresh(this.filesDir);
+    let sourceReady = await this.mainSourceSyncService.readiness(getContext(this) as common.Context, this.filesDir);
+    const calendarReady = calendarConfigured && sourceReady[0];
+    let mailReady = due.mail && sourceReady[1];
     dataManagerInfo('STARTUP_SYNC_READY calendar=' + calendarReady + ' mail=' + mailReady + ' elapsedMs=' + (Date.now() - readinessStarted));
     // Explicit work takes precedence over an older asynchronous startup check,
     // even when that work finished while readiness checks were still waiting.
@@ -2793,13 +2794,13 @@ struct Index {
     let actions: StartupSourceActions = {
       mail: async (): Promise<void> => {
         this.dataManagerProgressStage = '自动更新邮件';
-        await MailService.refresh(this.filesDir, this.getDataManagerModelConfig(), (_message: string): void => {},
+        await this.mainSourceSyncService.refreshMail(this.filesDir, this.getDataManagerModelConfig(), (_message: string): void => {},
           (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value); });
       },
       calendar: async (): Promise<void> => {
         this.dataManagerProgressStage = '自动更新日历';
         let inlineMemory = AiServiceAccess.isAllowed() && !selection.chat;
-        await CalendarMemoryService.refresh(getContext(this) as common.Context,
+        await this.mainSourceSyncService.refreshCalendar(getContext(this) as common.Context,
           (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value, 0, inlineMemory ? 25 : 100); });
         if (inlineMemory && AiServiceAccess.isAllowed()) {
           await facade.refreshSourceMemory(this.getDataManagerModelConfig(), false, true,

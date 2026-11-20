@@ -11,6 +11,7 @@ export class MainSourceSyncService {
       MailService.canAutoRefresh(filesDir).catch((): boolean => false)
     ]);
   }
+  isMailBusy(): boolean { return MailService.isBusy(); }
 
   async refreshCalendar(context: common.Context, onProgress: (progress: DataManagerProgress) => void): Promise<void> {
     await CalendarMemoryService.refresh(context, onProgress);
