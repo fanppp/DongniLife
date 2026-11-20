@@ -8,7 +8,7 @@ export class AgentHarnessRegistry {
   private instances: AgentExecutionTarget[] = [];
 
   register(harness: AgentExecutionTarget): void {
-    let id = harness.getSpec().id;
+    let id = harness.getDescriptor().id;
     if (this.get(id) !== null) {
       throw new Error('agent harness already registered: ' + id);
     }
@@ -17,7 +17,7 @@ export class AgentHarnessRegistry {
 
   get(agentId: string): AgentExecutionTarget | null {
     for (let i = 0; i < this.instances.length; i++) {
-      if (this.instances[i].getSpec().id === agentId) {
+      if (this.instances[i].getDescriptor().id === agentId) {
         return this.instances[i];
       }
     }

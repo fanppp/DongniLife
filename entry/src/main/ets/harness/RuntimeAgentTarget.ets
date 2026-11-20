@@ -3,7 +3,7 @@ import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
 import { AgentRuntimeSpec } from '../agent-core/runtime/AgentRuntimeTypes';
 import { AgentImageEncoder } from './AgentImageEncoder';
-import { AgentEvent, AgentEventListener } from './AgentHarnessTypes';
+import { AgentEvent, AgentEventListener, AgentTargetDescriptor } from './AgentHarnessTypes';
 import { makeAgentEnd, makeAgentError, makeAgentStart, makeToolEnd, makeToolStart,
   makeTurnEnd, makeTurnStart } from './AgentEvents';
 import { RuntimeEvent } from '../agent-core/runtime/AgentRuntimeTypes';
@@ -40,6 +40,10 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
 
   getSpec(): AgentSpec {
     return this.spec;
+  }
+
+  getDescriptor(): AgentTargetDescriptor {
+    return { id: this.spec.id, displayName: this.spec.displayName, description: this.spec.description };
   }
 
   get isBusy(): boolean {
