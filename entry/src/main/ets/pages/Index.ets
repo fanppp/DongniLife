@@ -2465,10 +2465,7 @@ struct Index {
       return;
     }
     const context = getContext(this) as common.Context;
-    let ready: boolean[] = await Promise.all([
-      CalendarMemoryService.canAutoRefresh(context).catch((): boolean => false),
-      MailService.canAutoRefresh(this.filesDir).catch((): boolean => false)
-    ]);
+    let ready: boolean[] = await this.mainSourceSyncService.readiness(context, this.filesDir);
     if (epoch !== this.sourceReadinessEpoch) { return; }
     this.calendarSourceSyncReady = ready[0]; this.mailSourceSyncReady = ready[1];
   }

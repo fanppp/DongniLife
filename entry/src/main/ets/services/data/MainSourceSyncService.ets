@@ -5,6 +5,13 @@ import { DataManagerModelConfig } from '../../datamanager/DataManagerTypes';
 import { DataManagerProgress } from '../../datamanager/DataManagerTypes';
 
 export class MainSourceSyncService {
+  async readiness(context: common.Context, filesDir: string): Promise<boolean[]> {
+    return await Promise.all([
+      CalendarMemoryService.canAutoRefresh(context).catch((): boolean => false),
+      MailService.canAutoRefresh(filesDir).catch((): boolean => false)
+    ]);
+  }
+
   async refreshCalendar(context: common.Context, onProgress: (progress: DataManagerProgress) => void): Promise<void> {
     await CalendarMemoryService.refresh(context, onProgress);
   }
