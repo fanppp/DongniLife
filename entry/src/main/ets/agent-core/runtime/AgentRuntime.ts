@@ -226,6 +226,9 @@ export class AgentRuntime {
     normalized.eventId = normalized.scope.runId + ':' + this.eventSeq.toString();
     normalized.seq = this.eventSeq;
     normalized.schemaVersion = 1;
+    normalized.payloadVersion = 1;
+    normalized.at = new Date().getTime();
+    normalized.spanId = normalized.scope.runId + ':span';
     if (this.deps.eventSinks === undefined || this.deps.eventSinks.length === 0) {
       this.deps.emit(normalized);
       return;

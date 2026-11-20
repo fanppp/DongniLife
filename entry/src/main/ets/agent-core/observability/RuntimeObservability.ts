@@ -38,6 +38,7 @@ export class RuntimeObservability implements RuntimeEventSink {
     if (this.files === undefined) return;
     let safe: Object = {
       kind: event.kind, eventId: event.eventId, traceId: event.traceId === undefined ? event.scope.traceId : event.traceId,
+      spanId: event.spanId, at: event.at, payloadVersion: event.payloadVersion,
       parentRunId: event.parentRunId, agentId: event.scope.agentId, runId: event.scope.runId,
       seq: event.seq, schemaVersion: event.schemaVersion, iteration: event.iteration,
       toolCallId: event.toolCallId, toolName: event.toolName,

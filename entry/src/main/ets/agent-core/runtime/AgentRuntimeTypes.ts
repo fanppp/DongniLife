@@ -69,7 +69,10 @@ export interface RuntimeEvent {
   eventId?: string;
   seq?: number;
   schemaVersion?: number;
+  payloadVersion?: number;
+  at?: number;
   traceId?: string;
+  spanId?: string;
   parentRunId?: string;
   iteration: number;
   toolCallId?: string;
@@ -89,7 +92,10 @@ export function withScopeTrace(event: RuntimeEvent): RuntimeEvent {
     eventId: event.eventId,
     seq: event.seq,
     schemaVersion: event.schemaVersion,
+    payloadVersion: event.payloadVersion,
+    at: event.at,
     traceId: event.traceId === undefined ? event.scope.traceId : event.traceId,
+    spanId: event.spanId === undefined ? event.scope.runId + ':span' : event.spanId,
     parentRunId: event.parentRunId === undefined ? event.scope.parentRunId : event.parentRunId,
     iteration: event.iteration,
     toolCallId: event.toolCallId,
