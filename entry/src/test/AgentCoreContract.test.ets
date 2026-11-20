@@ -5,6 +5,7 @@ import { ModelRequest } from '../main/ets/agent-core/ports/AgentPorts';
 import { CircuitBreaker } from '../main/ets/agent-core/orchestration/CircuitBreaker';
 import { withTimeout } from '../main/ets/agent-core/orchestration/Timeout';
 import { MigrationChain, SchemaMigration, VersionedDocument } from '../main/ets/agent-core/orchestration/SchemaMigration';
+import { RuntimeMetricsSink } from '../main/ets/agent-core/observability/MetricsSink';
 
 export default function agentCoreContractTest() {
   describe('agentCoreContract', () => {
@@ -81,6 +82,16 @@ export default function agentCoreContractTest() {
       let result = chain.migrate({ schemaVersion: 1, value: 'legacy' }, 2);
       expect(result.schemaVersion).assertEqual(2);
       expect(result['value']).assertEqual('legacy');
+    });
+
+    it('collects runtime event metrics by kind and tool', () => {
+      let sink = new RuntimeMetricsSink();
+      let scope = new AgentScope({ agentId: 'metrics', userId: 'u', sessionNamespace: 's',
+        memoryNamespace: 'm', auditNamespace: 'a', runId: 'metrics-run', permissionScope: 'test' });
+      sink.onEvent({ kind: 'tool_start', scope: scope, iteration: 1, toolName: 'search' });
+      sink.onEvent({ kind: 'tool_end', scope: scope, iteration: 1, toolName: 'search', success: true });
+      expect(sink.count('tool_start')).assertEqual(1);
+      expect(sink.toolCount('search')).assertEqual(1);
     });
   });
 }
