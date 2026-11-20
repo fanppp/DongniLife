@@ -87,12 +87,6 @@ import {
   shouldAppendContextCompressionNotice,
   splitChatMessagesForContextCompressionExact
 } from './chat/ChatContextBudget';
-import {
-  ChatStreamUpdateFlushState,
-  chatStreamUpdateDelayMs,
-  chatStreamUpdateStateAfterFlush,
-  shouldFlushChatStreamUpdate
-} from './chat/ChatStreamUpdatePolicy';
 import { ChatSessionViewState } from './chat/ChatSessionController';
 import { HomePage } from './home/HomePage';
 import {
@@ -566,16 +560,7 @@ struct Index {
   private chatToolRegistry: ChatToolRegistry = createDefaultChatToolRegistry();
   private mainAgentScopeFactory: AgentScopeFactory = new AgentScopeFactory();
   private chatVoiceOrchestrator: ChatVoiceOrchestrator | null = null;
-  private cloudStreamFlushState: ChatStreamUpdateFlushState = chatStreamUpdateStateAfterFlush(0, 0, false);
-  private cloudStreamFlushTimerId: number = -1;
-  private cloudStreamPendingSessionId: string = '';
-  private cloudStreamPendingMessageId: string = '';
-  private cloudStreamPendingContent: string = '';
-  private cloudStreamPendingTrace: string[] = [];
   @State cloudStreamDisplaySnapshot: ChatStreamDisplaySnapshot = createEmptyChatStreamDisplaySnapshot();
-  private cloudStreamDisplayPacer: ChatStreamDisplayPacer = new ChatStreamDisplayPacer();
-  private cloudStreamDisplayTimerId: number = -1;
-  private cloudStreamDisplayGeneration: number = 0;
   private cloudStreamDisplayVersion: number = 0;
   @State profileShareStreamDisplaySnapshot: ChatStreamDisplaySnapshot = createEmptyChatStreamDisplaySnapshot();
   private profileShareStreamDisplayPacer: ChatStreamDisplayPacer = new ChatStreamDisplayPacer();
@@ -699,20 +684,6 @@ struct Index {
     this.applyChatSessionViewState(state);
   }
 
-  private clearCloudStreamFlushTimer(): void {
-    if (this.cloudStreamFlushTimerId !== -1) {
-      clearTimeout(this.cloudStreamFlushTimerId);
-      this.cloudStreamFlushTimerId = -1;
-    }
-  }
-
-  private clearCloudStreamDisplayTimer(): void {
-    if (this.cloudStreamDisplayTimerId !== -1) {
-      clearTimeout(this.cloudStreamDisplayTimerId);
-      this.cloudStreamDisplayTimerId = -1;
-    }
-  }
-
   private clearCloudStreamPendingPersistence(): void {
     this.mainChatStreamService.clearPendingPersistence();
   }
@@ -721,44 +692,9 @@ struct Index {
     this.mainChatStreamService.reset();
   }
 
-  private flushCloudStreamMessageUpdate(): void {
-    if (this.cloudStreamPendingSessionId.length === 0 || this.cloudStreamPendingMessageId.length === 0) {
-      this.clearCloudStreamFlushTimer();
-      return;
-    }
-    this.clearCloudStreamFlushTimer();
-    let sessionId = this.cloudStreamPendingSessionId;
-    let messageId = this.cloudStreamPendingMessageId;
-    let content = this.cloudStreamPendingContent;
-    let trace = this.cloudStreamPendingTrace.slice();
-    this.cloudStreamFlushState = chatStreamUpdateStateAfterFlush(new Date().getTime(), content.length, false);
-    this.updateChatMessageContentForSession(sessionId, messageId, content, trace);
-  }
-
   private publishCloudStreamDisplaySnapshot(snapshot: ChatStreamDisplaySnapshot): void {
     this.cloudStreamDisplayVersion += 1;
     this.cloudStreamDisplaySnapshot = snapshot;
-  }
-
-  private scheduleCloudStreamDisplayFrame(): void {
-    if (this.cloudStreamDisplayTimerId !== -1 || !this.cloudStreamDisplayPacer.shouldScheduleFrame()) {
-      return;
-    }
-    let generation = this.cloudStreamDisplayGeneration;
-    this.cloudStreamDisplayTimerId = setTimeout(() => {
-      this.cloudStreamDisplayTimerId = -1;
-      if (generation !== this.cloudStreamDisplayGeneration) {
-        return;
-      }
-      this.publishCloudStreamDisplaySnapshot(this.cloudStreamDisplayPacer.advanceFrame());
-      this.scheduleCloudStreamDisplayFrame();
-    }, CHAT_STREAM_DISPLAY_TICK_MS);
-  }
-
-  private updateCloudStreamDisplayTarget(sessionId: string, messageId: string, content: string,
-    trace: string[]): void {
-    this.publishCloudStreamDisplaySnapshot(this.cloudStreamDisplayPacer.setTarget(sessionId, messageId, content, trace));
-    this.scheduleCloudStreamDisplayFrame();
   }
 
   private finishCloudStreamMessageUpdate(sessionId: string, messageId: string, content: string, trace: string[]): void {
