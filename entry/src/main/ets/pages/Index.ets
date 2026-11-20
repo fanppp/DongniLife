@@ -157,17 +157,11 @@ import {
 } from '../datamanager/DataManagerTypes';
 import { createQueryEventsTool } from '../datamanager/DataManagerQueryEventsTool';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
-import { AgentDirectory } from '../services/agent/AgentDirectory';
+import { AgentCompositionService } from '../services/agent/AgentCompositionService';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
-import { HealthAgentModule } from '../agents/health/HealthAgentModule';
-import { TravelAgentModule } from '../agents/travel/TravelAgentModule';
-import { MainAgentModule } from '../agents/main/MainAgentModule';
-import { PersonalMemoryAgentModule } from '../agents/personal-memory/PersonalMemoryAgentModule';
 import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
 import { AgentTargetRegistry } from '../harness/AgentTargetRegistry';
-import { createAgentModuleHarness, AgentHarnessBundle } from '../harness/AgentHarnessFactory';
-import { RuntimeAgentTarget } from '../harness/RuntimeAgentTarget';
-import { AgentDeps, AgentImageAttachments } from '../harness/AgentHarnessTypes';
+import { AgentImageAttachments } from '../harness/AgentHarnessTypes';
 import {
   AgentAuditRecord,
   AgentAuditSummary,
@@ -1772,38 +1766,11 @@ struct Index {
       dataManagerWarn('initAgents skipped: filesDir is empty');
       return;
     }
-    // 只读投影层（读沙箱 memory/audit 文件，供智能体页展示）
-    let registry = new AgentDirectory(this.agentStorage);
-    registry.register(new HealthAgentModule().manifest);
-    registry.register(new TravelAgentModule().manifest);
-    registry.register(new PersonalMemoryAgentModule().manifest);
-    this.agentDirectory = registry;
-
-    // Register one canonical module descriptor per Agent.
-    this.agentModuleRegistry.register(new MainAgentModule());
-    this.agentModuleRegistry.register(new HealthAgentModule());
-    this.agentModuleRegistry.register(new TravelAgentModule());
-    this.agentModuleRegistry.register(new PersonalMemoryAgentModule());
-
-    // Execution layer: each domain Agent gets one resident isolated target.
-    let depsBase: AgentDeps = {
-      modelPort: this.cloudClient,
-      storage: this.agentStorage,
-      filesDirProvider: (): string => this.filesDir,
-      configProvider: (): CloudModelConfig => this.getCloudConfig()
-    };
-    let healthBundle: AgentHarnessBundle =
-      createAgentModuleHarness(new HealthAgentModule(), this.agentStorage, this.filesDir, depsBase);
-    let travelBundle: AgentHarnessBundle =
-      createAgentModuleHarness(new TravelAgentModule(), this.agentStorage, this.filesDir, depsBase);
-    let healthTarget = new RuntimeAgentTarget(healthBundle.spec,
-      healthBundle.runtimeSpec, healthBundle.runtime, healthBundle.scopeFactory);
-    let travelTarget = new RuntimeAgentTarget(travelBundle.spec,
-      travelBundle.runtimeSpec, travelBundle.runtime, travelBundle.scopeFactory);
-    healthTarget.subscribe((event): void => { healthBundle.auditSubscriber.onEvent(event); });
-    travelTarget.subscribe((event): void => { travelBundle.auditSubscriber.onEvent(event); });
-    this.agentTargetRegistry.register(healthTarget);
-    this.agentTargetRegistry.register(travelTarget);
+    let composition = AgentCompositionService.initialize(this.filesDir, this.agentStorage,
+      this.cloudClient, (): CloudModelConfig => this.getCloudConfig());
+    this.agentDirectory = composition.directory;
+    this.agentModuleRegistry = composition.modules;
+    this.agentTargetRegistry = composition.targets;
 
     // Main-to-domain routing is exposed as a tool over the target registry.
     this.chatToolRegistry.registerTool(createAskAgentTool(this.agentTargetRegistry));
