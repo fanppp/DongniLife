@@ -71,6 +71,10 @@ export class MainDataManagerService {
     if (this.facade === null) return false;
     return this.facade.setHomeRecommendationCompleted(id, completed);
   }
+  async ensureCurrentAvatarForeground(): Promise<AvatarHomeViewModel> {
+    if (this.facade === null) throw new Error('DataManager is not initialized.');
+    return await this.facade.ensureCurrentAvatarForeground();
+  }
 
   saveAvatarReferencePhoto(sourceImage: string): Promise<AvatarHomeViewModel> {
     if (this.facade === null) throw new Error('DataManager is not initialized.');

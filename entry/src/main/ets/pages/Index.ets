@@ -1283,15 +1283,14 @@ struct Index {
     let versionId = this.homeProfile.avatarVersionId;
     let hasFullForeground: boolean = this.homeProfile.avatarForegroundUri.length > 0;
     let hasMessageForeground: boolean = this.homeProfile.avatarMessageForegroundUri.length > 0;
-    if (this.dataManagerFacade === null || this.avatarForegroundEnsuring ||
+    if (!this.mainDataManagerService.isReady() || this.avatarForegroundEnsuring ||
       versionId.length === 0 || (hasFullForeground && hasMessageForeground) ||
       this.avatarForegroundAttemptedVersionId === versionId) {
       return;
     }
-    let facade = this.dataManagerFacade;
     this.avatarForegroundEnsuring = true;
-    facade.ensureCurrentAvatarForeground().then((avatar: AvatarHomeViewModel) => {
-      if (this.dataManagerFacade !== facade || this.homeProfile.avatarVersionId !== versionId ||
+    this.mainDataManagerService.ensureCurrentAvatarForeground().then((avatar: AvatarHomeViewModel) => {
+      if (!this.mainDataManagerService.isReady() || this.homeProfile.avatarVersionId !== versionId ||
         avatar.avatarVersionId !== versionId) {
         this.avatarForegroundEnsuring = false;
         return;
@@ -1300,7 +1299,7 @@ struct Index {
         this.avatarForegroundAttemptedVersionId = versionId;
       }
       this.mergeHomeAvatarView(avatar);
-      this.avatarVersions = facade.listAvatarVersions();
+      this.avatarVersions = this.mainDataManagerService.listAvatarVersions();
       this.avatarForegroundEnsuring = false;
     }).catch((err: Error | Object | string | number | boolean | null | undefined) => {
       dataManagerWarn('ensureCurrentAvatarForegroundCache failed: ' +
