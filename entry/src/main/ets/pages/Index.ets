@@ -157,6 +157,7 @@ import { MainChatRunStateService } from '../services/chat/MainChatRunStateServic
 import { MainChatStreamPersistenceService } from '../services/chat/MainChatStreamPersistenceService';
 import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
 import { MainDataManagerService } from '../services/data/MainDataManagerService';
+import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import {
   AgentChatTurn,
@@ -551,6 +552,7 @@ struct Index {
   private chatToolRegistry: ChatToolRegistry = createDefaultChatToolRegistry();
   private mainAgentScopeFactory: AgentScopeFactory = new AgentScopeFactory();
   private chatVoiceOrchestrator: ChatVoiceOrchestrator | null = null;
+  private readonly mainVoiceService: MainVoiceService = new MainVoiceService();
   @State cloudStreamDisplaySnapshot: ChatStreamDisplaySnapshot = createEmptyChatStreamDisplaySnapshot();
   private cloudStreamDisplayVersion: number = 0;
   @State profileShareStreamDisplaySnapshot: ChatStreamDisplaySnapshot = createEmptyChatStreamDisplaySnapshot();
@@ -802,10 +804,7 @@ struct Index {
   }
 
   private voiceOrchestrator(): ChatVoiceOrchestrator {
-    if (this.chatVoiceOrchestrator !== null) {
-      return this.chatVoiceOrchestrator;
-    }
-    this.chatVoiceOrchestrator = new ChatVoiceOrchestrator({
+    this.chatVoiceOrchestrator = this.mainVoiceService.getOrCreate({
       filesDir: () => this.filesDir,
       abilityContext: () => this.getUIContext().getHostContext() as common.UIAbilityContext,
       activeSessionId: () => this.activeChatSessionId,
