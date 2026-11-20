@@ -160,6 +160,7 @@ import { MainChatPromptService } from '../services/chat/MainChatPromptService';
 import { MainChatStreamViewModel } from '../services/chat/MainChatStreamViewModel';
 import { MainChatRunService } from '../services/chat/MainChatRunService';
 import { MainChatRunStateService } from '../services/chat/MainChatRunStateService';
+import { MainChatStreamPersistenceService } from '../services/chat/MainChatStreamPersistenceService';
 import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
 import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
@@ -546,6 +547,12 @@ struct Index {
   private agentRunService: AgentRunService = new AgentRunService();
   private mainChatRunService: MainChatRunService = new MainChatRunService(this.agentRunService);
   private mainChatRunState: MainChatRunStateService = new MainChatRunStateService();
+  private mainChatStreamService: MainChatStreamPersistenceService = new MainChatStreamPersistenceService(
+    (sessionId: string, messageId: string, content: string, trace: string[]): void => {
+      this.updateChatMessageContentForSession(sessionId, messageId, content, trace);
+    },
+    (snapshot): void => { this.publishCloudStreamDisplaySnapshot(snapshot); }
+  );
   private mainChatSessionViewModel: MainChatSessionViewModel = new MainChatSessionViewModel('', CHAT_MODE_CLOUD_AGENT);
 
   @StorageProp('appForegroundEpoch') @Watch('maybeShowCalendarConsent')
@@ -707,20 +714,11 @@ struct Index {
   }
 
   private clearCloudStreamPendingPersistence(): void {
-    this.clearCloudStreamFlushTimer();
-    this.cloudStreamPendingSessionId = '';
-    this.cloudStreamPendingMessageId = '';
-    this.cloudStreamPendingContent = '';
-    this.cloudStreamPendingTrace = [];
+    this.mainChatStreamService.clearPendingPersistence();
   }
 
   private resetCloudStreamMessageUpdate(): void {
-    this.clearCloudStreamPendingPersistence();
-    this.clearCloudStreamDisplayTimer();
-    this.cloudStreamFlushState = chatStreamUpdateStateAfterFlush(0, 0, false);
-    this.cloudStreamDisplayGeneration += 1;
-    this.cloudStreamDisplayPacer.reset();
-    this.publishCloudStreamDisplaySnapshot(createEmptyChatStreamDisplaySnapshot());
+    this.mainChatStreamService.reset();
   }
 
   private flushCloudStreamMessageUpdate(): void {
@@ -764,39 +762,12 @@ struct Index {
   }
 
   private finishCloudStreamMessageUpdate(sessionId: string, messageId: string, content: string, trace: string[]): void {
-    this.clearCloudStreamPendingPersistence();
-    this.cloudStreamFlushState = chatStreamUpdateStateAfterFlush(new Date().getTime(), content.length, false);
-    this.publishCloudStreamDisplaySnapshot(this.cloudStreamDisplayPacer.beginFinish(sessionId, messageId, content, trace));
-    this.scheduleCloudStreamDisplayFrame();
-    this.updateChatMessageContentForSession(sessionId, messageId, content, trace);
+    this.mainChatStreamService.finish(sessionId, messageId, content, trace);
   }
 
   private scheduleCloudStreamMessageUpdate(sessionId: string, messageId: string, content: string,
     trace: string[]): void {
-    this.updateCloudStreamDisplayTarget(sessionId, messageId, content, trace);
-    this.cloudStreamPendingSessionId = sessionId;
-    this.cloudStreamPendingMessageId = messageId;
-    this.cloudStreamPendingContent = content;
-    this.cloudStreamPendingTrace = trace.slice();
-
-    let now = new Date().getTime();
-    let state: ChatStreamUpdateFlushState = {
-      lastFlushAt: this.cloudStreamFlushState.lastFlushAt,
-      lastFlushedLength: this.cloudStreamFlushState.lastFlushedLength,
-      timerScheduled: this.cloudStreamFlushTimerId !== -1
-    };
-    if (shouldFlushChatStreamUpdate(now, content.length, state)) {
-      this.flushCloudStreamMessageUpdate();
-      return;
-    }
-    if (this.cloudStreamFlushTimerId !== -1) {
-      return;
-    }
-    let delayMs = chatStreamUpdateDelayMs(now, state);
-    this.cloudStreamFlushTimerId = setTimeout(() => {
-      this.cloudStreamFlushTimerId = -1;
-      this.flushCloudStreamMessageUpdate();
-    }, delayMs);
+    this.mainChatStreamService.schedule(sessionId, messageId, content, trace);
   }
 
   private clearProfileShareStreamDisplayTimer(): void {
