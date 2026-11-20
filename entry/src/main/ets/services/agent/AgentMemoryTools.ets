@@ -2,7 +2,7 @@ import { ChatTool, ChatToolExecutionContext } from '../../utils/ChatToolRegistry
 import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
 import { AgentMemory, AgentMemoryEntry } from './AgentMemory';
 
-// 子 Agent 框架内置记忆工具（save_memory / recall_memory）的单一实现。
+// Agent 框架内置记忆工具（save_memory / recall_memory）的单一实现。
 // Runner（评测路径）与 adapter spec 工厂（生产路径）都调本模块，杜绝双实现漂移
 // （设计稿 D1/§4.3：记忆隔离在各 agent 自己的 AgentMemory 实例，工具逻辑共用）。
 
