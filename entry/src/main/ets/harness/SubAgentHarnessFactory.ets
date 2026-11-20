@@ -11,6 +11,8 @@ import { SubAgentSessionStore } from './SubAgentSessionStore';
 import { AuditEventSubscriber } from './AuditEventSubscriber';
 import { AuditWriter, SandboxAuditWriter } from './AuditWriter';
 import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
+import { RuntimeObservability } from '../agent-core/observability/RuntimeObservability';
+import { SandboxFileStoreAdapter } from './SandboxFileStoreAdapter';
 import { AgentRuntimeSpec, RuntimeTool } from '../agent-core/runtime/AgentRuntimeTypes';
 import { PluginHost } from '../agent-core/runtime/AgentPlugin';
 import { MemoryPlugin } from '../agent-core/plugins/memory/MemoryPlugin';
@@ -114,6 +116,7 @@ export function createSubAgentHarness(subSpec: SubAgentSpec, storage: DataManage
     tools: runtimeTools,
     plugins: [new MemoryPlugin('memory:' + subSpec.id, new SubAgentMemoryPluginAdapter(memory))]
   };
+  let runtimeObservability = new RuntimeObservability(new SandboxFileStoreAdapter(sandbox), 'observability');
   let runtime = new AgentRuntime({
     model: new CloudModelPortAdapter(depsBase.modelPort, depsBase.configProvider),
     session: new AgentSessionRuntimeAdapter(sessionStore),
@@ -124,6 +127,7 @@ export function createSubAgentHarness(subSpec: SubAgentSpec, storage: DataManage
       }
     }),
     checkpointStore: new SandboxCheckpointStore(sandbox),
+    eventSinks: runtimeObservability.sinks(),
     emit: (event): void => {
       AppLogger.info('AgentRuntime', subSpec.id + ' event=' + event.kind +
         ' iteration=' + event.iteration.toString());

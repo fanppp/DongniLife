@@ -2,7 +2,7 @@ import { AgentScope } from './AgentScope';
 import { AgentPluginContext, PluginHost } from './AgentPlugin';
 import { RunCancellationToken } from './CancellationToken';
 import { AgentContextComposer } from './AgentContextComposer';
-import { AgentLoop } from './AgentLoop';
+import { AgentLoop, AgentPausedError } from './AgentLoop';
 import {
   AgentRunRequest,
   AgentRunResult,
@@ -23,12 +23,14 @@ export class AgentRuntime {
   private activePermit: (() => void) | null = null;
   private running: boolean = false;
   private eventSeq: number = 0;
+  private pauseRequested: boolean = false;
 
   constructor(deps: AgentRuntimeDeps, maxMessages: number = 80) {
     this.deps = deps;
     this.loop = new AgentLoop({ model: deps.model, emit: (event: RuntimeEvent): void => this.dispatchEvent(event), pluginHost: deps.pluginHost,
       checkpointStore: deps.checkpointStore, retryPolicy: deps.retryPolicy, recorder: deps.recorder,
-      circuitBreaker: deps.circuitBreaker, modelTimeoutMs: deps.modelTimeoutMs });
+      circuitBreaker: deps.circuitBreaker, modelTimeoutMs: deps.modelTimeoutMs,
+      pauseRequested: (): boolean => this.pauseRequested });
     this.contextComposer = new AgentContextComposer({ maxMessages: maxMessages });
   }
 
@@ -41,7 +43,8 @@ export class AgentRuntime {
     this.loop = new AgentLoop({ model: this.deps.model, emit: (event: RuntimeEvent): void => this.dispatchEvent(event), pluginHost: this.deps.pluginHost,
       checkpointStore: this.deps.checkpointStore, retryPolicy: this.deps.retryPolicy,
       recorder: this.deps.recorder, circuitBreaker: this.deps.circuitBreaker,
-      modelTimeoutMs: this.deps.modelTimeoutMs });
+      modelTimeoutMs: this.deps.modelTimeoutMs,
+      pauseRequested: (): boolean => this.pauseRequested });
   }
 
   async prompt(request: AgentRunRequest, spec: AgentRuntimeSpec): Promise<AgentRunResult> {
@@ -49,6 +52,7 @@ export class AgentRuntime {
       throw new Error('Agent runtime is already running.');
     }
     this.running = true;
+    this.pauseRequested = false;
     this.eventSeq = 0;
     try {
       this.activePermit = this.deps.concurrency === undefined ? null :
@@ -90,8 +94,10 @@ export class AgentRuntime {
       await this.finishRecorder(request, result);
       return result;
     } catch (error) {
-      await this.failRecorder(error as Error, request.scope);
-      await this.deps.pluginHost.onError(error as Error, context);
+      if (!(error instanceof AgentPausedError)) {
+        await this.failRecorder(error as Error, request.scope);
+        await this.deps.pluginHost.onError(error as Error, context);
+      }
       throw error;
     } finally {
       await this.deps.pluginHost.dispose(context);
@@ -112,6 +118,7 @@ export class AgentRuntime {
       throw new Error('Agent runtime is already running.');
     }
     this.running = true;
+    this.pauseRequested = false;
     this.eventSeq = 0;
     try {
       this.activePermit = this.deps.concurrency === undefined ? null :
@@ -141,8 +148,10 @@ export class AgentRuntime {
       await this.finishRecorder(request, result);
       return result;
     } catch (error) {
-      await this.failRecorder(error as Error, request.scope);
-      await this.deps.pluginHost.onError(error as Error, context);
+      if (!(error instanceof AgentPausedError)) {
+        await this.failRecorder(error as Error, request.scope);
+        await this.deps.pluginHost.onError(error as Error, context);
+      }
       throw error as Error;
     } finally {
       await this.deps.pluginHost.dispose(context);
@@ -168,6 +177,10 @@ export class AgentRuntime {
       throw new Error('Checkpoint scope mismatch: ' + checkpointId);
     }
     return this.runPrepared(checkpoint.messages, request, spec);
+  }
+
+  pause(): void {
+    if (this.running) this.pauseRequested = true;
   }
 
   cancel(): void {

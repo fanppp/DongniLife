@@ -27,6 +27,14 @@ export interface AgentLoopDeps {
   recorder?: RunRecorder;
   circuitBreaker?: CircuitBreaker;
   modelTimeoutMs?: number;
+  pauseRequested?: () => boolean;
+}
+
+export class AgentPausedError extends Error {
+  constructor() {
+    super('Agent run paused at checkpoint.');
+    this.name = 'AgentPausedError';
+  }
 }
 
 export class AgentLoop {
@@ -46,6 +54,10 @@ export class AgentLoop {
     let iterations = 0;
     for (iterations = 1; iterations <= spec.maxIterations; iterations++) {
       token.throwIfCancelled();
+      if (this.deps.pauseRequested !== undefined && this.deps.pauseRequested()) {
+        this.deps.emit({ kind: 'run_paused', scope: pluginContext.scope, iteration: iterations - 1 });
+        throw new AgentPausedError();
+      }
       this.deps.emit({ kind: 'turn_start', scope: pluginContext.scope, iteration: iterations });
       let response = await this.request(context, spec, token, pluginContext.scope, iterations);
       finalContent = response.content;
@@ -84,6 +96,10 @@ export class AgentLoop {
       }
       this.deps.emit({ kind: 'turn_end', scope: pluginContext.scope, iteration: iterations });
       await this.saveCheckpoint(context, pluginContext.scope, iterations, toolCallCount, finishReason);
+      if (this.deps.pauseRequested !== undefined && this.deps.pauseRequested()) {
+        this.deps.emit({ kind: 'run_paused', scope: pluginContext.scope, iteration: iterations });
+        throw new AgentPausedError();
+      }
       if (shouldTerminate) {
         finishReason = 'tool_terminal';
         break;

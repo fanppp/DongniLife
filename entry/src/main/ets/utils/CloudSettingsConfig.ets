@@ -61,6 +61,8 @@ export function resolveCloudSettings(config: CloudModelConfig, defaults: CloudMo
     plannerBaseUrl: plannerUrl, plannerModel: configuredEndpointValueOrDefault(config.plannerModel, defaults.plannerModel),
     plannerApiKey: plannerKey, deciderBaseUrl: deciderUrl,
     deciderModel: configuredEndpointValueOrDefault(config.deciderModel, defaults.deciderModel),
-    deciderApiKey: deciderKey, apiKey: plannerKey
+    deciderApiKey: deciderKey, apiKey: plannerKey,
+    mcpBaseUrl: config.mcpBaseUrl === undefined ? defaults.mcpBaseUrl : config.mcpBaseUrl,
+    mcpApiKey: config.mcpApiKey === undefined ? defaults.mcpApiKey : config.mcpApiKey
   };
 }

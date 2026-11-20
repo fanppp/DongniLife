@@ -132,6 +132,8 @@ export struct SettingsCenterPage {
   @StorageLink('cloudDeciderApiKey') cloudDeciderApiKey: string = DEFAULT_ENDPOINT_CONFIG.cloudDeciderApiKey;
   @StorageLink('cloudApiKey') cloudApiKey: string = DEFAULT_ENDPOINT_CONFIG.cloudApiKey;
   @StorageLink('cloudDeciderModel') cloudDeciderModel: string = DEFAULT_ENDPOINT_CONFIG.cloudDeciderModel;
+  @StorageLink('mcpBaseUrl') mcpBaseUrl: string = '';
+  @StorageLink('mcpApiKey') mcpApiKey: string = '';
   @StorageLink('voiceTtsBaseUrl') voiceTtsBaseUrl: string = DEFAULT_ENDPOINT_CONFIG.voiceTtsBaseUrl;
   @StorageLink('voiceTtsApiKey') voiceTtsApiKey: string = DEFAULT_ENDPOINT_CONFIG.voiceTtsApiKey;
   @StorageLink('voiceTtsModel') voiceTtsModel: string = DEFAULT_ENDPOINT_CONFIG.voiceTtsModel;
@@ -983,6 +985,12 @@ export struct SettingsCenterPage {
         contentBuilder: () => { this.CloudDeciderGroup() }
       })
       SettingsGroupCard({
+        title: 'MCP 工具服务',
+        purpose: '连接支持 MCP JSON-RPC/Streamable HTTP 的工具服务；与 Planner/Decider URL 独立。',
+        onHeaderClick: () => { this.closeSensitiveInputs(); },
+        contentBuilder: () => { this.McpServiceGroup() }
+      })
+      SettingsGroupCard({
         title: '语音合成服务',
         purpose: '把 AI 回复合成为语音，用于助手朗读和语音聊天。',
         onHeaderClick: () => { this.closeSensitiveInputs(); },
@@ -1021,7 +1029,8 @@ export struct SettingsCenterPage {
     return {
       plannerBaseUrl: this.cloudPlannerBaseUrl, plannerModel: this.cloudPlannerModel,
       plannerApiKey: this.cloudPlannerApiKey, deciderBaseUrl: this.cloudDeciderBaseUrl,
-      deciderModel: this.cloudDeciderModel, deciderApiKey: this.cloudDeciderApiKey, apiKey: this.cloudApiKey
+      deciderModel: this.cloudDeciderModel, deciderApiKey: this.cloudDeciderApiKey, apiKey: this.cloudApiKey,
+      mcpBaseUrl: this.mcpBaseUrl, mcpApiKey: this.mcpApiKey
     };
   }
 
@@ -1085,6 +1094,24 @@ export struct SettingsCenterPage {
         this.closeSensitiveInputs();
         this.openSection(SettingsSectionId.CloudModelAdvanced);
       })
+  }
+
+  @Builder McpServiceGroup() {
+    SettingInput({
+      label: 'MCP Endpoint', value: this.mcpBaseUrl,
+      placeholder: '例如 https://host/mcp',
+      onInputFocus: () => { this.closeSensitiveInputs(); },
+      onValueChange: (value: string) => { this.mcpBaseUrl = value; }
+    })
+    SensitiveSettingInput({
+      sensitiveId: 'mcpApiKey', label: 'MCP API Key', value: this.mcpApiKey,
+      defaultValue: '', placeholder: '可留空',
+      activeSensitiveId: this.activeSensitiveInputId,
+      onActiveSensitiveChange: (value: string) => { this.activeSensitiveInputId = value; },
+      onValueChange: (value: string) => { this.mcpApiKey = value; }
+    })
+    Text('保存后由 Agent Runtime 使用；MCP 服务必须实现 initialize、tools/list、tools/call。')
+      .fontSize(12).fontColor('#8A94A6').margin({ top: 8 })
   }
 
   @Builder CloudPlannerGroup() {

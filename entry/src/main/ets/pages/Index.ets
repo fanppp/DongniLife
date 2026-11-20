@@ -219,13 +219,15 @@ import { dataManagerError, dataManagerInfo, dataManagerWarn } from '../datamanag
 import { getAppBundleName } from '../utils/AppIdentity';
 import { AppLogger } from '../utils/AppLogger';
 import { DEBUG_ENABLED_STORAGE_KEY, DebugSettings } from '../utils/DebugSettings';
-import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
 import { AgentRuntimeSpec } from '../agent-core/runtime/AgentRuntimeTypes';
 import { AgentRunService } from '../services/agent/AgentRunService';
-import { PluginHost } from '../agent-core/runtime/AgentPlugin';
-import { CloudModelPortAdapter, ChatToolRuntimeAdapter, NoopSessionRuntimeAdapter,
+import { ChatToolRuntimeAdapter,
   cloudMessagesToRuntime } from '../harness/AgentRuntimeAdapters';
+import { ChatOrchestrator } from './chat/ChatOrchestrator';
+import { ChatPageViewModel } from './chat/ChatPageViewModel';
+import { ChatContextComposer } from './chat/ChatContextComposer';
+import { DataManagerFileStoreAdapter } from '../harness/DataManagerFileStoreAdapter';
 import { initializeChatCloudConfigStorage, readChatCloudConfig } from '../utils/ChatCloudConfig';
 import { ChatSessionStorage } from '../utils/ChatSessionStorage';
 import { ChatToolExecutionContext, ChatToolRegistry, createDefaultChatToolRegistry } from '../utils/ChatToolRegistry';
@@ -3705,6 +3707,17 @@ struct Index {
     this.cloudThinking = true;
     this.cloudChatCancelRequested = false;
     let chatSessionId = activeSession.id;
+    let contextComposer = new ChatContextComposer({
+      settings: this.currentChatContextBudgetSettings(),
+      systemMessage: this.cloudChatSystemMessage(),
+      summarize: async (previous: string, older: ChatMessage[]): Promise<string> =>
+        this.buildCloudChatContextSummaryFromMessages(previous, older)
+    });
+    let pageViewModel = new ChatPageViewModel(
+      async (session: ChatSessionRecord, message: ChatMessage): Promise<CloudChatContextPreparation> =>
+        contextComposer.compose(session, message));
+    pageViewModel.setSession(chatSessionId, activeSession.messages);
+    pageViewModel.beginRun();
     let adoptedImageUris = this.adoptedChatImagesForSession(chatSessionId, pendingImageUris);
     let firstAdoptedImageUri = adoptedImageUris.length > 0 ? adoptedImageUris[0] : '';
     let userMessage = createChatMessage(this.nextChatMessageId('user'), 'user', CHAT_MESSAGE_KIND_CHAT, task,
@@ -3732,7 +3745,7 @@ struct Index {
       }
       let baseContextMessages: CloudChatMessage[] = [];
       {
-        let contextPreparation = await this.prepareCloudChatContext(sessionWithUser, userMessage);
+        let contextPreparation = await pageViewModel.prepareContext(sessionWithUser, userMessage);
         baseContextMessages = contextPreparation.messages;
         if (contextPreparation.summaryUpdated) {
           this.updateChatContextSummaryForSession(chatSessionId, contextPreparation.summary, new Date().getTime(),
@@ -3786,15 +3799,24 @@ struct Index {
         tools: runtimeTools,
         plugins: []
       };
-      let runtime = new AgentRuntime({
-        model: new CloudModelPortAdapter(this.cloudClient, (): CloudModelConfig => this.getCloudConfig()),
-        session: new NoopSessionRuntimeAdapter(),
-        pluginHost: new PluginHost([], {
-          onPluginError: (_plugin, _phase, error): void => {
-            this.appendCloudLog('主 Agent Plugin 错误：' + error.message);
-          }
-        }),
-        emit: (event): void => {
+      let orchestrator = new ChatOrchestrator(this.agentRunService);
+      let scope = this.mainAgentScopeFactory.create({
+        agentId: 'main', userId: 'local-user', sessionId: chatSessionId,
+        runId: 'main-' + new Date().getTime().toString()
+      });
+      let result = await orchestrator.run({
+        modelClient: this.cloudClient,
+        config: this.getCloudConfig(),
+        messages: cloudMessagesToRuntime(contextMessages),
+        requestText: task,
+        scope: scope,
+        imageDataUrls: this.pendingChatImageDataUrls,
+        fileStore: new DataManagerFileStoreAdapter(this.subAgentStorage, this.filesDir),
+        spec: runtimeSpec,
+        onPluginError: (message: string): void => {
+          this.appendCloudLog('主 Agent Plugin 错误：' + message);
+        },
+        onEvent: (event): void => {
           if (event.kind === 'message_update') {
             let delta = event.content === undefined ? '' : event.content;
             streamedContent += delta;
@@ -3815,12 +3837,6 @@ struct Index {
           }
         }
       });
-      let scope = this.mainAgentScopeFactory.create({
-        agentId: 'main', userId: 'local-user', sessionId: chatSessionId,
-        runId: 'main-' + new Date().getTime().toString()
-      });
-      let result = await this.agentRunService.runPrepared(runtime, cloudMessagesToRuntime(contextMessages),
-        { text: task, scope: scope, imageDataUrls: this.pendingChatImageDataUrls }, runtimeSpec);
       let response = result.content;
       let responseForMessage = streamedContent.length > 0 ? currentStreamRenderContent() : response;
       this.finishCloudStreamMessageUpdate(chatSessionId, assistantMessageId, responseForMessage, toolTraceLines);
@@ -3850,6 +3866,7 @@ struct Index {
         this.appendCloudLog('ReAct 云端聊天失败：' + err.message);
       }
     } finally {
+      pageViewModel.endRun();
       this.clearCloudStreamPendingPersistence();
       this.cloudThinking = false;
       this.cloudChatCancelRequested = false;

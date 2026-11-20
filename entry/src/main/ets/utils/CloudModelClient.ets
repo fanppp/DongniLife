@@ -25,6 +25,8 @@ export interface CloudModelConfig {
   // 历史共享密钥字段，保留给旧调用方和旧配置做兼容兜底。
   apiKey: string;
   deciderModel: string;
+  mcpBaseUrl?: string;
+  mcpApiKey?: string;
 }
 
 export function cloudPlannerApiKey(config: CloudModelConfig): string {

@@ -1,0 +1,21 @@
+import { FileStorePort } from '../agent-core/ports/AgentPorts';
+import { SubAgentSandbox } from '../agents/SubAgentSandbox';
+
+export class SandboxFileStoreAdapter implements FileStorePort {
+  private sandbox: SubAgentSandbox;
+
+  constructor(sandbox: SubAgentSandbox) { this.sandbox = sandbox; }
+
+  async read(path: string): Promise<string | null> {
+    return this.sandbox.exists(path) ? this.sandbox.readText(path, '') : null;
+  }
+
+  async write(path: string, content: string): Promise<void> { this.sandbox.writeText(path, content); }
+
+  async exists(path: string): Promise<boolean> { return this.sandbox.exists(path); }
+
+  async delete(path: string): Promise<void> {
+    // DataManagerStorage exposes deletion through its validated absolute reference.
+    this.sandbox.storageRef().removeFile(this.sandbox.resolve(path));
+  }
+}

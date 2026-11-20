@@ -82,6 +82,7 @@ export interface AgentRuntimeDeps {
   circuitBreaker?: CircuitBreaker;
   modelTimeoutMs?: number;
   eventSinks?: RuntimeEventSink[];
+  pauseRequested?: () => boolean;
 }
 
 export interface RuntimeEventSink {

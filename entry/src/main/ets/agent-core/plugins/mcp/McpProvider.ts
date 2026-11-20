@@ -13,6 +13,23 @@ export interface McpProvider {
   dispose?(scope: AgentScope): Promise<void>;
 }
 
+/** Built-in provider for deterministic/local tools; useful when no remote MCP server is configured. */
+export class StaticMcpProvider implements McpProvider {
+  readonly descriptor: McpServerDescriptor;
+  private tools: RuntimeTool[];
+
+  constructor(descriptor: McpServerDescriptor, tools: RuntimeTool[]) {
+    if (descriptor.id.trim().length === 0 || descriptor.version.trim().length === 0) {
+      throw new Error('MCP provider id and version are required.');
+    }
+    this.descriptor = { id: descriptor.id, version: descriptor.version,
+      capabilities: descriptor.capabilities.slice() };
+    this.tools = tools.slice();
+  }
+
+  async listTools(_scope: AgentScope): Promise<RuntimeTool[]> { return this.tools.slice(); }
+}
+
 export class McpToolCatalog {
   private providers: McpProvider[];
 

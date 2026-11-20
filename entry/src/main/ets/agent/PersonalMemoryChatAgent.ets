@@ -11,6 +11,7 @@ import { CloudChatMessage, CloudModelClient, CloudModelConfig } from '../utils/C
 import { formatLocalDateKey, localWeekdayLabel, offsetLocalDate, weekRangeTextFromDate } from '../utils/DateUtils';
 import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
 import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
+import { RuntimeObservability } from '../agent-core/observability/RuntimeObservability';
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
 import { AgentRuntimeSpec, RuntimeTool } from '../agent-core/runtime/AgentRuntimeTypes';
 import { PluginHost } from '../agent-core/runtime/AgentPlugin';
@@ -153,6 +154,7 @@ export class PersonalMemoryChatAgent {
       agentId: 'personal-memory', userId: 'a2a', sessionId: 'memory',
       runId: 'memory-' + new Date().getTime().toString()
     });
+    let runtimeObservability = new RuntimeObservability();
     let runtime = new AgentRuntime({
       model: new CloudModelPortAdapter(this.client, (): CloudModelConfig => config),
       session: new NoopSessionRuntimeAdapter(),
@@ -161,6 +163,7 @@ export class PersonalMemoryChatAgent {
           AppLogger.error('XiaoyiA2A', 'memory runtime plugin error=' + error.message);
         }
       }),
+      eventSinks: runtimeObservability.sinks(),
       emit: (_event): void => { }
     });
     let result = await runtime.runPrepared(cloudMessagesToRuntime(personalMemoryChatMessages(question)),

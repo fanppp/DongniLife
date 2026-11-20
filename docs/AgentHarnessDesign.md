@@ -619,16 +619,45 @@ P5：补齐 replay、checkpoint、retry、限流、migration、CI contract tests
 
 已补齐：`FileRunRecorder` 通过 `FileStorePort` 按 audit namespace 持久化 run，并支持 SecretRedactor；`RuntimeMetricsSink` 提供事件和工具计数，均可作为 Runtime event sink 注入。
 
-已补齐但尚待生产装配：`RuntimeTraceSink` 按 trace 保存结构化事件，`RuntimeAlertSink` 收集 error/checkpoint/MCP cleanup 告警；当前已有核心实现和 contract 接口，主 Agent/子 Agent 的正式 sink 配置、持久化和告警通道仍需接入验证。
+已补齐：`RuntimeObservability` 已接入主聊天、子 Agent、个人记忆 Agent 的 Runtime，
+统一装配 Metrics、Trace、Alert，并通过注入的
+`FileStorePort` 按 audit namespace 持久化 JSONL trace；写入前统一调用
+`SecretRedactor`，底层 sink 和持久化异常不会反向影响 agent run。新增 contract
+测试验证脱敏、trace 文件路径、告警和指标同时生效。主 Agent/子 Agent 的正式装配
+入口仍由各平台启动代码注入该对象，核心层不依赖平台 API；主聊天已使用
+`DataManagerFileStoreAdapter` 按会话目录持久化 trace，子 Agent 使用
+`SandboxFileStoreAdapter` 持久化到隔离沙箱。
 
-未宣称完成：
+本轮新增：`StaticMcpProvider` 提供可验证的内置 MCP provider 实现，`HttpMcpProvider`
+按 MCP JSON-RPC/Streamable HTTP 完成 initialize、tools/list、tools/call、鉴权和
+session header，仍通过 `McpToolCatalog` 做 provider/tool 唯一性校验；
+`AgentRuntime.pause()` 在迭代边界
+请求暂停，复用已保存 checkpoint，`resume()` 从 checkpoint 继续；`ChunkPlan` 和
+`BackpressureGate` 提供有界 chunk/backpressure 原语。页面侧已有
+`ChatSessionController` 承担 session/service 边界，本轮暂不把 4300 行 Index 的
+模型编排整体搬迁；本轮已抽出 `pages/chat/ChatOrchestrator`，主聊天的 Runtime
+创建、事件桥接和执行已不再由 Index 直接负责，剩余上下文压缩和 UI 状态映射仍在
+Index 内。
 
-- **可观测性生产闭环**：日志、Metrics、Trace、Alert、Audit、Recorder 的统一装配、持久化、脱敏、权限控制、告警通道和端到端 trace 验证尚未完成；当前只有可注入的核心 sink/Recorder 实现。
-- MCP 的具体 provider。
-- pause/chunk/backpressure。
-- 主页面 ViewModel/Service 完全抽离。
-- 完整 replay 版本校验。
-- 旧生产数据 migration。
-- 设备侧 Hypium、并发、取消、资源泄漏和性能测试。
+当前明确跳过（本仓库现阶段无法独立闭环）：
 
-schema migration 端口和链式 contract 已具备，但旧生产数据的真实迁移仍需专项验证。任何发布验收必须以 9.5 的运行证据为准，不以接口或文档存在替代测试。
+- MCP 真实握手：`HttpMcpProvider` 已实现；`CloudModelConfig` 已增加独立的
+  `mcpBaseUrl/mcpApiKey` 持久化配置入口，设置页已提供 MCP Endpoint/API Key 编辑项。
+  实际握手会在配置真实 MCP server 后执行，不把 chat completion URL 冒充 MCP endpoint。
+- 主页面 ViewModel/Service 完全抽离：`AgentRunService` 已承接 Runtime 调用，
+  `ChatSessionController` 已承接会话状态和持久化；Index 仍保留 UI 状态映射和
+  流式渲染，`ChatOrchestrator` 已承接主 Agent 执行；`ChatContextComposer` 已承接
+  实际历史裁剪、摘要游标和超预算计算，Index 中旧兼容方法仅保留供迁移期回滚。
+- `VersionedDocumentStore` 已接入通用旧文档读取迁移：读取时按 `schemaVersion`
+  运行 `MigrationChain`，迁移后回写目标版本；真实生产数据批量迁移仍需实际数据清单。
+- （已闭环）replay schema 校验：`ReplaySnapshot` 与 `ReplayModelPort.fromSnapshot`
+  会拒绝不匹配的 schemaVersion，request fingerprint 继续校验请求确定性。
+- DevEco Testing 专项服务：模拟器应用安装启动和 Smoke 已通过，但本机未安装
+  DevEco Testing 客户端，无法执行 Hypium/内存/性能专项任务。
+
+本轮证据：`devecocli build --build-mode debug` 成功，产物为
+`entry/build/default/outputs/default/entry-default-signed.hap`；ArkTS 仅有既存警告，
+无新增编译错误；`devecocli check arkts entry/src/test/AgentCoreContract.test.ets`
+通过。已安装到 `Mate 90 Pro (127.0.0.1:5555)` 并启动，`Smoke: PASS`；
+截图证据为 `artifacts/screenshots/mcp-runtime.png`。任何发布验收仍必须以 9.5 的
+运行证据为准，不以接口或文档存在替代测试。

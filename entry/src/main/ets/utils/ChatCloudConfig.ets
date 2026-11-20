@@ -7,7 +7,7 @@ export function defaultChatCloudConfig(): CloudModelConfig {
     plannerBaseUrl: DEFAULT_ENDPOINT_CONFIG.cloudPlannerBaseUrl, plannerModel: DEFAULT_ENDPOINT_CONFIG.cloudPlannerModel,
     plannerApiKey: DEFAULT_ENDPOINT_CONFIG.cloudPlannerApiKey, deciderBaseUrl: DEFAULT_ENDPOINT_CONFIG.cloudDeciderBaseUrl,
     deciderModel: DEFAULT_ENDPOINT_CONFIG.cloudDeciderModel, deciderApiKey: DEFAULT_ENDPOINT_CONFIG.cloudDeciderApiKey,
-    apiKey: DEFAULT_ENDPOINT_CONFIG.cloudApiKey
+    apiKey: DEFAULT_ENDPOINT_CONFIG.cloudApiKey, mcpBaseUrl: '', mcpApiKey: ''
   };
 }
 
@@ -25,6 +25,8 @@ export function initializeChatCloudConfigStorage(): void {
   PersistentStorage.persistProp('cloudDeciderApiKey', DEFAULT_ENDPOINT_CONFIG.cloudDeciderApiKey);
   PersistentStorage.persistProp('cloudApiKey', DEFAULT_ENDPOINT_CONFIG.cloudApiKey);
   PersistentStorage.persistProp('cloudDeciderModel', DEFAULT_ENDPOINT_CONFIG.cloudDeciderModel);
+  PersistentStorage.persistProp('mcpBaseUrl', '');
+  PersistentStorage.persistProp('mcpApiKey', '');
   storageInitialized = true;
 }
 
@@ -37,7 +39,9 @@ export function readChatCloudConfig(): CloudModelConfig {
     deciderBaseUrl: AppStorage.get<string>('cloudDeciderBaseUrl') || '',
     deciderModel: AppStorage.get<string>('cloudDeciderModel') || '',
     deciderApiKey: AppStorage.get<string>('cloudDeciderApiKey') || '',
-    apiKey: AppStorage.get<string>('cloudApiKey') || ''
+    apiKey: AppStorage.get<string>('cloudApiKey') || '',
+    mcpBaseUrl: AppStorage.get<string>('mcpBaseUrl') || '',
+    mcpApiKey: AppStorage.get<string>('mcpApiKey') || ''
   };
   return resolveCloudSettings(stored, defaultChatCloudConfig());
 }

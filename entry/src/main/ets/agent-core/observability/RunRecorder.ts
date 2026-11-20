@@ -16,6 +16,11 @@ export interface RunRecord {
   createdAt: number;
 }
 
+export interface ReplaySnapshot {
+  schemaVersion: number;
+  exchanges: RecordedModelExchange[];
+}
+
 export function stableTextHash(value: string): string {
   let hash = 2166136261;
   for (let i = 0; i < value.length; i++) {
@@ -123,6 +128,14 @@ export class ReplayModelPort implements ModelPort {
 
   constructor(exchanges: RecordedModelExchange[]) {
     this.exchanges = exchanges.slice();
+  }
+
+  static fromSnapshot(snapshot: ReplaySnapshot, expectedSchemaVersion: number = 1): ReplayModelPort {
+    if (snapshot.schemaVersion !== expectedSchemaVersion) {
+      throw new Error('Replay snapshot schema mismatch: expected ' + expectedSchemaVersion.toString() +
+        ', got ' + snapshot.schemaVersion.toString());
+    }
+    return new ReplayModelPort(snapshot.exchanges);
   }
 
   async complete(_request: ModelRequest): Promise<ModelResponse> {
