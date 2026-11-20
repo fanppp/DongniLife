@@ -3,8 +3,8 @@ import { AgentSandbox } from '../../services/agent/AgentSandbox';
 import { AgentSessionStore as AdapterSessionStore } from './AgentAdapterTypes';
 import { fileIo } from '@kit.CoreFileKit';
 
-// 子 Agent 会话存储（设计稿 §4.3/D3）：沙箱内 sessions/main.json 滚动单会话。
-// 会话隔离的实现点之一——每个子 Agent 的会话在自己的沙箱目录里，
+// 扩展 Agent 会话存储（设计稿 §4.3/D3）：沙箱内 sessions/main.json 滚动单会话。
+// 会话隔离的实现点之一——每个扩展 Agent 的会话在自己的沙箱目录里，
 // 与主聊天会话（ChatSessionStorage 全局命名空间）互不可见。
 // 消息结构与主聊天同为 ChatMessage（D1：无转换层）；只产生 kind=chat。
 
@@ -81,7 +81,7 @@ export class SandboxSessionStore implements AdapterSessionStore {
   }
 
   sessionExists(): boolean {
-    return true; // 子会话随沙箱常驻，无"会话被删"路径
+    return true; // 扩展会话随沙箱常驻，无"会话被删"路径
   }
 
   /** 归档图片到沙箱 assets/（§4.4 uris 路径）。任一失败抛错=发送失败，不允许丢图照发。 */

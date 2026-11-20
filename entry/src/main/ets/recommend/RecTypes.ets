@@ -30,7 +30,7 @@ export interface RecMealEntry {
   slotGuess: string; // 端侧按 createdAt 时刻猜的餐段
 }
 
-// 外部信号（P2 快递：分享链路识别出的取件信号；P3 行程：travel 子 Agent save_trip 落盘）
+// 外部信号（P2 快递：分享链路识别出的取件信号；P3 行程：travel Agent save_trip 落盘）
 export interface RecSignal {
   id: string;         // 稳定 id（分享结果 id / 行程哈希），幂等/证据 ref 用
   kind: string;       // 'express' | 'trip'

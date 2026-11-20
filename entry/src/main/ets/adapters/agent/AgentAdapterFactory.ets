@@ -42,7 +42,7 @@ interface ModuleAdapterDefinition {
 // - 记忆：AgentMemory → 沙箱 memory/memory.json（每 agent 独立）
 // - 审计：SandboxAuditWriter → 沙箱 audit/（事件订阅者，终态唯一提交）
 // - 权限/文件：AgentSandbox 路径校验（所有写都被 resolve 拦在沙箱内）
-// 每个子 Agent 一个常驻实例（§4.6），audit/log 订阅者在构造时注册一次。
+// 每个扩展 Agent 一个常驻实例（§4.6），audit/log 订阅者在构造时注册一次。
 
 export interface AgentAdapterBundle {
   spec: AgentTargetSpec;

@@ -116,7 +116,7 @@ export struct AgentsPage {
     try {
       let reply = await this.sendChat(agentId, text.length > 0 ? text : displayText, images);
       this.chatTurns = this.chatTurns.concat([{ role: 'assistant', text: reply } as AgentChatTurn]);
-      // 聊天可能写入子 Agent 记忆，刷新详情投影；并以持久化会话为准回读（含归档图路径）。
+      // 聊天可能写入扩展 Agent 记忆，刷新详情投影；并以持久化会话为准回读（含归档图路径）。
       this.detail = this.loadDetail(agentId);
       this.chatTurns = this.loadChatHistory(agentId);
     } catch (e) {

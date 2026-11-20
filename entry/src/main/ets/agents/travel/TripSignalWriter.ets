@@ -6,7 +6,7 @@ import { AgentSandbox } from '../../services/agent/AgentSandbox';
 import { AgentMemory } from '../../services/agent/AgentMemory';
 
 // 行程信号写入的单一实现（IntentRoutingDesign §3.3）：
-// 聊天链路（travel 子 Agent save_trip 工具）与截图分享链路（TripIntentHandler）
+// 聊天链路（travel Agent save_trip 工具）与截图分享链路（TripIntentHandler）
 // 都调 saveTripSignal，杜绝双实现漂移。
 // 语义 = 原 executeSaveTrip 全流程：校验 → 先删重叠旧信号 → 落信号 → travel 沙箱记忆。
 

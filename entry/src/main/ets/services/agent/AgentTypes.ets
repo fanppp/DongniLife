@@ -1,6 +1,6 @@
 import { AgentMemoryEntry } from './AgentMemory';
 
-// 子 Agent 框架全部命名类型（设计稿 docs/AgentsDesign.md §4）。
+// Agent 框架全部命名类型（设计稿 docs/AgentsDesign.md §4）。
 // ArkTS 严格模式：不用索引签名、不用匿名对象字面量、JSON 解析先落命名 interface。
 
 // —— 审计 ——
@@ -81,7 +81,7 @@ export interface AgentRunResult {
   auditPersisted: boolean;
 }
 
-// 子 Agent 聊天页的一轮消息（role: 'user' | 'assistant'）。imagePaths 为用户消息
+// Agent 聊天页的一轮消息（role: 'user' | 'assistant'）。imagePaths 为用户消息
 // 归档后的本地路径（沙箱 assets/），供气泡缩略图展示；多轮持久化在沙箱 sessions/。
 export interface AgentChatTurn {
   role: string;

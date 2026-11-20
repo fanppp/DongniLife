@@ -512,10 +512,10 @@ struct Index {
   private readonly mainDataManagerService: MainDataManagerService = new MainDataManagerService();
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentWorkspace: AgentWorkspaceService | null = null;
-  // 执行层：子 Agent adapter 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
+  // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
   // 模块注册表是新接入入口；旧 adapter registry 暂时保留为执行兼容层。
   // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），
-  // 供 runOptions.imageDataUrls 透传给工具（ask_sub_agent 转发给子 Agent）。
+  // 供 runOptions.imageDataUrls 透传给工具（Agent 间转发）。
   private pendingChatImageDataUrls: string[] = [];
   @State agentOverviews: AgentOverview[] = [];
   private recService: RecService | null = null;

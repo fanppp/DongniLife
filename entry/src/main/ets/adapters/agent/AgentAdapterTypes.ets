@@ -3,7 +3,7 @@ import { CloudModelConfig, CloudModelPort } from '../../utils/CloudModelClient';
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 
 // Adapter adapter contracts shared by the Agent targets.
-// 铁律：全 App 只有这一套 adapter，主/子 Agent 都是实例；会话/记忆/权限相互隔离
+// 铁律：全 App 只有这一套 adapter，主/扩展 Agent 都是实例；会话/记忆/权限相互隔离
 // （隔离由各自的 AgentSessionStore/沙箱实现承担，adapter 本体无差别）。
 // ArkTS 严格模式：不用索引签名、不用匿名对象字面量；事件=具名 interface +
 // kind 字段 + 消费方显式 switch 后 as 窄化（P0 探针已验证可编译）。
