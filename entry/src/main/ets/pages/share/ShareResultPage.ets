@@ -310,7 +310,7 @@ struct ShareResultPage {
     router.back();
   }
 
-  private subAgentPlaceholder(domain: string): void {
+  private agentPlaceholder(domain: string): void {
     showToastSafely(domain + ' Agent 即将上线，当前可先保存为记忆', 2000);
   }
 
@@ -428,7 +428,7 @@ struct ShareResultPage {
           .backgroundColor(domain === '健康' ? '#EAF8F3' : domain === '旅游' ? '#FFF1E7' : '#EAF1FF')
           .borderRadius(8)
           .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-          .onClick(() => { this.subAgentPlaceholder(domain); })
+          .onClick(() => { this.agentPlaceholder(domain); })
       }, (domain: string, index: number) => item.result.id + '-d' + index.toString())
       if (item.insight.sensitive) {
         Text('敏感')

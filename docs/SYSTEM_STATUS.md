@@ -202,7 +202,7 @@
 ### 3.4 工程债备忘
 
 - Index.ets 已 4200+ 行，推荐/子Agent/定位探测链接线都在里面；再长下去应考虑把
-  recService/subAgentRegistry/recTripProbeChain 装配抽成独立 controller 类。
+  recService/agentRegistry/recTripProbeChain 装配抽成独立 controller 类。
 - 审计与信号文件只增不删（设计如此）；trip 信号有 TTL 惰性清理，但审计/product化时仍需清理策略（按天数滚动）。
 - `docs/PRODUCT_REQUIREMENTS_V1.md` 的六支柱中：桌面卡片（第4章）未开工、
   **位置采集已开工（P3 定位服务，独立开关+权限）**、剪切板采集未开工、分享链路已通且推荐联动 P2/P3 已补。
