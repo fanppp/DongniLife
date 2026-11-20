@@ -92,7 +92,7 @@
   `todo`、`calendar{start,end}`、`image_paths`、`summary`、`normalized_fact`、`event_date`。
 - 用户资料：`UserProfileStore`（字段定义驱动 `USER_PROFILE_FIELDS`），homePlace/workPlace
   带高德经纬度；`UserProfilePrompt.cachedUserProfilePromptBlock()` 可无 Context 取画像块。
-- 子 Agent 记忆：`agents/` 框架已落地（commit fa648b7），`AgentDirectory.readMemory(
+- 扩展 Agent 记忆：`agents/` AgentModule 框架已落地（commit fa648b7），`AgentDirectory.readMemory(
   agentId: string, filesDir: string): AgentMemoryEntry[]`（未知 agent 返回空数组，已核实）；
   `AgentMemoryEntry{id, text, createdAt, source}`。
 - 高德：`utils/AmapPoiSearch.ets` **只有关键词搜索**（place/text），无周边(around)、无反地理
