@@ -621,4 +621,14 @@ P5：补齐 replay、checkpoint、retry、限流、migration、CI contract tests
 
 已补齐但尚待生产装配：`RuntimeTraceSink` 按 trace 保存结构化事件，`RuntimeAlertSink` 收集 error/checkpoint/MCP cleanup 告警；当前已有核心实现和 contract 接口，主 Agent/子 Agent 的正式 sink 配置、持久化和告警通道仍需接入验证。
 
-未宣称完成：MCP 的具体 provider、pause/chunk/backpressure、主页面 ViewModel/Service 完全抽离、生产 Recorder/Metrics/Trace/Alert/Audit 装配、完整 replay 版本校验、旧生产数据 migration、设备侧 Hypium/并发/取消/资源泄漏/性能测试仍按 P5 继续。schema migration 端口和链式 contract 已具备，但旧生产数据的真实迁移仍需专项验证。任何发布验收必须以 9.5 的运行证据为准，不以接口或文档存在替代测试。
+未宣称完成：
+
+- **可观测性生产闭环**：日志、Metrics、Trace、Alert、Audit、Recorder 的统一装配、持久化、脱敏、权限控制、告警通道和端到端 trace 验证尚未完成；当前只有可注入的核心 sink/Recorder 实现。
+- MCP 的具体 provider。
+- pause/chunk/backpressure。
+- 主页面 ViewModel/Service 完全抽离。
+- 完整 replay 版本校验。
+- 旧生产数据 migration。
+- 设备侧 Hypium、并发、取消、资源泄漏和性能测试。
+
+schema migration 端口和链式 contract 已具备，但旧生产数据的真实迁移仍需专项验证。任何发布验收必须以 9.5 的运行证据为准，不以接口或文档存在替代测试。
