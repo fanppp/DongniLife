@@ -156,7 +156,6 @@ import { MainChatRunService } from '../services/chat/MainChatRunService';
 import { MainChatRunStateService } from '../services/chat/MainChatRunStateService';
 import { MainChatStreamPersistenceService } from '../services/chat/MainChatStreamPersistenceService';
 import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
-import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
@@ -508,10 +507,8 @@ struct Index {
   private filesDir: string = '';
   private dataManagerFacade: DataManagerFacade | null = null;
   private agentStorage: DataManagerStorage = new DataManagerStorage();
-  private agentDirectory: AgentDirectory | null = null;
   private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：子 Agent adapter 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
-  // agentDirectory 仅作只读投影（读沙箱 memory/audit 文件），执行全走 adapter。
   private agentTargetRegistry: AgentTargetRegistry = new AgentTargetRegistry();
   // 模块注册表是新接入入口；旧 adapter registry 暂时保留为执行兼容层。
   // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），
@@ -1665,7 +1662,6 @@ struct Index {
     }
     let composition = AgentCompositionService.initialize(this.filesDir, this.agentStorage,
       this.cloudClient, (): CloudModelConfig => this.getCloudConfig());
-    this.agentDirectory = composition.directory;
     this.agentTargetRegistry = composition.targets;
     this.agentWorkspace = new AgentWorkspaceService(composition.directory, composition.targets, {
       filesDir: this.filesDir, cloudReady: (): boolean => this.isCloudConfigReady()
@@ -1717,9 +1713,8 @@ struct Index {
     return {
       filesDir: this.filesDir,
       readHealthMemory: (): AgentMemoryEntry[] => {
-        let registry = this.agentDirectory;
-        if (registry === null) { return []; }
-        return registry.readMemory('health', this.filesDir);
+        if (this.agentWorkspace === null) { return []; }
+        return this.agentWorkspace.memoryEntries('health');
       },
       queryEatEvents: (days: number, limit: number): RecEventSummary[] => {
         let facade = this.dataManagerFacade;

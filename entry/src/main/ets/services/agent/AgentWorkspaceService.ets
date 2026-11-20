@@ -1,5 +1,5 @@
 import { AgentDirectory } from './AgentDirectory';
-import { AgentAuditRecord, AgentAuditSummary, AgentChatTurn, AgentDetail, AgentOverview } from './AgentTypes';
+import { AgentAuditRecord, AgentAuditSummary, AgentChatTurn, AgentDetail, AgentMemoryEntry, AgentOverview } from './AgentTypes';
 import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
 import { AgentImageAttachments } from '../../adapters/agent/AgentAdapterTypes';
 import { CHAT_MESSAGE_KIND_CHAT } from '../../pages/chat/ChatSessionTypes';
@@ -24,6 +24,10 @@ export class AgentWorkspaceService {
   }
 
   overviews(): AgentOverview[] { return this.directory.overviews(this.config.filesDir); }
+
+  memoryEntries(agentId: string): AgentMemoryEntry[] {
+    return this.directory.readMemory(agentId, this.config.filesDir);
+  }
 
   detail(agentId: string): AgentDetail {
     let manifest = this.directory.get(agentId);
