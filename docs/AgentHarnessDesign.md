@@ -30,7 +30,7 @@
 | 2 | 事件类型覆盖不足，无法替代 onTrace 反解析+三段式审计；ArkTS 判别联合有编译风险；订阅者异常未隔离 | §4.2 重写：具名 interface + `kind: string` 公共字段 + 显式 switch（不用 TS 判别联合）；补 thinking_update/tool_execution_start/run_cancelled/审计终态字段；补 ChatReactAgent 结构化回调改造（§4.2a）；订阅者异常隔离规则 |
 | 3 | 图片契约错误：ctx.imageDataUrls 已是 data URL，prompt 又按 URI 二次编码 | §4.4 重写：全链路统一 **data URL 契约**，编码只发生在 UI 边界一次；ask_sub_agent 直传不重编码 |
 | 4 | 实例生命周期/并发/registry 未定义；转发与直聊共用 session 但 audit 按 run 独立未闭合 | 新增 §4.6：registry 生命周期、实例复用、busy 互斥、session 共用 + audit per-run 语义（保留 running/finish/fail/写失败/孤儿跳过） |
-| 5 | P1 一步删 Runner 改五处，无法独立构建 | §5 重写：P1 保留 LegacyRunner，adapters/agent 经 Runtime 接入现有 Loop；删除推迟到 P3 |
+| 5 | P1 一步删 Runner 改五处，无法独立构建 | §5 重写：P1 通过 adapters/agent 接入 agent-core Runtime；旧执行器已删除 |
 | 6 | P2 直接动 Index 4300 行回归风险高 | P2 拆两步：先抽 ChatOrchestrator 中间层（行为不变），再切 adapter |
 | 7 | O2 fake CloudModelClient 不可直接落地（具体 class） | §4.7 新增 CloudModelPort 具名接口 + 生产适配器；O2 关闭，验收含 fake 流式/thinking/tool call/取消 |
 | — | 每期验收缺自动化最小项 | §5 每期补验收清单（冷启动恢复/取消后再发/模型错误/工具 terminal/摘要复用/图片转发/审计写失败） |
@@ -43,7 +43,7 @@
 
 - **主聊天**一套：会话怎么存、上下文太长怎么压缩、图片怎么编码塞进请求、回复怎么
   流式显示——全部写在 `pages/Index.ets`（4300 行）的私有方法里，只有主聊天自己能用。
-- **子 Agent** 另一套：`agents/LegacyRunner.ets` 每次跑任务时自己现场拼
+- **子 Agent** 另一套：旧执行器已移除；所有 Agent 通过 adapters/agent 组合
   `[system, user]` 两条消息发给循环。它没有会话概念（聊完就丢）、没有图片入口、
   没有上下文压缩——因为它够不着主聊天那套东西。
 
@@ -336,7 +336,7 @@ execute: async (argsText, ctx) => {
 - **并发规则**：单实例串行（busy 互斥，见 §4.5）；不同实例可并行
   （主聊天等 ask_sub_agent 返回时自身 busy，子实例另开 run——两者
   runId/审计/事件流各自独立，事件带 agentId 区分）。
-- **审计语义保留**（现 LegacyRunner/AgentAudit 契约逐条映射）：
+- **审计语义保留**（现 AgentAdapter/AgentAudit 契约逐条映射）：
   - running 三段式：agent_start 时 audit.start() 先落盘 running 记录→
     agent_end 时 finish（终态+统计）→ agent_error 时 fail；
   - 崩溃孤儿：running 记录残留，读取方（AgentsPage/overviews）按现状跳过；
@@ -355,7 +355,7 @@ execute: async (argsText, ctx) => {
     adapter 触达即不双写）；
   - 评测通过 Runtime contract tests 覆盖，不再保留旧执行器评测路径
     审计照常，且评测 runId 用 `eval-` 前缀（现状机制），与生产 run 天然隔离；
-  - 结构性保证：`AgentRuntimeTarget` 不 import LegacyRunner（它只依赖
+  - 结构性保证：`AgentRuntimeTarget` 只依赖 agent-core Runtime（它只依赖
     AgentTarget），Runner 也不 import adapter——两条路径无共享审计写入代码，
     "双写"在依赖图上不可能；
   - P1 验收断言：每次转发/直聊 run 后，沙箱 audit/ 目录恰好新增一份文件且
@@ -454,7 +454,7 @@ export interface CloudModelPort {
   （半截占位空泡现状行为）、模型错误落盘'[错误]'。
 
 **P3 清理与评测迁移**
-- 删 LegacyRunner + ScriptedLoop + onTrace 字符串回调 + parseTraceLine；
+- 已删除旧执行器、ScriptedLoop、onTrace 字符串回调和 parseTraceLine；
   评测全量迁 ScriptedModelPort；AgentEventLog 覆盖对话链路全部 hilog；
   SYSTEM_STATUS.md/skill 档案更新；node adapter 回归全绿。
 
@@ -496,7 +496,7 @@ export interface CloudModelPort {
 - `dataUrls` 转发路径禁止重新编码、禁止再次归档；`uris` 路径必须先归档，归档失败不得继续发送。
 - `deepThinking`、节流器、abort 标志、runId 必须按 run 初始化，并在 `finally` 中清理。
 - 节流器在正常结束和取消路径必须 flush，在错误路径必须 clear。
-- adapter 不得 import `LegacyRunner`；生产 adapter 不得调用 `Runner.run()`。
+- adapters/agent 只调用 agent-core Runtime，不存在旧 Runner 依赖。
 - `Runner` 不得 import adapter；`eval-` runId 只能用于评测路径。
 - P1 每个直聊/转发 run 都要断言：恰好一份审计文件，且最终状态不是 `running`。
 - 流式与非流式 fake 必须读取同一脚本步骤，并逐字段比较 `content`、`finishReason`、`toolCalls`。
