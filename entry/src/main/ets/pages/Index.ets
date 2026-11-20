@@ -789,14 +789,11 @@ struct Index {
   }
 
   private applyVoiceSnapshotFromOrchestrator(): void {
-    let snapshot = this.mainVoiceService.snapshot();
+    let snapshot = this.mainVoiceService.viewSnapshot();
     if (snapshot === null) { return; }
     this.voiceStatus = snapshot.status;
-    this.voicePartialTranscript = snapshot.partialTranscript.length > 0 ? snapshot.partialTranscript :
-      snapshot.finalTranscript;
-    this.voiceActiveMessageId =
-      (snapshot.status === 'speaking' || snapshot.status === 'paused' || snapshot.status === 'synthesizing') ?
-        snapshot.activeMessageId : '';
+    this.voicePartialTranscript = snapshot.transcript;
+    this.voiceActiveMessageId = snapshot.activeMessageId;
   }
 
   private voiceOrchestrator(): ChatVoiceOrchestrator {
