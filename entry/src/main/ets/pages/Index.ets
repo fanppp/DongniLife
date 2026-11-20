@@ -156,10 +156,11 @@ import { MainChatStreamPersistenceService } from '../services/chat/MainChatStrea
 import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
 import { MainDataManagerService } from '../services/data/MainDataManagerService';
 import { MainSourceSyncService } from '../services/data/MainSourceSyncService';
-import { DataSyncOperationCoordinator, DataSyncOperationKind } from '../services/data/DataSyncOperationCoordinator';
+import { DataSyncOperationKind } from '../services/data/DataSyncOperationCoordinator';
 import { DataSyncProgressProjector, DataSyncProgressSnapshot } from '../services/data/DataSyncProgressProjector';
 import { DataSyncOutcomePolicy } from '../services/data/DataSyncOutcomePolicy';
 import { DataSyncCommandService } from '../services/data/DataSyncCommandService';
+import { DataSyncLifecycleCallbacks, DataSyncLifecycleService } from '../services/data/DataSyncLifecycleService';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
@@ -484,11 +485,10 @@ struct Index {
   private dataManagerFacade: DataManagerFacade | null = null;
   private readonly mainDataManagerService: MainDataManagerService = new MainDataManagerService();
   private readonly mainSourceSyncService: MainSourceSyncService = new MainSourceSyncService();
-  private readonly dataSyncOperationCoordinator: DataSyncOperationCoordinator =
-    new DataSyncOperationCoordinator();
   private readonly dataSyncProgressProjector: DataSyncProgressProjector = new DataSyncProgressProjector();
   private readonly dataSyncOutcomePolicy: DataSyncOutcomePolicy = new DataSyncOutcomePolicy();
   private readonly dataSyncCommandService: DataSyncCommandService = new DataSyncCommandService();
+  private readonly dataSyncLifecycleService: DataSyncLifecycleService = new DataSyncLifecycleService();
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
@@ -2294,29 +2294,36 @@ struct Index {
     this.dataManagerProgressTotal = snapshot.total;
   }
 
+  private dataSyncLifecycleCallbacks(): DataSyncLifecycleCallbacks {
+    return {
+      clearActivities: (): void => { this.memoryModelActivities = []; },
+      stopProgressTimer: (): void => { this.stopMemoryProgressTimer(); },
+      startProgressTimer: (): void => { this.startMemoryProgressTimer(); },
+      refreshActivities: (): void => { this.refreshModelActivities(); },
+      setRunning: (running: boolean): void => { this.dataManagerRefreshing = running; },
+      setStartupRunning: (running: boolean): void => { this.startupSourceSyncRunning = running; },
+      resetProgress: (title: string, message: string): void => {
+        this.dataManagerSyncFailed = false;
+        this.dataManagerProgressStage = title; this.dataManagerProgressMessage = message;
+        this.dataManagerProgressPercent = 0; this.dataManagerProgressCurrent = 0;
+        this.dataManagerProgressTotal = 0; this.startupSourceCompleted = 0;
+        this.startupSourceTotal = 0; this.startupSourceInnerPercent = 0;
+      }
+    };
+  }
+
   // One owner and one lifecycle for every entry point. A new operation never
   // inherits another operation's title, failure state, counters or retry action.
   private beginMemoryOperation(kind: DataSyncOperationKind, title: string, message: string = ''): boolean {
-    let operationEpoch = this.dataSyncOperationCoordinator.begin(kind);
+    let operationEpoch = this.dataSyncLifecycleService.begin(kind, title, message, this.dataSyncLifecycleCallbacks());
     if (operationEpoch === null) { return false; }
     this.memoryOperationEpoch = operationEpoch;
-    this.memoryModelActivities = [];
-    this.stopMemoryProgressTimer();
     this.memoryOperationKind = kind;
-    this.startupSourceSyncRunning = kind === 'startup' || kind === 'startup-retry';
-    this.dataManagerSyncFailed = false;
-    this.dataManagerProgressStage = title; this.dataManagerProgressMessage = message;
-    this.dataManagerProgressPercent = 0; this.dataManagerProgressCurrent = 0; this.dataManagerProgressTotal = 0;
-    this.startupSourceCompleted = 0; this.startupSourceTotal = 0; this.startupSourceInnerPercent = 0;
-    this.dataManagerRefreshing = true;
-    this.startMemoryProgressTimer();
     return true;
   }
 
   private endMemoryOperation(): void {
-    this.refreshModelActivities();
-    this.stopMemoryProgressTimer(); this.startupSourceSyncRunning = false; this.dataManagerRefreshing = false;
-    this.dataSyncOperationCoordinator.end();
+    this.dataSyncLifecycleService.end(this.dataSyncLifecycleCallbacks());
   }
 
   private async retryMemoryOperation(): Promise<void> {
