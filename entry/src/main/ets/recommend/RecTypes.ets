@@ -1,4 +1,4 @@
-import { SubAgentMemoryEntry } from '../agents/SubAgentMemory';
+import { AgentMemoryEntry } from '../services/agent/AgentMemory';
 
 // 推荐模块全部命名类型（设计稿 docs/RecommendationDesign.md §5）。
 // ArkTS 严格模式：无索引签名、无匿名对象字面量、JSON 解析先落命名 interface、
@@ -229,11 +229,11 @@ export interface IDecisionModelClient {
 }
 
 // —— 场景扩展点（§5.4） ——
-// 依赖导入来源：SubAgentMemoryEntry ← '../agents/SubAgentMemory'
+// 依赖导入来源：AgentMemoryEntry ← '../services/agent/AgentMemory'
 
 export interface RecScenarioDeps {
   filesDir: string;
-  readHealthMemory: () => SubAgentMemoryEntry[];
+  readHealthMemory: () => AgentMemoryEntry[];
   queryEatEvents: (days: number, limit: number) => RecEventSummary[];
   readSignals: () => RecSignal[];   // 外部信号（express 用；meal 场景忽略）
   profileLines: () => string[];

@@ -4,8 +4,8 @@ import { ShareInsight, ShareIntent, SHARE_INTENT_TRIP, SHARE_INTENT_EXPRESS, SHA
 import { saveTripSignal, isValidLocalDate } from '../agents/travel/TripSignalWriter';
 import { RecSignals, REC_SIGNALS_FILE_EXPRESS } from '../recommend/RecSignals';
 import { RecSignal } from '../recommend/RecTypes';
-import { SubAgentSandbox } from '../agents/SubAgentSandbox';
-import { SubAgentMemory } from '../agents/SubAgentMemory';
+import { AgentSandbox } from '../services/agent/AgentSandbox';
+import { AgentMemory } from '../services/agent/AgentMemory';
 
 // 截图意图分发（IntentRoutingDesign，docs/IntentRoutingDesign.md）：
 // ShareInsightService 提取多意图 → 各 handler 认领产出建议卡（proposal）→
@@ -150,9 +150,9 @@ class FoodIntentHandler implements ShareIntentHandler {
     let text = '用户用餐记录：' + (meal.length > 0 ? meal : '这一餐') + ' 吃了 ' + foods +
       '（来源：截图分享' + (time.length > 0 ? ' ' + time : '') + '）';
     let storage = new DataManagerStorage();
-    let sandbox = new SubAgentSandbox(filesDir, 'health', storage);
+    let sandbox = new AgentSandbox(filesDir, 'health', storage);
     sandbox.ensureBaseDirs();
-    await new SubAgentMemory(sandbox).add(text, 'main');
+    await new AgentMemory(sandbox).add(text, 'main');
     return '已记入健康助手的饮食记录';
   }
 }

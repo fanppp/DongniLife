@@ -1,10 +1,10 @@
 import { FileStorePort } from '../agent-core/ports/AgentPorts';
-import { SubAgentSandbox } from '../agents/SubAgentSandbox';
+import { AgentSandbox } from '../services/agent/AgentSandbox';
 
 export class SandboxFileStoreAdapter implements FileStorePort {
-  private sandbox: SubAgentSandbox;
+  private sandbox: AgentSandbox;
 
-  constructor(sandbox: SubAgentSandbox) { this.sandbox = sandbox; }
+  constructor(sandbox: AgentSandbox) { this.sandbox = sandbox; }
 
   async read(path: string): Promise<string | null> {
     return this.sandbox.exists(path) ? this.sandbox.readText(path, '') : null;

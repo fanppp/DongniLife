@@ -1,11 +1,11 @@
 import { MemoryPort, MemoryRecord } from '../agent-core/plugins/memory/MemoryPlugin';
 import { AgentScope } from '../agent-core/runtime/AgentScope';
-import { SubAgentMemory } from '../agents/SubAgentMemory';
+import { AgentMemory } from '../services/agent/AgentMemory';
 
-export class SubAgentMemoryPluginAdapter implements MemoryPort {
-  private memory: SubAgentMemory;
+export class AgentMemoryPluginAdapter implements MemoryPort {
+  private memory: AgentMemory;
 
-  constructor(memory: SubAgentMemory) {
+  constructor(memory: AgentMemory) {
     this.memory = memory;
   }
 

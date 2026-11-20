@@ -1,5 +1,5 @@
 import { ChatTool, ChatToolExecutionContext } from '../../utils/ChatToolRegistry';
-import { SubAgentSpec, SubAgentToolEnv } from '../SubAgentTypes';
+import { DomainAgentSpec, DomainAgentToolEnv } from '../../services/agent/AgentTypes';
 import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
 import { saveTripSignal } from './TripSignalWriter';
 
@@ -76,7 +76,7 @@ function saveTripParams(): Object {
   return schema as Object;
 }
 
-async function executeSaveTrip(env: SubAgentToolEnv, argsText: string): Promise<string> {
+async function executeSaveTrip(env: DomainAgentToolEnv, argsText: string): Promise<string> {
   try {
     let args = parseJsonCompat<SaveTripArgs>(argsText.trim().length === 0 ? '{}' : argsText.trim());
     let destination = args.destination === undefined ? '' : String(args.destination);
@@ -97,7 +97,7 @@ function tripError(message: string): string {
   return stringifyJsonCompat(payload as Object);
 }
 
-export function createTravelAgentSpec(): SubAgentSpec {
+export function createTravelAgentSpec(): DomainAgentSpec {
   return {
     id: 'travel',
     displayName: '旅游助手',
@@ -106,7 +106,7 @@ export function createTravelAgentSpec(): SubAgentSpec {
     maxIterations: 10,
     maxTokens: 4096,
     enableThinking: false,
-    createTools: (env: SubAgentToolEnv): ChatTool[] => {
+    createTools: (env: DomainAgentToolEnv): ChatTool[] => {
       let saveTripTool: ChatTool = {
         name: 'save_trip',
         description: '保存一条已确定的行程（目的地+出发日期+可选返程日期），' +

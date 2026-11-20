@@ -11,31 +11,31 @@ import { AgentImageAttachments, AgentSpec } from '../harness/AgentHarnessTypes';
 
 export const ASK_SUB_AGENT_TOOL_NAME = 'ask_sub_agent';
 
-interface AskSubAgentArgs {
+interface AskAgentArgs {
   agent_id?: string;
   task?: string;
 }
 
-interface AskSubAgentOkPayload {
+interface AskAgentOkPayload {
   ok: boolean;
   agent_id: string;
   answer: string;
   run_id: string;
 }
 
-interface AskSubAgentErrorPayload {
+interface AskAgentErrorPayload {
   ok: boolean;
   error: string;
 }
 
-interface AskSubAgentToolParams {
+interface AskAgentToolParams {
   type: string;
   description: string;
   properties: Record<string, Object>;
   additionalProperties: boolean;
 }
 
-interface AskSubAgentStringProp {
+interface AskAgentStringProp {
   type: string;
   description: string;
   enum?: string[];
@@ -45,7 +45,7 @@ function listSpecs(registry: AgentHarnessRegistry): AgentSpec[] {
   return registry.list().map((h): AgentSpec => h.getSpec());
 }
 
-export function buildAskSubAgentToolDescription(registry: AgentHarnessRegistry): string {
+export function buildAskAgentToolDescription(registry: AgentHarnessRegistry): string {
   let specs = listSpecs(registry);
   let lines: string[] = [];
   for (let i = 0; i < specs.length; i++) {
@@ -61,7 +61,7 @@ export function buildAskSubAgentToolDescription(registry: AgentHarnessRegistry):
  * 主聊天 system prompt 的路由指引块（registry 驱动，新增子 Agent 自动生效）。
  * 没有子 Agent 注册时返回空串。
  */
-export function buildSubAgentRoutingPromptBlock(registry: AgentHarnessRegistry): string {
+export function buildAgentRoutingPromptBlock(registry: AgentHarnessRegistry): string {
   let specs = listSpecs(registry);
   if (specs.length === 0) {
     return '';
@@ -78,20 +78,20 @@ export function buildSubAgentRoutingPromptBlock(registry: AgentHarnessRegistry):
     '转交后把子智能体的回答整理后呈现给用户；子智能体失败时如实告知并给出你能提供的帮助。';
 }
 
-export function createAskSubAgentTool(registry: AgentHarnessRegistry): ChatTool {
+export function createAskAgentTool(registry: AgentHarnessRegistry): ChatTool {
   let properties: Record<string, Object> = {};
-  let agentIdProp: AskSubAgentStringProp = {
+  let agentIdProp: AskAgentStringProp = {
     type: 'string',
     description: '目标子智能体 id。',
     enum: listSpecs(registry).map((spec: AgentSpec): string => spec.id)
   };
   properties['agent_id'] = agentIdProp as Object;
-  let taskProp: AskSubAgentStringProp = {
+  let taskProp: AskAgentStringProp = {
     type: 'string',
     description: '要转交给子智能体执行的任务描述（用户原始诉求）。'
   };
   properties['task'] = taskProp as Object;
-  let params: AskSubAgentToolParams = {
+  let params: AskAgentToolParams = {
     type: 'object',
     description: '转交任务给子智能体。',
     properties: properties,
@@ -100,23 +100,23 @@ export function createAskSubAgentTool(registry: AgentHarnessRegistry): ChatTool 
 
   let tool: ChatTool = {
     name: ASK_SUB_AGENT_TOOL_NAME,
-    description: buildAskSubAgentToolDescription(registry),
+    description: buildAskAgentToolDescription(registry),
     parameters: params as Object,
     strict: false,
     execute: async (argsText: string, ctx: ChatToolExecutionContext): Promise<string> => {
       try {
-        let args = parseJsonCompat<AskSubAgentArgs>(argsText.trim().length === 0 ? '{}' : argsText.trim());
+        let args = parseJsonCompat<AskAgentArgs>(argsText.trim().length === 0 ? '{}' : argsText.trim());
         let agentId = args.agent_id === undefined ? '' : args.agent_id.trim();
         let task = args.task === undefined ? '' : args.task.trim();
         let target = registry.get(agentId);
         if (target === null) {
-          return askSubAgentError('未知的子智能体：' + agentId);
+          return askAgentError('未知的子智能体：' + agentId);
         }
         if (task.length === 0) {
-          return askSubAgentError('task 不能为空。');
+          return askAgentError('task 不能为空。');
         }
         if (target.isBusy) {
-          return askSubAgentError('该子智能体正在处理其他任务，请稍候。');
+          return askAgentError('该子智能体正在处理其他任务，请稍候。');
         }
         // 主会话本轮消息若带图片（已编码 data URL），随转发直传，零重编码（§4.4）。
         let dataUrls = ctx.imageDataUrls === undefined ? [] : ctx.imageDataUrls;
@@ -126,7 +126,7 @@ export function createAskSubAgentTool(registry: AgentHarnessRegistry): ChatTool 
           images = attachments;
         }
         let result = await target.prompt(task, images);
-        let payload: AskSubAgentOkPayload = {
+        let payload: AskAgentOkPayload = {
           ok: true,
           agent_id: agentId,
           answer: result.content,
@@ -135,14 +135,14 @@ export function createAskSubAgentTool(registry: AgentHarnessRegistry): ChatTool 
         return stringifyJsonCompat(payload as Object);
       } catch (e) {
         let err = e as Error;
-        return askSubAgentError(err.message);
+        return askAgentError(err.message);
       }
     }
   };
   return tool;
 }
 
-function askSubAgentError(message: string): string {
-  let payload: AskSubAgentErrorPayload = { ok: false, error: message };
+function askAgentError(message: string): string {
+  let payload: AskAgentErrorPayload = { ok: false, error: message };
   return stringifyJsonCompat(payload as Object);
 }

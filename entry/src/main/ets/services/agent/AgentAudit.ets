@@ -1,10 +1,10 @@
-import { DataManagerStorage } from '../datamanager/DataManagerStorage';
-import { stringifyJsonCompat } from '../utils/JsonCompat';
-import { SubAgentSandbox } from './SubAgentSandbox';
+import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
+import { stringifyJsonCompat } from '../../utils/JsonCompat';
+import { AgentSandbox } from './AgentSandbox';
 import {
-  SubAgentAuditRecord,
-  SubAgentToolCallRecord
-} from './SubAgentTypes';
+  AgentAuditRecord,
+  AgentToolCallRecord
+} from './AgentTypes';
 
 // 审计（设计稿 §7b/§7c）：三段式——start 先落盘 running 记录 → 事件内存攒 →
 // 终态覆写同一 runId 文件（finish/fail 互斥，单次 run 只走其一）。
@@ -13,16 +13,16 @@ import {
 
 const CONTENT_PREVIEW_MAX_LENGTH = 500;
 
-export class SubAgentAudit {
-  private sandbox: SubAgentSandbox;
+export class AgentAudit {
+  private sandbox: AgentSandbox;
   private storage: DataManagerStorage;
-  private record: SubAgentAuditRecord;
+  private record: AgentAuditRecord;
   private events: string[] = [];
   private seq: number = 0;
   private persisted: boolean = true;
   private relativePath: string;
 
-  constructor(sandbox: SubAgentSandbox, runId: string, agentId: string,
+  constructor(sandbox: AgentSandbox, runId: string, agentId: string,
     startedAt: string, userMessage: string, systemPromptSha256: string, model: string) {
     this.sandbox = sandbox;
     this.storage = sandbox.storageRef();
@@ -61,7 +61,7 @@ export class SubAgentAudit {
     this.events.push(this.formatEvent('trace', line));
   }
 
-  appendToolCall(record: SubAgentToolCallRecord): void {
+  appendToolCall(record: AgentToolCallRecord): void {
     this.seq += 1;
     this.record.toolCalls.push(record);
     this.events.push(this.formatEvent('tool', stringifyJsonCompat(record as Object)));
@@ -73,7 +73,7 @@ export class SubAgentAudit {
       at: new Date().toISOString(),
       kind: kind,
       payload: payload
-    } as SubAgentEventPayload);
+    } as AgentEventPayload);
   }
 
   /** 终态：正常完成（finish 与 fail 互斥，单次 run 只走其一）。 */
@@ -116,7 +116,7 @@ export class SubAgentAudit {
     return this.persisted;
   }
 
-  currentRecord(): SubAgentAuditRecord {
+  currentRecord(): AgentAuditRecord {
     return this.record;
   }
 
@@ -128,7 +128,7 @@ export class SubAgentAudit {
   }
 }
 
-interface SubAgentEventPayload {
+interface AgentEventPayload {
   seq: number;
   at: string;
   kind: string;

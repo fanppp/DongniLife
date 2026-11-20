@@ -1,11 +1,11 @@
 import { CheckpointStore, AgentCheckpoint } from '../agent-core/orchestration/CheckpointStore';
 import { AgentScope } from '../agent-core/runtime/AgentScope';
-import { SubAgentSandbox } from '../agents/SubAgentSandbox';
+import { AgentSandbox } from '../services/agent/AgentSandbox';
 
 export class SandboxCheckpointStore implements CheckpointStore {
-  private sandbox: SubAgentSandbox;
+  private sandbox: AgentSandbox;
 
-  constructor(sandbox: SubAgentSandbox) {
+  constructor(sandbox: AgentSandbox) {
     this.sandbox = sandbox;
     this.sandbox.storageRef().ensureDir(this.sandbox.resolve('checkpoints'));
   }

@@ -1,5 +1,5 @@
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
-import { SubAgentMemoryEntry } from '../../agents/SubAgentMemory';
+import { AgentMemoryEntry } from '../../services/agent/AgentMemory';
 import { recBusinessDate, recIsMealSlot, recSlotEnd, recTimeSlotOf,
   REC_SLOT_BREAKFAST, REC_SLOT_DINNER, REC_SLOT_LATE, REC_SLOT_LUNCH, REC_SLOT_NON_MEAL } from '../RecTime';
 import { recExtractNutritionTags, recExtractPreferenceTags, recNormalizeText } from '../RecTags';
@@ -256,10 +256,10 @@ export async function recIntegrationChecks(storage: DataManagerStorage,
   return f;
 }
 
-function mealDeps(meals: SubAgentMemoryEntry[], now: Date): RecScenarioDeps {
+function mealDeps(meals: AgentMemoryEntry[], now: Date): RecScenarioDeps {
   return {
     filesDir: '',
-    readHealthMemory: (): SubAgentMemoryEntry[] => meals,
+    readHealthMemory: (): AgentMemoryEntry[] => meals,
     queryEatEvents: (days: number, limit: number): RecEventSummary[] => [],
     readSignals: (): RecSignal[] => [],
     profileLines: (): string[] => ['口味清淡'],
@@ -302,7 +302,7 @@ async function checkServiceIdempotency(storage: DataManagerStorage, filesDir: st
   let f: RecEvalFailure[] = [];
   let dir = filesDir + '/rec-eval-idem';
   let lunch = new Date(2026, 10, 18, 12, 30, 0, 0);
-  let meals: SubAgentMemoryEntry[] = [
+  let meals: AgentMemoryEntry[] = [
     { id: 'm1', text: '午餐吃了外卖炸鸡', createdAt: new Date(2026, 10, 18, 12, 10).toISOString(), source: 'tool' }
   ];
   // 注入与场景一致的固定时钟，消除 RecService 内部 Date.now 与 deps.now 的时间源混用。
@@ -320,7 +320,7 @@ async function checkServiceIdempotency(storage: DataManagerStorage, filesDir: st
     f.push({ caseName: 'idem-reuse', reason: '同 contextHash 应复用不重算' });
   }
   // meal ID 集合变化（删一增一，数量不变）→ 应重新生成（contextHash 变）
-  let meals2: SubAgentMemoryEntry[] = [
+  let meals2: AgentMemoryEntry[] = [
     { id: 'm2', text: '午餐吃了沙拉', createdAt: new Date(2026, 10, 18, 12, 20).toISOString(), source: 'tool' }
   ];
   let service2 = new RecService(storage, dir, (sid: string): RecScenarioDeps => mealDeps(meals2, lunch), clock);
@@ -336,7 +336,7 @@ async function checkServiceAuditDesensitize(storage: DataManagerStorage, filesDi
   let f: RecEvalFailure[] = [];
   let dir = filesDir + '/rec-eval-audit';
   let dinner = new Date(2026, 10, 18, 18, 30, 0, 0);
-  let meals: SubAgentMemoryEntry[] = [
+  let meals: AgentMemoryEntry[] = [
     { id: 'm1', text: '晚餐和张三丰吃了麻辣火锅', createdAt: new Date(2026, 10, 18, 18, 10).toISOString(), source: 'tool' }
   ];
   let clock = (): number => dinner.getTime();

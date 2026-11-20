@@ -1,35 +1,35 @@
-import { SubAgentSandbox } from './SubAgentSandbox';
+import { AgentSandbox } from './AgentSandbox';
 
 // 单 agent 记忆（设计稿 §6）：每 agent 一个进程内串行写队列；
 // add/remove 的 Promise resolve 即代表持久化完成；
 // list() 为实例级 read-your-writes，不承诺跨实例/崩溃可见。
 
-export interface SubAgentMemoryEntry {
+export interface AgentMemoryEntry {
   id: string;
   text: string;
   createdAt: string;
   source: string; // 'tool' | 'main'
 }
 
-export interface SubAgentMemoryFile {
-  entries: SubAgentMemoryEntry[];
+export interface AgentMemoryFile {
+  entries: AgentMemoryEntry[];
 }
 
 const MEMORY_FILE_RELATIVE_PATH = 'memory/memory.json';
 const DEFAULT_PROMPT_DIGEST_ENTRIES = 20;
 
-function emptyMemoryFile(): SubAgentMemoryFile {
+function emptyMemoryFile(): AgentMemoryFile {
   return { entries: [] };
 }
 
-export class SubAgentMemory {
-  private sandbox: SubAgentSandbox;
-  private entries: SubAgentMemoryEntry[] = [];
+export class AgentMemory {
+  private sandbox: AgentSandbox;
+  private entries: AgentMemoryEntry[] = [];
   private loaded: boolean = false;
   private seq: number = 0;
   private writeChain: Promise<void> = Promise.resolve();
 
-  constructor(sandbox: SubAgentSandbox) {
+  constructor(sandbox: AgentSandbox) {
     this.sandbox = sandbox;
   }
 
@@ -37,7 +37,7 @@ export class SubAgentMemory {
     if (this.loaded) {
       return;
     }
-    let file = this.sandbox.readJson<SubAgentMemoryFile>(MEMORY_FILE_RELATIVE_PATH, emptyMemoryFile());
+    let file = this.sandbox.readJson<AgentMemoryFile>(MEMORY_FILE_RELATIVE_PATH, emptyMemoryFile());
     this.entries = file.entries.slice();
     this.loaded = true;
   }
@@ -57,13 +57,13 @@ export class SubAgentMemory {
     return next;
   }
 
-  async add(text: string, source: string): Promise<SubAgentMemoryEntry> {
+  async add(text: string, source: string): Promise<AgentMemoryEntry> {
     let trimmed = text.trim();
     if (trimmed.length === 0) {
       throw new Error('memory entry text must not be empty');
     }
     this.seq += 1;
-    let entry: SubAgentMemoryEntry = {
+    let entry: AgentMemoryEntry = {
       id: 'm-' + Date.now().toString() + '-' + this.seq.toString(),
       text: trimmed,
       createdAt: new Date().toISOString(),
@@ -72,7 +72,7 @@ export class SubAgentMemory {
     await this.enqueue(async (): Promise<void> => {
       this.ensureLoaded();
       this.entries.push(entry);
-      let file: SubAgentMemoryFile = { entries: this.entries.slice() };
+      let file: AgentMemoryFile = { entries: this.entries.slice() };
       this.sandbox.writeJsonAtomic(MEMORY_FILE_RELATIVE_PATH, file as Object);
     });
     return entry;
@@ -83,10 +83,10 @@ export class SubAgentMemory {
     await this.enqueue(async (): Promise<void> => {
       this.ensureLoaded();
       let before = this.entries.length;
-      this.entries = this.entries.filter((entry: SubAgentMemoryEntry): boolean => entry.id !== id);
+      this.entries = this.entries.filter((entry: AgentMemoryEntry): boolean => entry.id !== id);
       removedHolder[0] = this.entries.length < before;
       if (removedHolder[0]) {
-        let file: SubAgentMemoryFile = { entries: this.entries.slice() };
+        let file: AgentMemoryFile = { entries: this.entries.slice() };
         this.sandbox.writeJsonAtomic(MEMORY_FILE_RELATIVE_PATH, file as Object);
       }
     });
@@ -94,7 +94,7 @@ export class SubAgentMemory {
   }
 
   /** 实例级快照（read-your-writes）；未加载时从磁盘加载。 */
-  list(): SubAgentMemoryEntry[] {
+  list(): AgentMemoryEntry[] {
     this.ensureLoaded();
     return this.entries.slice();
   }

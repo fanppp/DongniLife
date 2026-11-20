@@ -13,8 +13,8 @@ import {
   auditContentPreview,
   createEmptyAuditRecord
 } from './AuditWriter';
-import { SubAgentAuditRecord, SubAgentToolCallRecord } from '../agents/SubAgentTypes';
-import { SubAgentMemory } from '../agents/SubAgentMemory';
+import { AgentAuditRecord, AgentToolCallRecord } from '../services/agent/AgentTypes';
+import { AgentMemory } from '../services/agent/AgentMemory';
 
 // 审计事件订阅者（设计稿 §4.2/§4.6）：把 harness 类型化事件落成三段式审计，
 // 替代旧 Runner 对 trace 字符串的反解析（parseTraceLine）。
@@ -24,16 +24,16 @@ import { SubAgentMemory } from '../agents/SubAgentMemory';
 
 export class AuditEventSubscriber {
   private writer: AuditWriter;
-  private memory: SubAgentMemory;
+  private memory: AgentMemory;
   private log: AppModuleLogger;
-  private record: SubAgentAuditRecord | null = null;
+  private record: AgentAuditRecord | null = null;
   private persisted: boolean = true;
   private terminalWritten: boolean = false;
 
-  constructor(writer: AuditWriter, memory: SubAgentMemory) {
+  constructor(writer: AuditWriter, memory: AgentMemory) {
     this.writer = writer;
     this.memory = memory;
-    this.log = AppLogger.forModule('SubAgentAudit');
+    this.log = AppLogger.forModule('AgentAudit');
   }
 
   onEvent(event: AgentEvent): void {
@@ -75,7 +75,7 @@ export class AuditEventSubscriber {
     if (this.record === null) {
       return;
     }
-    let toolCall: SubAgentToolCallRecord = {
+    let toolCall: AgentToolCallRecord = {
       toolName: event.toolName,
       argumentsText: event.argumentsText,
       success: event.success,

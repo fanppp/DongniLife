@@ -1,4 +1,4 @@
-import { DataManagerStorage } from '../datamanager/DataManagerStorage';
+import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 
 // 路径沙箱（设计稿 §5）：resolve 按序执行显式校验，防路径逃逸；
 // 读写 API 全部先过 resolve，内部委托 DataManagerStorage。
@@ -14,7 +14,7 @@ export class SandboxEscapeError extends Error {
 
 const DRIVE_PREFIX_PATTERN = /^[A-Za-z]:/;
 
-export class SubAgentSandbox {
+export class AgentSandbox {
   readonly root: string;
   readonly memoryRoot: string;
   readonly auditRoot: string;
@@ -23,7 +23,7 @@ export class SubAgentSandbox {
 
   constructor(filesDir: string, agentId: string, storage: DataManagerStorage) {
     this.storage = storage;
-    this.root = SubAgentSandbox.normalizeRoot(storage.join(filesDir, 'agents', agentId));
+    this.root = AgentSandbox.normalizeRoot(storage.join(filesDir, 'agents', agentId));
     this.memoryRoot = this.root + '/memory';
     this.auditRoot = this.root + '/audit';
     this.workspaceRoot = this.root + '/workspace';

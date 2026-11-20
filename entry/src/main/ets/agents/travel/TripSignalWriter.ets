@@ -2,8 +2,8 @@ import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 import { RecSignals, REC_SIGNALS_FILE_TRIP } from '../../recommend/RecSignals';
 import { RecSignal } from '../../recommend/RecTypes';
 import { buildTripSignalId, computeTripTtlDays } from '../../recommend/trip/TripScenario';
-import { SubAgentSandbox } from '../SubAgentSandbox';
-import { SubAgentMemory } from '../SubAgentMemory';
+import { AgentSandbox } from '../../services/agent/AgentSandbox';
+import { AgentMemory } from '../../services/agent/AgentMemory';
 
 // 行程信号写入的单一实现（IntentRoutingDesign §3.3）：
 // 聊天链路（travel 子 Agent save_trip 工具）与截图分享链路（TripIntentHandler）
@@ -74,9 +74,9 @@ export async function saveTripSignal(filesDir: string, destination: string,
   // 覆盖日期区间重叠的旧行程（含旧目的地已到达信号，杜绝 stale 补发）
   signals.consumeOverlapping(start, end, signalId);
   signals.add(signal);
-  let sandbox = new SubAgentSandbox(filesDir, 'travel', storage);
+  let sandbox = new AgentSandbox(filesDir, 'travel', storage);
   sandbox.ensureBaseDirs();
-  await new SubAgentMemory(sandbox).add('行程：' + dest + ' ' + start + '~' + end, 'tool');
+  await new AgentMemory(sandbox).add('行程：' + dest + ' ' + start + '~' + end, 'tool');
   // 无需 AppStorage 信箱：Index 首页可见时恒发 trip_planned（与 express_detected 同款，
   // RecService contextHash 幂等吸收重复）——比设计稿 §9-6 的信箱更简（实现期收敛）。
   return signalId;

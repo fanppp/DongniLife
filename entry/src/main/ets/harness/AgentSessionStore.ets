@@ -1,6 +1,6 @@
 import { ChatMessage, CHAT_MESSAGE_KIND_CHAT } from '../pages/chat/ChatSessionTypes';
-import { SubAgentSandbox } from '../agents/SubAgentSandbox';
-import { AgentSessionStore } from './AgentHarnessTypes';
+import { AgentSandbox } from '../services/agent/AgentSandbox';
+import { AgentSessionStore as HarnessSessionStore } from './AgentHarnessTypes';
 import { fileIo } from '@kit.CoreFileKit';
 
 // 子 Agent 会话存储（设计稿 §4.3/D3）：沙箱内 sessions/main.json 滚动单会话。
@@ -11,11 +11,11 @@ import { fileIo } from '@kit.CoreFileKit';
 const SESSION_FILE = 'sessions/main.json';
 const ASSETS_DIR = 'assets';
 
-interface SubAgentSessionFile {
+interface AgentSessionFile {
   messages: ChatMessage[];
 }
 
-function emptySessionFile(): SubAgentSessionFile {
+function emptySessionFile(): AgentSessionFile {
   return { messages: [] };
 }
 
@@ -35,11 +35,11 @@ function fileNameFromPath(path: string): string {
   return slashIndex >= 0 ? path.substring(slashIndex + 1) : path;
 }
 
-export class SubAgentSessionStore implements AgentSessionStore {
-  private sandbox: SubAgentSandbox;
+export class SandboxSessionStore implements HarnessSessionStore {
+  private sandbox: AgentSandbox;
   private idSeq: number = 0;
 
-  constructor(sandbox: SubAgentSandbox) {
+  constructor(sandbox: AgentSandbox) {
     this.sandbox = sandbox;
   }
 
@@ -49,7 +49,7 @@ export class SubAgentSessionStore implements AgentSessionStore {
   }
 
   loadHistory(): ChatMessage[] {
-    let file = this.sandbox.readJson<SubAgentSessionFile>(SESSION_FILE, emptySessionFile());
+    let file = this.sandbox.readJson<AgentSessionFile>(SESSION_FILE, emptySessionFile());
     let messages = file.messages.slice();
     // 崩溃恢复（§4.1a）：加载即清洗尾部空 assistant 占位。
     while (messages.length > 0) {
@@ -135,7 +135,7 @@ export class SubAgentSessionStore implements AgentSessionStore {
   }
 
   private persist(messages: ChatMessage[]): void {
-    let file: SubAgentSessionFile = { messages: messages };
+    let file: AgentSessionFile = { messages: messages };
     this.sandbox.writeJsonAtomic(SESSION_FILE, file as Object);
   }
 
@@ -176,7 +176,7 @@ export class SubAgentSessionStore implements AgentSessionStore {
 
   // 原样加载（不清洗占位）：写路径要看见自己刚 append 的占位。
   private loadRaw(): ChatMessage[] {
-    let file = this.sandbox.readJson<SubAgentSessionFile>(SESSION_FILE, emptySessionFile());
+    let file = this.sandbox.readJson<AgentSessionFile>(SESSION_FILE, emptySessionFile());
     return file.messages.slice();
   }
 }

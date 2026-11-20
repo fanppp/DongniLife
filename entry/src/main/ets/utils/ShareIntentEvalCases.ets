@@ -12,8 +12,8 @@ import { ShareIntentProposal, ShareIntentRouter } from './ShareIntentRouter';
 import { RecSignals, REC_SIGNALS_FILE_TRIP } from '../recommend/RecSignals';
 import { RecSignal, RecEvalFailure, RecScenarioDeps, RecTrigger, RecEventSummary,
   REC_TRIGGER_MEAL_LOGGED } from '../recommend/RecTypes';
-import { SubAgentSandbox } from '../agents/SubAgentSandbox';
-import { SubAgentMemory, SubAgentMemoryEntry } from '../agents/SubAgentMemory';
+import { AgentSandbox } from '../services/agent/AgentSandbox';
+import { AgentMemory, AgentMemoryEntry } from '../services/agent/AgentMemory';
 import { MealScenario } from '../recommend/meal/MealScenario';
 
 // 截图意图分发评测（IntentRoutingDesign §5 验收矩阵 1-6）。
@@ -159,8 +159,8 @@ export async function shareIntentIntegrationChecks(storage: DataManagerStorage,
     tripSignals[0].place !== '杭州' || tripSignals[0].time !== today + '~' + day3) {
     fail(f, 'trip-signal-written', '期望 trip 信号落盘且字段正确，实际 ' + JSON.stringify(tripSignals));
   }
-  let travelMemory = new SubAgentMemory(new SubAgentSandbox(filesDir, 'travel', storage)).list();
-  if (!travelMemory.some((e: SubAgentMemoryEntry): boolean => e.text.indexOf('行程：杭州') >= 0)) {
+  let travelMemory = new AgentMemory(new AgentSandbox(filesDir, 'travel', storage)).list();
+  if (!travelMemory.some((e: AgentMemoryEntry): boolean => e.text.indexOf('行程：杭州') >= 0)) {
     fail(f, 'trip-memory-written', '期望 travel 沙箱记忆含「行程：杭州」');
   }
 
@@ -202,7 +202,7 @@ export async function shareIntentIntegrationChecks(storage: DataManagerStorage,
     return f;
   }
   await ShareIntentRouter.execute(filesDir, fp[0]);
-  let healthMemory = new SubAgentMemory(new SubAgentSandbox(filesDir, 'health', storage)).list();
+  let healthMemory = new AgentMemory(new AgentSandbox(filesDir, 'health', storage)).list();
   if (healthMemory.length !== 1 || healthMemory[0].text.indexOf('吃了 黄焖鸡米饭') < 0) {
     fail(f, 'food-memory-written', '期望 health 记忆含「吃了 黄焖鸡米饭」，实际 ' +
       JSON.stringify(healthMemory));
@@ -212,8 +212,8 @@ export async function shareIntentIntegrationChecks(storage: DataManagerStorage,
   let noon = new Date(2026, 10, 19, 12, 0);
   let deps: RecScenarioDeps = {
     filesDir: filesDir,
-    readHealthMemory: (): SubAgentMemoryEntry[] =>
-      new SubAgentMemory(new SubAgentSandbox(filesDir, 'health', storage)).list(),
+    readHealthMemory: (): AgentMemoryEntry[] =>
+      new AgentMemory(new AgentSandbox(filesDir, 'health', storage)).list(),
     queryEatEvents: (days: number, limit: number): RecEventSummary[] => [],
     readSignals: (): RecSignal[] => [],
     profileLines: (): string[] => [],

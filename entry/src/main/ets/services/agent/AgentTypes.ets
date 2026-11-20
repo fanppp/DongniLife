@@ -1,14 +1,14 @@
-import { AppModuleLogger } from '../utils/AppLogger';
-import { ChatTool } from '../utils/ChatToolRegistry';
-import { SubAgentSandbox } from './SubAgentSandbox';
-import { SubAgentMemory, SubAgentMemoryEntry } from './SubAgentMemory';
-import { SubAgentAudit } from './SubAgentAudit';
+import { AppModuleLogger } from '../../utils/AppLogger';
+import { ChatTool } from '../../utils/ChatToolRegistry';
+import { AgentSandbox } from './AgentSandbox';
+import { AgentMemory, AgentMemoryEntry } from './AgentMemory';
+import { AgentAudit } from './AgentAudit';
 
-// 子 Agent 框架全部命名类型（设计稿 docs/SubAgentsDesign.md §4）。
+// 子 Agent 框架全部命名类型（设计稿 docs/AgentsDesign.md §4）。
 // ArkTS 严格模式：不用索引签名、不用匿名对象字面量、JSON 解析先落命名 interface。
 
 // —— 审计 ——
-export interface SubAgentToolCallRecord {
+export interface AgentToolCallRecord {
   toolName: string;
   argumentsText: string;
   success: boolean;
@@ -16,14 +16,14 @@ export interface SubAgentToolCallRecord {
   contentPreview: string;
 }
 
-export interface SubAgentAuditEvent {
+export interface AgentAuditEvent {
   seq: number;
   at: string;
   kind: string; // 'trace' | 'tool' | 'error'
   payload: string;
 }
 
-export interface SubAgentAuditRecord {
+export interface AgentAuditRecord {
   runId: string;
   agentId: string;
   startedAt: string;
@@ -34,7 +34,7 @@ export interface SubAgentAuditRecord {
   registeredTools: string[];
   iterations: number;
   toolCallCount: number;
-  toolCalls: SubAgentToolCallRecord[];
+  toolCalls: AgentToolCallRecord[];
   reachedLimit: boolean;
   finishReason: string; // 'running' | 'stop' | 'tool_terminal' | 'limit' | 'error'
   content: string;
@@ -43,21 +43,21 @@ export interface SubAgentAuditRecord {
 }
 
 // ChatToolRegistry.errorResult 的固定错误载荷形态，用于 success 判定（设计稿 §7b 步骤7）。
-export interface SubAgentToolResultProbe {
+export interface AgentToolResultProbe {
   ok?: boolean;
   error?: string;
 }
 
 // —— 运行环境 / 定义 / 结果 ——
-export interface SubAgentToolEnv {
-  sandbox: SubAgentSandbox;
-  memory: SubAgentMemory;
-  audit?: SubAgentAudit; // 旧 Runner 路径用；harness 路径审计走事件订阅者，不注入
+export interface DomainAgentToolEnv {
+  sandbox: AgentSandbox;
+  memory: AgentMemory;
+  audit?: AgentAudit; // 旧 Runner 路径用；harness 路径审计走事件订阅者，不注入
   log: AppModuleLogger;
   filesDir: string; // 宿主 filesDir（非 sandbox.root）：领域工具写沙箱外共享数据用（如 trip 信号）
 }
 
-export interface SubAgentSpec {
+export interface DomainAgentSpec {
   id: string; // 仅 [a-z0-9-]，也是沙箱目录名
   displayName: string;
   description: string; // 能力与边界一句话说明，供智能体页展示
@@ -65,10 +65,10 @@ export interface SubAgentSpec {
   maxIterations: number;
   maxTokens: number;
   enableThinking: boolean;
-  createTools: (env: SubAgentToolEnv) => ChatTool[];
+  createTools: (env: DomainAgentToolEnv) => ChatTool[];
 }
 
-export interface SubAgentOverview {
+export interface AgentOverview {
   id: string;
   displayName: string;
   description: string;
@@ -77,24 +77,24 @@ export interface SubAgentOverview {
 }
 
 // 智能体页详情视图数据（只读投影，不含 sha 等内部字段）。
-export interface SubAgentAuditSummary {
+export interface AgentAuditSummary {
   runId: string;
   startedAt: string;
   finishReason: string;
   userMessage: string;
   content: string;
-  toolCalls: SubAgentToolCallRecord[];
+  toolCalls: AgentToolCallRecord[];
 }
 
-export interface SubAgentDetail {
+export interface AgentDetail {
   id: string;
   displayName: string;
   description: string;
-  memoryEntries: SubAgentMemoryEntry[];
-  audits: SubAgentAuditSummary[];
+  memoryEntries: AgentMemoryEntry[];
+  audits: AgentAuditSummary[];
 }
 
-export interface SubAgentRunResult {
+export interface AgentRunResult {
   runId: string;
   agentId: string;
   content: string;
@@ -107,40 +107,40 @@ export interface SubAgentRunResult {
 
 // 子 Agent 聊天页的一轮消息（role: 'user' | 'assistant'）。imagePaths 为用户消息
 // 归档后的本地路径（沙箱 assets/），供气泡缩略图展示；多轮持久化在沙箱 sessions/。
-export interface SubAgentChatTurn {
+export interface AgentChatTurn {
   role: string;
   text: string;
   imagePaths?: string[];
 }
 
 // —— 评测 ——
-export interface SubAgentScriptToolCall {
+export interface AgentScriptToolCall {
   name: string;
   argumentsText: string;
 }
 
-export interface SubAgentScriptStep {
+export interface AgentScriptStep {
   content: string;
-  toolCalls: SubAgentScriptToolCall[]; // 空数组 = 终止循环
+  toolCalls: AgentScriptToolCall[]; // 空数组 = 终止循环
 }
 
-export interface SubAgentEvalCase {
+export interface AgentEvalCase {
   name: string;
   userMessage: string;
-  script: SubAgentScriptStep[];
+  script: AgentScriptStep[];
   expectContentContains: string[];
   expectToolsUsed: string[];
   forbidToolsUsed: string[];
 }
 
-export interface SubAgentEvalFailure {
+export interface AgentEvalFailure {
   caseName: string;
   reason: string;
 }
 
-export interface SubAgentEvalReport {
+export interface AgentEvalReport {
   agentId: string;
   passed: number;
   failed: number;
-  failures: SubAgentEvalFailure[];
+  failures: AgentEvalFailure[];
 }

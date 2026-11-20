@@ -1,22 +1,22 @@
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
-import { SubAgentSandbox } from './SubAgentSandbox';
-import { SubAgentMemoryEntry } from './SubAgentMemory';
-import { SubAgentAuditRecord, SubAgentOverview, SubAgentSpec } from './SubAgentTypes';
+import { AgentSandbox } from './AgentSandbox';
+import { AgentMemoryEntry } from './AgentMemory';
+import { AgentAuditRecord, AgentOverview, DomainAgentSpec } from './AgentTypes';
 
 // 注册表（设计稿 §6）：register/get/list + 主 Agent 只读访问入口。
 // Registry 不提供任何跨 agent 写入口——写只能发生在该 agent 自己的 run 内。
 
 const AGENT_ID_PATTERN = /^[a-z0-9-]+$/;
 
-export class SubAgentRegistry {
-  private specs: SubAgentSpec[] = [];
+export class AgentRegistry {
+  private specs: DomainAgentSpec[] = [];
   private storage: DataManagerStorage;
 
   constructor(storage: DataManagerStorage) {
     this.storage = storage;
   }
 
-  register(spec: SubAgentSpec): void {
+  register(spec: DomainAgentSpec): void {
     if (!AGENT_ID_PATTERN.test(spec.id)) {
       throw new Error('invalid sub agent id: ' + spec.id);
     }
@@ -27,7 +27,7 @@ export class SubAgentRegistry {
     this.specs.push(spec);
   }
 
-  get(agentId: string): SubAgentSpec | null {
+  get(agentId: string): DomainAgentSpec | null {
     for (let i = 0; i < this.specs.length; i++) {
       if (this.specs[i].id === agentId) {
         return this.specs[i];
@@ -36,20 +36,20 @@ export class SubAgentRegistry {
     return null;
   }
 
-  list(): SubAgentSpec[] {
+  list(): DomainAgentSpec[] {
     return this.specs.slice();
   }
 
   // —— 主 Agent 只读访问（设计稿 §6） ——
 
-  readMemory(agentId: string, filesDir: string): SubAgentMemoryEntry[] {
+  readMemory(agentId: string, filesDir: string): AgentMemoryEntry[] {
     let spec = this.get(agentId);
     if (spec === null) {
       return [];
     }
-    let sandbox = new SubAgentSandbox(filesDir, agentId, this.storage);
-    let fallback: SubAgentMemoryFileFallback = { entries: [] };
-    let file = sandbox.readJson<SubAgentMemoryFileFallback>('memory/memory.json', fallback);
+    let sandbox = new AgentSandbox(filesDir, agentId, this.storage);
+    let fallback: AgentMemoryFileFallback = { entries: [] };
+    let file = sandbox.readJson<AgentMemoryFileFallback>('memory/memory.json', fallback);
     return file.entries.slice();
   }
 
@@ -58,31 +58,31 @@ export class SubAgentRegistry {
     if (spec === null) {
       return [];
     }
-    let sandbox = new SubAgentSandbox(filesDir, agentId, this.storage);
+    let sandbox = new AgentSandbox(filesDir, agentId, this.storage);
     return sandbox.listDir('audit');
   }
 
-  readAuditRecord(agentId: string, filesDir: string, runId: string): SubAgentAuditRecord | null {
+  readAuditRecord(agentId: string, filesDir: string, runId: string): AgentAuditRecord | null {
     let spec = this.get(agentId);
     if (spec === null) {
       return null;
     }
-    let sandbox = new SubAgentSandbox(filesDir, agentId, this.storage);
+    let sandbox = new AgentSandbox(filesDir, agentId, this.storage);
     let relative = 'audit/' + runId + '.json';
     if (!sandbox.exists(relative)) {
       return null;
     }
     // 孤儿 running 记录（崩溃 run）视为未完成：仍然返回，由读取方按 finishReason 过滤。
-    return sandbox.readJson<SubAgentAuditRecord | null>(relative, null);
+    return sandbox.readJson<AgentAuditRecord | null>(relative, null);
   }
 
   /** 智能体页列表数据源：每个子 Agent 的概览 + 记忆/审计计数（全部只读）。 */
-  overviews(filesDir: string): SubAgentOverview[] {
-    let result: SubAgentOverview[] = [];
+  overviews(filesDir: string): AgentOverview[] {
+    let result: AgentOverview[] = [];
     for (let i = 0; i < this.specs.length; i++) {
       let spec = this.specs[i];
       let auditFiles = this.listAuditFiles(spec.id, filesDir);
-      let overview: SubAgentOverview = {
+      let overview: AgentOverview = {
         id: spec.id,
         displayName: spec.displayName,
         description: spec.description,
@@ -95,6 +95,6 @@ export class SubAgentRegistry {
   }
 }
 
-interface SubAgentMemoryFileFallback {
-  entries: SubAgentMemoryEntry[];
+interface AgentMemoryFileFallback {
+  entries: AgentMemoryEntry[];
 }

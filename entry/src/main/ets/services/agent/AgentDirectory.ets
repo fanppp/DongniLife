@@ -1,10 +1,10 @@
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
-import { SubAgentSandbox } from '../../agents/SubAgentSandbox';
-import { SubAgentMemoryEntry } from '../../agents/SubAgentMemory';
-import { SubAgentAuditRecord, SubAgentOverview } from '../../agents/SubAgentTypes';
+import { AgentSandbox } from './AgentSandbox';
+import { AgentMemoryEntry } from './AgentMemory';
+import { AgentAuditRecord, AgentOverview } from './AgentTypes';
 import { AgentModuleManifest } from '../../agent-core/module/AgentModule';
 
-interface AgentMemoryFile { entries: SubAgentMemoryEntry[]; }
+interface AgentMemoryFile { entries: AgentMemoryEntry[]; }
 
 /** Read-only directory projection for all registered Agent modules. */
 export class AgentDirectory {
@@ -23,27 +23,27 @@ export class AgentDirectory {
     return null;
   }
 
-  readMemory(agentId: string, filesDir: string): SubAgentMemoryEntry[] {
+  readMemory(agentId: string, filesDir: string): AgentMemoryEntry[] {
     if (this.get(agentId) === null) return [];
-    let sandbox = new SubAgentSandbox(filesDir, agentId, this.storage);
+    let sandbox = new AgentSandbox(filesDir, agentId, this.storage);
     let fallback: AgentMemoryFile = { entries: [] };
     return sandbox.readJson<AgentMemoryFile>('memory/memory.json', fallback).entries.slice();
   }
 
   listAuditFiles(agentId: string, filesDir: string): string[] {
     if (this.get(agentId) === null) return [];
-    return new SubAgentSandbox(filesDir, agentId, this.storage).listDir('audit');
+    return new AgentSandbox(filesDir, agentId, this.storage).listDir('audit');
   }
 
-  readAuditRecord(agentId: string, filesDir: string, runId: string): SubAgentAuditRecord | null {
+  readAuditRecord(agentId: string, filesDir: string, runId: string): AgentAuditRecord | null {
     if (this.get(agentId) === null) return null;
-    let sandbox = new SubAgentSandbox(filesDir, agentId, this.storage);
+    let sandbox = new AgentSandbox(filesDir, agentId, this.storage);
     let path = 'audit/' + runId + '.json';
-    return sandbox.exists(path) ? sandbox.readJson<SubAgentAuditRecord | null>(path, null) : null;
+    return sandbox.exists(path) ? sandbox.readJson<AgentAuditRecord | null>(path, null) : null;
   }
 
-  overviews(filesDir: string): SubAgentOverview[] {
-    let result: SubAgentOverview[] = [];
+  overviews(filesDir: string): AgentOverview[] {
+    let result: AgentOverview[] = [];
     for (let i = 0; i < this.manifests.length; i++) {
       let manifest = this.manifests[i];
       let auditFiles = this.listAuditFiles(manifest.id, filesDir);

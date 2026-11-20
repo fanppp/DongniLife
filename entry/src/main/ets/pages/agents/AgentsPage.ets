@@ -2,33 +2,33 @@ import { AppTheme } from '../../utils/AppTheme';
 import { FrostedPage } from '../../components/FrostedPage';
 import { APP_HEADER_CONTENT_GAP, AppHeader } from '../../components/AppHeader';
 import { showToastSafely } from '../../utils/PromptSafe';
-import { SubAgentMemoryEntry } from '../../agents/SubAgentMemory';
+import { AgentMemoryEntry } from '../../services/agent/AgentMemory';
 import {
-  SubAgentAuditSummary,
-  SubAgentChatTurn,
-  SubAgentDetail,
-  SubAgentOverview,
-  SubAgentToolCallRecord
-} from '../../agents/SubAgentTypes';
+  AgentAuditSummary,
+  AgentChatTurn,
+  AgentDetail,
+  AgentOverview,
+  AgentToolCallRecord
+} from '../../services/agent/AgentTypes';
 
 // 智能体页（功能1）：展示所有子智能体，点进详情查看该 Agent 的记忆条目
 // （进餐记录 / 旅游规划记录等）与审计流水（每次任务的输入/工具调用/回答）。
 // 详情页顶部支持与子智能体直接多轮聊天（走 harness 底座，会话持久化在
 // 该 Agent 自己的沙箱里——杀 App 重进仍在），支持发图片（如饮食照片）。
-// 记忆/审计数据仍由 Index 经 SubAgentRegistry 只读提供，本页不做任何持久化写入。
+// 记忆/审计数据仍由 Index 经 AgentRegistry 只读提供，本页不做任何持久化写入。
 
 const AGENT_ICON_TEXT: Record<string, string> = { 'health': '健', 'travel': '游' };
 const SUB_AGENT_CHAT_IMAGE_MAX = 4;
 
 @Component
 export struct AgentsPage {
-  @Prop overviews: SubAgentOverview[] = [];
+  @Prop overviews: AgentOverview[] = [];
   @Prop navigationBottomInset: number = 0;
-  loadDetail: (agentId: string) => SubAgentDetail = (): SubAgentDetail => {
+  loadDetail: (agentId: string) => AgentDetail = (): AgentDetail => {
     return { id: '', displayName: '', description: '', memoryEntries: [], audits: [] };
   };
   // 读回该 Agent 已持久化的会话（沙箱 sessions/，进页时展示）。
-  loadChatHistory: (agentId: string) => SubAgentChatTurn[] = (): SubAgentChatTurn[] => {
+  loadChatHistory: (agentId: string) => AgentChatTurn[] = (): AgentChatTurn[] => {
     return [];
   };
   // 清空该 Agent 的会话。
@@ -44,8 +44,8 @@ export struct AgentsPage {
       return Promise.resolve('');
     };
   @State private selectedAgentId: string = '';
-  @State private detail: SubAgentDetail | null = null;
-  @State private chatTurns: SubAgentChatTurn[] = [];
+  @State private detail: AgentDetail | null = null;
+  @State private chatTurns: AgentChatTurn[] = [];
   @State private chatInput: string = '';
   @State private chatBusy: boolean = false;
   @State private pendingImageUris: string[] = [];
@@ -105,7 +105,7 @@ export struct AgentsPage {
     }
     let agentId = this.selectedAgentId;
     let displayText = text.length > 0 ? text : '请分析这张图片。';
-    let userTurn: SubAgentChatTurn = { role: 'user', text: displayText };
+    let userTurn: AgentChatTurn = { role: 'user', text: displayText };
     if (images.length > 0) {
       userTurn.imagePaths = images.slice();
     }
@@ -115,7 +115,7 @@ export struct AgentsPage {
     this.chatBusy = true;
     try {
       let reply = await this.sendChat(agentId, text.length > 0 ? text : displayText, images);
-      this.chatTurns = this.chatTurns.concat([{ role: 'assistant', text: reply } as SubAgentChatTurn]);
+      this.chatTurns = this.chatTurns.concat([{ role: 'assistant', text: reply } as AgentChatTurn]);
       // 聊天可能写入子 Agent 记忆，刷新详情投影；并以持久化会话为准回读（含归档图路径）。
       this.detail = this.loadDetail(agentId);
       this.chatTurns = this.loadChatHistory(agentId);
@@ -139,7 +139,7 @@ export struct AgentsPage {
     }
   }
 
-  @Builder AgentCard(overview: SubAgentOverview) {
+  @Builder AgentCard(overview: AgentOverview) {
     Row() {
       Text(this.agentIconText(overview.id))
         .fontSize(20)
@@ -191,9 +191,9 @@ export struct AgentsPage {
         .fontColor(AppTheme.text('#9AA1AE'))
         .margin({ top: 40 })
     }
-    ForEach(this.overviews, (overview: SubAgentOverview) => {
+    ForEach(this.overviews, (overview: AgentOverview) => {
       this.AgentCard(overview)
-    }, (overview: SubAgentOverview) => overview.id)
+    }, (overview: AgentOverview) => overview.id)
   }
 
   @Builder SectionLabel(text: string) {
@@ -205,7 +205,7 @@ export struct AgentsPage {
       .margin({ top: 22, bottom: 2 })
   }
 
-  @Builder MemoryList(entries: SubAgentMemoryEntry[]) {
+  @Builder MemoryList(entries: AgentMemoryEntry[]) {
     if (entries.length === 0) {
       Text('还没有记忆条目。与该助手对话后，它会把值得长期记住的事实存在这里。')
         .fontSize(13)
@@ -213,7 +213,7 @@ export struct AgentsPage {
         .width('92%')
         .margin({ top: 8 })
     }
-    ForEach(entries, (entry: SubAgentMemoryEntry) => {
+    ForEach(entries, (entry: AgentMemoryEntry) => {
       Row() {
         Column() {
           Text(entry.text)
@@ -234,10 +234,10 @@ export struct AgentsPage {
       .backgroundColor(AppTheme.background(Color.White))
       .borderRadius(14)
       .margin({ top: 10 })
-    }, (entry: SubAgentMemoryEntry) => entry.id)
+    }, (entry: AgentMemoryEntry) => entry.id)
   }
 
-  @Builder AuditList(audits: SubAgentAuditSummary[]) {
+  @Builder AuditList(audits: AgentAuditSummary[]) {
     if (audits.length === 0) {
       Text('还没有任务记录。')
         .fontSize(13)
@@ -245,7 +245,7 @@ export struct AgentsPage {
         .width('92%')
         .margin({ top: 8 })
     }
-    ForEach(audits, (audit: SubAgentAuditSummary) => {
+    ForEach(audits, (audit: AgentAuditSummary) => {
       Column() {
         Text(audit.userMessage)
           .fontSize(14)
@@ -260,7 +260,7 @@ export struct AgentsPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .margin({ top: 6 })
         if (audit.toolCalls.length > 0) {
-          Text('调用工具：' + audit.toolCalls.map((call: SubAgentToolCallRecord): string =>
+          Text('调用工具：' + audit.toolCalls.map((call: AgentToolCallRecord): string =>
             call.toolName + (call.success ? '' : '(失败)')).join('、'))
             .fontSize(11)
             .fontColor(AppTheme.text('#9AA1AE'))
@@ -279,7 +279,7 @@ export struct AgentsPage {
       .backgroundColor(AppTheme.background(Color.White))
       .borderRadius(14)
       .margin({ top: 10 })
-    }, (audit: SubAgentAuditSummary) => audit.runId)
+    }, (audit: AgentAuditSummary) => audit.runId)
   }
 
   @Builder BubbleImages(paths: string[]) {
@@ -296,7 +296,7 @@ export struct AgentsPage {
     .margin({ bottom: 6 })
   }
 
-  @Builder ChatBubble(turn: SubAgentChatTurn) {
+  @Builder ChatBubble(turn: AgentChatTurn) {
     Row() {
       if (turn.role === 'user') {
         Blank()
@@ -347,9 +347,9 @@ export struct AgentsPage {
         .width('92%')
         .margin({ top: 8 })
     }
-    ForEach(this.chatTurns, (turn: SubAgentChatTurn, index: number) => {
+    ForEach(this.chatTurns, (turn: AgentChatTurn, index: number) => {
       this.ChatBubble(turn)
-    }, (turn: SubAgentChatTurn, index: number) => index.toString() + '_' + turn.role)
+    }, (turn: AgentChatTurn, index: number) => index.toString() + '_' + turn.role)
     if (this.chatBusy) {
       Row() {
         LoadingProgress()
@@ -417,7 +417,7 @@ export struct AgentsPage {
     .margin({ top: 10 })
   }
 
-  @Builder DetailView(detail: SubAgentDetail) {
+  @Builder DetailView(detail: AgentDetail) {
     Text(detail.description)
       .fontSize(13)
       .fontColor(AppTheme.text('#7B8290'))

@@ -1,10 +1,10 @@
-import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
-import { parseJsonCompat, stringifyJsonCompat } from '../utils/JsonCompat';
-import { SubAgentMemory, SubAgentMemoryEntry } from './SubAgentMemory';
+import { ChatTool, ChatToolExecutionContext } from '../../utils/ChatToolRegistry';
+import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
+import { AgentMemory, AgentMemoryEntry } from './AgentMemory';
 
 // 子 Agent 框架内置记忆工具（save_memory / recall_memory）的单一实现。
 // Runner（评测路径）与 harness spec 工厂（生产路径）都调本模块，杜绝双实现漂移
-// （设计稿 D1/§4.3：记忆隔离在各 agent 自己的 SubAgentMemory 实例，工具逻辑共用）。
+// （设计稿 D1/§4.3：记忆隔离在各 agent 自己的 AgentMemory 实例，工具逻辑共用）。
 
 export const SAVE_MEMORY_TOOL_NAME = 'save_memory';
 export const RECALL_MEMORY_TOOL_NAME = 'recall_memory';
@@ -36,7 +36,7 @@ interface SaveMemoryOkPayload extends ToolOkPayload {
   id: string;
 }
 interface RecallMemoryOkPayload extends ToolOkPayload {
-  entries: SubAgentMemoryEntry[];
+  entries: AgentMemoryEntry[];
 }
 interface ToolErrorPayload {
   ok: boolean;
@@ -66,7 +66,7 @@ function errorPayload(message: string): string {
   return stringifyJsonCompat(payload as Object);
 }
 
-export function createMemoryTools(memory: SubAgentMemory): ChatTool[] {
+export function createMemoryTools(memory: AgentMemory): ChatTool[] {
   let saveTool: ChatTool = {
     name: SAVE_MEMORY_TOOL_NAME,
     description: '把一条值得长期记住的事实写入本助手自己的记忆库。只存与本助手领域相关的稳定事实。',

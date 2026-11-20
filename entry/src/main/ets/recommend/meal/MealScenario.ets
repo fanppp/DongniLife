@@ -1,5 +1,5 @@
 import { summarizeText } from '../../datamanager/DataManagerUtils';
-import { SubAgentMemoryEntry } from '../../agents/SubAgentMemory';
+import { AgentMemoryEntry } from '../../services/agent/AgentMemory';
 import { recBusinessDate, recGuessMealSlot, recIsMealSlot, recSlotEnd, recTimeSlotOf,
   REC_SLOT_BREAKFAST, REC_SLOT_DINNER, REC_SLOT_LATE, REC_SLOT_LUNCH } from '../RecTime';
 import { recExtractNutritionTags } from '../RecTags';
@@ -52,7 +52,7 @@ export class MealScenario implements RecScenario {
     let timeSlot = recTimeSlotOf(now);
 
     // health memory → 餐食条目（逐条解析，失败丢弃，不让整次触发失败）
-    let rawMemory: SubAgentMemoryEntry[] = [];
+    let rawMemory: AgentMemoryEntry[] = [];
     try {
       rawMemory = deps.readHealthMemory();
     } catch (e) {
@@ -88,7 +88,7 @@ export class MealScenario implements RecScenario {
     };
   }
 
-  private parseMeals(memory: SubAgentMemoryEntry[]): RecMealEntry[] {
+  private parseMeals(memory: AgentMemoryEntry[]): RecMealEntry[] {
     let meals: RecMealEntry[] = [];
     for (let i = 0; i < memory.length; i++) {
       let entry = memory[i];

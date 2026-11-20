@@ -11,7 +11,7 @@ import {
 
 // 持久化（设计稿 §8）：pool.json + feedback.json + audit/，复用 DataManagerStorage。
 // 每个读/写/反馈入口先 prune 过期项（三处统一调用）。feedback.json 走串行写队列。
-// 审计只增不删；写失败置 persisted 标记不反杀业务（同 SubAgentAudit 旁路原则）。
+// 审计只增不删；写失败置 persisted 标记不反杀业务（同 AgentAudit 旁路原则）。
 
 const REC_ROOT = 'recommend';
 const POOL_FILE = 'recommend/pool.json';
@@ -95,7 +95,7 @@ export class RecStore {
     return value === undefined ? '' : value;
   }
 
-  // —— 反馈（串行写队列，同 SubAgentMemory） ——
+  // —— 反馈（串行写队列，同 AgentMemory） ——
 
   loadFeedback(): RecFeedbackDocument {
     return this.storage.readJson<RecFeedbackDocument>(this.storage.join(this.filesDir, FEEDBACK_FILE), emptyFeedback());
