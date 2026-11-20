@@ -2,21 +2,21 @@ import {
   createQueryEventsTool,
   QueryEventsIndexAvailabilityProvider,
   QueryEventsQueryRunner
-} from '../datamanager/DataManagerQueryEventsTool';
-import { IndexedEvent, QueryOptions, QueryResult } from '../datamanager/DataManagerTypes';
-import { AppLogger } from '../utils/AppLogger';
-import { CHAT_REACT_EMPTY_CONTENT_MESSAGE } from '../utils/ChatReactAgent';
-import { ChatToolExecutionContext, ChatToolRegistry } from '../utils/ChatToolRegistry';
-import { CloudChatMessage, CloudModelClient, CloudModelConfig } from '../utils/CloudModelClient';
-import { formatLocalDateKey, localWeekdayLabel, offsetLocalDate, weekRangeTextFromDate } from '../utils/DateUtils';
-import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
-import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
-import { RuntimeObservability } from '../agent-core/observability/RuntimeObservability';
-import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
-import { AgentRuntimeSpec, RuntimeTool } from '../agent-core/runtime/AgentRuntimeTypes';
-import { PluginHost } from '../agent-core/runtime/AgentPlugin';
+} from '../../datamanager/DataManagerQueryEventsTool';
+import { IndexedEvent, QueryOptions, QueryResult } from '../../datamanager/DataManagerTypes';
+import { AppLogger } from '../../utils/AppLogger';
+import { CHAT_REACT_EMPTY_CONTENT_MESSAGE } from '../../utils/ChatReactAgent';
+import { ChatToolExecutionContext, ChatToolRegistry } from '../../utils/ChatToolRegistry';
+import { CloudChatMessage, CloudModelClient, CloudModelConfig } from '../../utils/CloudModelClient';
+import { formatLocalDateKey, localWeekdayLabel, offsetLocalDate, weekRangeTextFromDate } from '../../utils/DateUtils';
+import { cachedUserProfilePromptBlock } from '../../utils/UserProfilePrompt';
+import { AgentRuntime } from '../../agent-core/runtime/AgentRuntime';
+import { RuntimeObservability } from '../../agent-core/observability/RuntimeObservability';
+import { AgentScopeFactory } from '../../agent-core/module/AgentScopeFactory';
+import { AgentRuntimeSpec, RuntimeTool } from '../../agent-core/runtime/AgentRuntimeTypes';
+import { PluginHost } from '../../agent-core/runtime/AgentPlugin';
 import { CloudModelPortAdapter, ChatToolRuntimeAdapter, NoopSessionRuntimeAdapter,
-  cloudMessagesToRuntime } from '../harness/AgentRuntimeAdapters';
+  cloudMessagesToRuntime } from '../../harness/AgentRuntimeAdapters';
 import { isBlockedPersonalMemoryContent, PersonalMemoryAnswer, personalMemorySafeQueryResult } from './PersonalMemoryQuery';
 
 export const PERSONAL_MEMORY_AGENT_TIMEOUT: string = 'A2A memory agent timed out';

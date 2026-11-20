@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { deviceInfo } from '@kit.BasicServicesKit';
-import { PrivacyConsent } from '../utils/PrivacyConsent';
+import { PrivacyConsent } from '../../utils/PrivacyConsent';
 
 export const PERSONAL_MEMORY_A2A_STATE_KEY: string = 'personalMemoryA2aEnabled';
 export const PERSONAL_MEMORY_A2A_SCOPE: string = 'all-indexed-memory-v1';

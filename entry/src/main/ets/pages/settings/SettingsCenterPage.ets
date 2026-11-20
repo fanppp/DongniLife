@@ -99,7 +99,7 @@ import { HuaweiAccountCard } from './HuaweiAccountCard';
 import { HUAWEI_ACCOUNT_SESSION_KEY } from '../../utils/AiServiceAccess';
 import { PRIVACY_STATE_KEY } from '../../utils/PrivacyConsent';
 import { HuaweiPrivacyAccess } from '../../utils/HuaweiPrivacyAccess';
-import { PERSONAL_MEMORY_A2A_STATE_KEY, PersonalMemoryAccess } from '../../agent/PersonalMemoryAccess';
+import { PERSONAL_MEMORY_A2A_STATE_KEY, PersonalMemoryAccess } from '../../agents/personal-memory/PersonalMemoryAccess';
 
 registerGallerySettingsDefaults();
 

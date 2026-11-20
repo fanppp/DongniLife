@@ -1,5 +1,5 @@
-import { DataManagerFacade } from '../datamanager/DataManagerFacade';
-import { IndexedEvent, QueryOptions, QueryResult } from '../datamanager/DataManagerTypes';
+import { DataManagerFacade } from '../../datamanager/DataManagerFacade';
+import { IndexedEvent, QueryOptions, QueryResult } from '../../datamanager/DataManagerTypes';
 
 const MAX_RESULTS: number = 5;
 const MAX_CANDIDATES: number = 20;

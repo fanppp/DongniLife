@@ -15,15 +15,15 @@ import {
   PersonalMemoryAgentService,
   PersonalMemoryChatContext
 } from './PersonalMemoryAgentService';
-import { DataManagerFacade } from '../datamanager/DataManagerFacade';
-import { QueryOptions, QueryResult } from '../datamanager/DataManagerTypes';
-import { readChatCloudConfig } from '../utils/ChatCloudConfig';
-import { cloudPlannerApiKey } from '../utils/CloudModelClient';
-import { AI_LOGIN_REQUIRED_MESSAGE } from '../utils/AiServiceAccess';
-import { HuaweiAccountSession, HUAWEI_ACCOUNT_CHECK_FAILED_MESSAGE } from '../utils/HuaweiAccountSession';
-import { PrivacyConsent } from '../utils/PrivacyConsent';
-import { stringifyJsonCompat } from '../utils/JsonCompat';
-import { AppLogger } from '../utils/AppLogger';
+import { DataManagerFacade } from '../../datamanager/DataManagerFacade';
+import { QueryOptions, QueryResult } from '../../datamanager/DataManagerTypes';
+import { readChatCloudConfig } from '../../utils/ChatCloudConfig';
+import { cloudPlannerApiKey } from '../../utils/CloudModelClient';
+import { AI_LOGIN_REQUIRED_MESSAGE } from '../../utils/AiServiceAccess';
+import { HuaweiAccountSession, HUAWEI_ACCOUNT_CHECK_FAILED_MESSAGE } from '../../utils/HuaweiAccountSession';
+import { PrivacyConsent } from '../../utils/PrivacyConsent';
+import { stringifyJsonCompat } from '../../utils/JsonCompat';
+import { AppLogger } from '../../utils/AppLogger';
 
 interface AuthorizationReply {
   status: string;

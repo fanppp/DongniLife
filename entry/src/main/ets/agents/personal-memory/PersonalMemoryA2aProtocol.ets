@@ -1,4 +1,4 @@
-import { parseJsonCompat, stringifyJsonCompat } from '../utils/JsonCompat';
+import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
 import { PersonalMemoryAnswer } from './PersonalMemoryQuery';
 
 interface TextPart {
