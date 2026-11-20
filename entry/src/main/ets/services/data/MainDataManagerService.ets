@@ -1,5 +1,5 @@
 import { DataManagerFacade } from '../../datamanager/DataManagerFacade';
-import { QueryOptions, QueryResult } from '../../datamanager/DataManagerTypes';
+import { DataManagerModelConfig, DataManagerProgress, QueryOptions, QueryResult, RefreshSummary } from '../../datamanager/DataManagerTypes';
 import { createQueryEventsTool } from '../../datamanager/DataManagerQueryEventsTool';
 import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
 
@@ -21,4 +21,16 @@ export class MainDataManagerService {
   }
 
   current(): DataManagerFacade | null { return this.facade; }
+
+  async refresh(config: DataManagerModelConfig, onProgress: (progress: DataManagerProgress) => void,
+    fullCheck: boolean = false): Promise<RefreshSummary> {
+    if (this.facade === null) throw new Error('DataManager is not initialized.');
+    return await this.facade.refresh(config, onProgress, undefined, fullCheck);
+  }
+
+  async refreshSourceMemory(config: DataManagerModelConfig, includeChat: boolean, includeCalendar: boolean,
+    onProgress: (progress: DataManagerProgress) => void): Promise<void> {
+    if (this.facade === null) throw new Error('DataManager is not initialized.');
+    await this.facade.refreshSourceMemory(config, includeChat, includeCalendar, onProgress);
+  }
 }

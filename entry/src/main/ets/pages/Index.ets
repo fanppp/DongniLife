@@ -2397,9 +2397,9 @@ struct Index {
       syncMetrics.mark('个人记忆');
       scheduler.markAttempted('chat'); memoryAttempted = true;
       dataManagerInfo(`refreshDataManager start: modelEnabled=${modelConfig.enabled}, baseUrl=${modelConfig.baseUrl}`);
-      let summary = await this.dataManagerFacade.refresh(modelConfig, (progress: DataManagerProgress) => {
+      let summary = await this.mainDataManagerService.refresh(modelConfig, (progress: DataManagerProgress) => {
         this.updateDataManagerProgress(progress);
-      }, undefined, fullCheck);
+      }, fullCheck);
       new StartupSourceSync(this.filesDir).markSynced('chat');
       this.reloadDataManagerViewModels();
       this.appendCloudLog('DataManager refresh: ' + summary.message);
@@ -2492,7 +2492,7 @@ struct Index {
           (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
         if (!result.ok) { throw new Error(result.error); }
       }
-      await this.dataManagerFacade.refreshSourceMemory(this.getDataManagerModelConfig(), false, true,
+      await this.mainDataManagerService.refreshSourceMemory(this.getDataManagerModelConfig(), false, true,
         (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
       this.dataManagerProgressStage = '日历分析完成'; this.dataManagerProgressPercent = 100;
     } catch (e) {
@@ -2770,14 +2770,14 @@ struct Index {
           (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value, 0, inlineMemory ? 25 : 100); });
         if (!result.ok) { throw new Error(result.error); }
         if (inlineMemory && AiServiceAccess.isAllowed()) {
-          await facade.refreshSourceMemory(this.getDataManagerModelConfig(), false, true,
+          await this.mainDataManagerService.refreshSourceMemory(this.getDataManagerModelConfig(), false, true,
             (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value, 25, 75); });
         }
       },
       chat: async (): Promise<void> => {
         this.dataManagerProgressStage = '自动更新聊天';
         if (!AiServiceAccess.isAllowed()) { throw new Error('请登录后同步聊天'); }
-        await facade.refreshSourceMemory(this.getDataManagerModelConfig(), true,
+        await this.mainDataManagerService.refreshSourceMemory(this.getDataManagerModelConfig(), true,
           calendarReady, (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value); });
       }
     };
