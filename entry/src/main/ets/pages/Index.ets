@@ -158,6 +158,7 @@ import { AgentCompositionService } from '../services/agent/AgentCompositionServi
 import { AgentWorkspaceService } from '../services/agent/AgentWorkspaceService';
 import { MainChatPromptService } from '../services/chat/MainChatPromptService';
 import { MainChatStreamViewModel } from '../services/chat/MainChatStreamViewModel';
+import { MainChatRunService } from '../services/chat/MainChatRunService';
 import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
@@ -543,6 +544,7 @@ struct Index {
   private calendarConsentPending: boolean = false;
   private startupServicesReady: boolean = false;
   private agentRunService: AgentRunService = new AgentRunService();
+  private mainChatRunService: MainChatRunService = new MainChatRunService(this.agentRunService);
 
   @StorageProp('appForegroundEpoch') @Watch('maybeShowCalendarConsent')
   private appForegroundEpoch: number = 0;
@@ -3623,7 +3625,6 @@ struct Index {
         new Date().getTime()));
       assistantMessageCreated = true;
       this.appendCloudLog(`ReAct 云端聊天开始，Think：${enableThinking ? '开启' : '关闭'}，任务：${task}`);
-      let runtimeTools: ChatToolRuntimeAdapter[] = [];
       let registeredTools = this.chatToolRegistry.listTools();
       let toolContext: ChatToolExecutionContext = {
         filesDir: this.filesDir,
@@ -3631,27 +3632,15 @@ struct Index {
         userMessage: task,
         imageDataUrls: this.pendingChatImageDataUrls.slice()
       };
-      for (let i = 0; i < registeredTools.length; i++) {
-        runtimeTools.push(new ChatToolRuntimeAdapter(registeredTools[i], toolContext));
-      }
       let scope = this.mainAgentScopeFactory.create({
         agentId: 'main', userId: 'local-user', sessionId: chatSessionId,
         runId: 'main-' + new Date().getTime().toString()
       });
-      // Main chat uses the same module contract as every domain Agent. The
-      // page supplies request-scoped tools and model settings at the boundary.
-      let mainModule = new MainAgentModule();
-      let runtimeSpec = mainModule.createRuntimeSpec(scope, this.getCloudConfig().plannerModel, runtimeTools, true);
-      let orchestrator = new ChatOrchestrator(this.agentRunService);
-      let result = await orchestrator.run({
-        modelClient: this.cloudClient,
-        config: this.getCloudConfig(),
-        messages: cloudMessagesToRuntime(contextMessages),
-        requestText: task,
-        scope: scope,
-        imageDataUrls: this.pendingChatImageDataUrls,
-        fileStore: new DataManagerFileStoreAdapter(this.agentStorage, this.filesDir),
-        spec: runtimeSpec,
+      let result = await this.mainChatRunService.run({
+        client: this.cloudClient, config: this.getCloudConfig(), storage: this.agentStorage,
+        filesDir: this.filesDir, scope: scope, messages: cloudMessagesToRuntime(contextMessages),
+        requestText: task, imageDataUrls: this.pendingChatImageDataUrls,
+        tools: registeredTools, toolContext: toolContext,
         onPluginError: (message: string): void => {
           this.appendCloudLog('主 Agent Plugin 错误：' + message);
         },
