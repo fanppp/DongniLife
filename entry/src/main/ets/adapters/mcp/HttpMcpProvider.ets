@@ -1,10 +1,10 @@
 import { http } from '@kit.NetworkKit';
 import { JSON as ArkJSON } from '@kit.ArkTS';
 import { AppRequests } from '../../../utils/AppRequests';
-import { AgentScope } from '../../runtime/AgentScope';
-import { CancellationToken } from '../../runtime/CancellationToken';
-import { RuntimeTool, RuntimeToolResult } from '../../runtime/AgentRuntimeTypes';
-import { McpProvider, McpServerDescriptor } from './McpProvider';
+import { AgentScope } from '../../agent-core/runtime/AgentScope';
+import { CancellationToken } from '../../agent-core/runtime/CancellationToken';
+import { RuntimeTool, RuntimeToolResult } from '../../agent-core/runtime/AgentRuntimeTypes';
+import { McpProvider, McpServerDescriptor } from '../../agent-core/plugins/mcp/McpProvider';
 
 export interface HttpMcpProviderConfig {
   endpoint: string;

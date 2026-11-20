@@ -7,6 +7,7 @@ import { RuntimeObservability } from '../../agent-core/observability/RuntimeObse
 import { CloudModelPortAdapter, NoopSessionRuntimeAdapter } from '../../harness/AgentRuntimeAdapters';
 import { CloudModelClient, CloudModelConfig } from '../../utils/CloudModelClient';
 import { FileStorePort } from '../../agent-core/ports/AgentPorts';
+import { AgentSession } from '../../agent-core/session/AgentSession';
 
 export interface ChatOrchestratorEvent {
   kind: string;
@@ -38,7 +39,10 @@ export class ChatOrchestrator {
     let observability = new RuntimeObservability(options.fileStore, 'observability');
     let runtime = new AgentRuntime({
       model: new CloudModelPortAdapter(options.modelClient, (): CloudModelConfig => options.config),
-      session: new NoopSessionRuntimeAdapter(),
+      session: new AgentSession(new NoopSessionRuntimeAdapter(), {
+        agentId: options.scope.agentId, userId: options.scope.userId,
+        namespace: options.scope.sessionNamespace, sessionId: options.scope.runId, schemaVersion: 1
+      }),
       pluginHost: new PluginHost([], {
         onPluginError: (_plugin, _phase, error): void => {
           if (options.onPluginError !== undefined) options.onPluginError(error.message);

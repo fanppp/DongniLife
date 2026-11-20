@@ -8,15 +8,9 @@ import { RetryPolicy } from '../orchestration/RetryPolicy';
 import { RunRecorder } from '../observability/RunRecorder';
 import { McpToolCatalog } from '../plugins/mcp/McpProvider';
 import { CircuitBreaker } from '../orchestration/CircuitBreaker';
+import { AgentSessionMessage, AgentSessionStore } from '../session/AgentSessionTypes';
 
-export interface RuntimeMessage {
-  role: string;
-  content: string;
-  imageDataUrls?: string[];
-  imagePaths?: string[];
-  toolCalls?: ModelToolCall[];
-  toolCallId?: string;
-}
+export type RuntimeMessage = AgentSessionMessage;
 
 export interface RuntimeTool {
   definition: ModelToolDefinition;
@@ -38,11 +32,7 @@ export interface RuntimeToolResult {
   terminal: boolean;
 }
 
-export interface RuntimeSessionPort {
-  load(): Promise<RuntimeMessage[]>;
-  append(message: RuntimeMessage): Promise<void>;
-  replace(messages: RuntimeMessage[]): Promise<void>;
-}
+export type RuntimeSessionPort = AgentSessionStore;
 
 export interface AgentRuntimeSpec {
   systemPrompt: string;

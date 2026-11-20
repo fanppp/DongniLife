@@ -11,6 +11,7 @@ import { SubAgentSessionStore } from './SubAgentSessionStore';
 import { AuditEventSubscriber } from './AuditEventSubscriber';
 import { AuditWriter, SandboxAuditWriter } from './AuditWriter';
 import { AgentRuntime } from '../agent-core/runtime/AgentRuntime';
+import { AgentSession } from '../agent-core/session/AgentSession';
 import { RuntimeObservability } from '../agent-core/observability/RuntimeObservability';
 import { SandboxFileStoreAdapter } from './SandboxFileStoreAdapter';
 import { AgentRuntimeSpec, RuntimeTool } from '../agent-core/runtime/AgentRuntimeTypes';
@@ -119,7 +120,10 @@ export function createSubAgentHarness(subSpec: SubAgentSpec, storage: DataManage
   let runtimeObservability = new RuntimeObservability(new SandboxFileStoreAdapter(sandbox), 'observability');
   let runtime = new AgentRuntime({
     model: new CloudModelPortAdapter(depsBase.modelPort, depsBase.configProvider),
-    session: new AgentSessionRuntimeAdapter(sessionStore),
+    session: new AgentSession(new AgentSessionRuntimeAdapter(sessionStore), {
+      agentId: subSpec.id, userId: 'local-user', namespace: sandbox.root,
+      sessionId: 'main', schemaVersion: 1
+    }),
     pluginHost: new PluginHost([], {
       onPluginError: (plugin, phase, error): void => {
         AppLogger.error('AgentRuntime', subSpec.id + ' plugin=' + plugin.id +
