@@ -162,6 +162,7 @@ import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/Agen
 import { HealthAgentModule } from '../agents/health/HealthAgentModule';
 import { TravelAgentModule } from '../agents/travel/TravelAgentModule';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
+import { PersonalMemoryAgentModule } from '../agents/personal-memory/PersonalMemoryAgentModule';
 import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
 import { AgentTargetRegistry } from '../harness/AgentTargetRegistry';
 import { createAgentModuleHarness, AgentHarnessBundle } from '../harness/AgentHarnessFactory';
@@ -1775,12 +1776,14 @@ struct Index {
     let registry = new AgentDirectory(this.agentStorage);
     registry.register(new HealthAgentModule().manifest);
     registry.register(new TravelAgentModule().manifest);
+    registry.register(new PersonalMemoryAgentModule().manifest);
     this.agentDirectory = registry;
 
     // 统一模块元数据和 UI 能力；Runtime 迁移完成前仍由兼容 harness 执行。
     this.agentModuleRegistry.register(new MainAgentModule());
     this.agentModuleRegistry.register(new HealthAgentModule());
     this.agentModuleRegistry.register(new TravelAgentModule());
+    this.agentModuleRegistry.register(new PersonalMemoryAgentModule());
 
     // 执行层：每个子 Agent 一个常驻 harness 实例（会话/记忆/权限沙箱隔离）。
     let depsBase: AgentDeps = {
