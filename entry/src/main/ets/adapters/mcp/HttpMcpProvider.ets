@@ -143,11 +143,12 @@ export class HttpMcpProvider implements McpProvider {
     return parsed;
   }
 
-  private headerValue(headers: Record<string, string>, name: string): string {
+  private headerValue(headers: Object, name: string): string {
     let expected = name.toLowerCase();
-    let keys = Object.keys(headers);
+    let typedHeaders = headers as Record<string, string>;
+    let keys = Object.keys(typedHeaders);
     for (let i = 0; i < keys.length; i++) {
-      if (keys[i].toLowerCase() === expected) return headers[keys[i]];
+      if (keys[i].toLowerCase() === expected) return typedHeaders[keys[i]];
     }
     return '';
   }
