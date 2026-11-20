@@ -5,7 +5,6 @@ import { ModelStreamActivityPanel } from '../components/ModelStreamActivityPanel
 import { CalendarMemoryService } from '../utils/calendar/CalendarMemoryService';
 import { CalendarMemoryStore } from '../utils/calendar/CalendarMemoryStore';
 import { MailStore } from '../utils/mail/MailStore';
-import { MailService } from '../utils/mail/MailService';
 import { StartupSourceSync, StartupSourceSelection, StartupSourceActions, StartupSyncProgress,
   STARTUP_SOURCE_SYNC_ENABLED_KEY } from '../utils/StartupSourceSync';
 import { notificationManager } from '@kit.NotificationKit';
