@@ -16,7 +16,7 @@
 
 | # | 上轮意见 | 本版回应 |
 |---|---|---|
-| A | 图片 adopt 机制未闭环（谁归档 URI、何时写 imagePaths）；deepThinking 快照/节流持久化归属/会话校验时机/取消错误时定时器清理未定义 | §4.4 重写：prompt 入参改 `AgentImageAttachments{uris?, dataUrls?}`，adopt 收进 adapter（sessionStore.adoptImages 端口，主实现=ChatSessionStorage.adoptImageForSession，子实现=沙箱 assets/ 复制）；§4.1a 补步 0'（deepThinking 快照）、步 1'（会话存在性校验在占位前）、步 5/7/8/9 补节流持久化归属与定时器清理 |
+| A | 图片 adopt 机制未闭环（谁归档 URI、何时写 imagePaths）；deepThinking 快照/节流持久化归属/会话校验时机/取消错误时定时器清理未定义 | §4.4 重写：prompt 入参改 `AgentImageAttachments{uris?, dataUrls?}`，adopt 收进 adapter（sessionStore.adoptImages 端口，主实现=ChatSessionStorage.adoptImageForSession，扩展实现=沙箱 assets/ 复制）；§4.1a 补步 0'（deepThinking 快照）、步 1'（会话存在性校验在占位前）、步 5/7/8/9 补节流持久化归属与定时器清理 |
 | C | P1 双路径审计可能双写，缺唯一 owner 不变量 | §4.6 新增审计 owner 不变量：一次 run 恰好一个审计写入方（adapter 路径=adapter 审计订阅者；Runner 仅评测路径且 eval runId 前缀天然隔离）；P1 验收加"每 run 恰好一份 running→一份终态审计文件"断言 |
 | E | 只读目录模拟写失败在鸿蒙沙箱不可操作 | §4.6 改可注入 `AuditWriter` 接口：P1 用 fake writer 在 start/append/finish/fail 指定阶段返回失败，断言 run 完成+isPersisted=false+仅 error 日志；真机只做真实 filesDir 烟测 |
 | B | contentPreview 字段来源 | §4.2a 写明：contentPreview = content 截断（≤512 字符，复用 AgentAudit.contentPreview 现函数），不新增字段 |
@@ -64,7 +64,7 @@ pi 的核心（读自 `packages/agent/src/types.ts` / `agent.ts`，2026-11）：
 | transcript | 消息数组即会话，自定义消息经 convertToLlm 转换 | 复用 `ChatMessage`（kind=chat/task_trace/context_notice/voice）；现有 buildCloudContextMessages* 即 convertToLlm |
 | session 持久化 | coding-agent 层 JSONL 落盘 | 复用 `ChatSessionStorage`（JSON 落盘），按 agent 命名空间隔离 |
 | transformContext hook | 请求前裁剪/压缩 | 现有压缩管线（ChatContextBudget + Index summary 逻辑）搬进 AgentContextComposer |
-| before/afterToolCall hooks | 拦截、审计、改写 | 子 Agent 审计改事件订阅者（§4.2/§4.6） |
+| before/afterToolCall hooks | 拦截、审计、改写 | 扩展 Agent 审计改事件订阅者（§4.2/§4.6） |
 | systemPrompt 动态组装 | transcript 头部 system message | 每轮实时拼（画像/路由块），收进 spec.systemPromptProvider |
 | 工具 | AgentTool：schema/execute/terminate | 现有 `ChatTool` 已同构，不重造 |
 | steering/followUp 队列 | 运行中注入 | **本期不做**，接口预留 |
