@@ -5,7 +5,8 @@ import { ChatTool, ChatToolExecutionContext } from '../../utils/ChatToolRegistry
 import { ChatOrchestrator, ChatOrchestratorEvent } from '../../pages/chat/ChatOrchestrator';
 import { AgentRunService } from '../agent/AgentRunService';
 import { MainAgentModule } from '../../agents/main/MainAgentModule';
-import { ChatToolRuntimeAdapter, DataManagerFileStoreAdapter } from '../../adapters/agent/AgentRuntimeAdapters';
+import { ChatToolRuntimeAdapter } from '../../adapters/agent/AgentRuntimeAdapters';
+import { DataManagerFileStoreAdapter } from '../../adapters/agent/DataManagerFileStoreAdapter';
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 import { RuntimeMessage } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { FileStorePort } from '../../agent-core/ports/AgentPorts';
@@ -39,8 +40,8 @@ export class MainChatRunService {
     let module = new MainAgentModule();
     let spec: AgentRuntimeSpec = module.createRuntimeSpec(options.scope, options.config.plannerModel,
       runtimeTools, true);
-    let fileStore = options.fileStore === undefined ?
-      new DataManagerFileStoreAdapter(options.storage, options.filesDir) : options.fileStore;
+    let fileStore: FileStorePort = new DataManagerFileStoreAdapter(options.storage, options.filesDir);
+    if (options.fileStore !== undefined) fileStore = options.fileStore;
     return this.orchestrator.run({ modelClient: options.client, config: options.config,
       messages: options.messages, requestText: options.requestText, scope: options.scope,
       imageDataUrls: options.imageDataUrls, fileStore: fileStore, spec: spec,
