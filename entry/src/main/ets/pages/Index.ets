@@ -158,6 +158,7 @@ import { MainChatStreamPersistenceService } from '../services/chat/MainChatStrea
 import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
 import { MainDataManagerService } from '../services/data/MainDataManagerService';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
+import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import {
   AgentChatTurn,
@@ -553,6 +554,9 @@ struct Index {
   private mainAgentScopeFactory: AgentScopeFactory = new AgentScopeFactory();
   private chatVoiceOrchestrator: ChatVoiceOrchestrator | null = null;
   private readonly mainVoiceService: MainVoiceService = new MainVoiceService();
+  private avatarService(): MainAvatarService | null {
+    return this.dataManagerFacade === null ? null : new MainAvatarService(this.dataManagerFacade);
+  }
   @State cloudStreamDisplaySnapshot: ChatStreamDisplaySnapshot = createEmptyChatStreamDisplaySnapshot();
   private cloudStreamDisplayVersion: number = 0;
   @State profileShareStreamDisplaySnapshot: ChatStreamDisplaySnapshot = createEmptyChatStreamDisplaySnapshot();
@@ -1578,7 +1582,9 @@ struct Index {
       dataManagerWarn('saveHomeAvatarReferencePhoto skipped: facade is null');
       throw new Error('数据管理服务未就绪');
     }
-    let avatar = await this.dataManagerFacade.saveAvatarReferencePhoto(sourceImage);
+    let service = this.avatarService();
+    if (service === null) throw new Error('数据管理服务未就绪');
+    let avatar = await service.saveReferencePhoto(sourceImage);
     this.mergeHomeAvatarView(avatar);
     dataManagerInfo('saveHomeAvatarReferencePhoto success');
     return avatar.avatarReferencePhotoUri;
@@ -1609,9 +1615,9 @@ struct Index {
     dataManagerInfo(`generateHomeAvatar start: mode=${mode}, baseUrl=${config.imageBaseUrl}, model=${config.textToImageModel}`);
     try {
       let providerSourceImage = await this.avatarProviderSourceImage(mode, sourceImage);
-      let request: AvatarGenerateRequest =
-        this.dataManagerFacade.buildAvatarGenerateRequest(mode, providerSourceImage, new Date().toISOString(), sourceImage);
-      let avatar = await this.dataManagerFacade.generateAvatar(config, request);
+      let service = this.avatarService();
+      if (service === null) throw new Error('数据管理服务未就绪');
+      let avatar = await service.generate(mode, sourceImage, providerSourceImage, config);
       this.mergeHomeAvatarView(avatar);
       this.reloadDataManagerViewModels();
       showToastSafely('数字分身已生成', 1500);
