@@ -8,7 +8,8 @@ export interface ProfileShareAnalysisConfig {
 
 export class ProfileShareAnalysisService {
   private readonly client: CloudModelClient;
-  constructor(client: CloudModelClient) { this.client = client; }
+  constructor(client?: CloudModelClient) { this.client = client === undefined ? new CloudModelClient() : client; }
+  cancel(): void { this.client.cancelActiveRequests(); }
 
   async analyze(localProfile: string, remoteProfile: string, config: ProfileShareAnalysisConfig,
     onContentDelta: (delta: string) => void): Promise<string> {

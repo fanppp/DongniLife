@@ -551,9 +551,8 @@ struct Index {
   @StorageProp(COLLECTION_REMINDER_REQUEST_KEY) @Watch('openCollectionReminderTask')
   private collectionReminderRequest: string = '';
   private cloudClient: CloudModelClient = new CloudModelClient();
-  private profileShareCloudClient: CloudModelClient = new CloudModelClient();
   private readonly profileShareAnalysisService: ProfileShareAnalysisService =
-    new ProfileShareAnalysisService(this.profileShareCloudClient);
+    new ProfileShareAnalysisService();
   private readonly profileShareTextService: ProfileShareTextService = new ProfileShareTextService();
   private readonly profileShareContextService: ProfileShareContextService = new ProfileShareContextService();
   private profileShareStreamService: ProfileShareStreamService | null = null;
@@ -3143,7 +3142,7 @@ struct Index {
 
   private async handleProfileShareReceived(event: ProfileShareReceivedEvent): Promise<void> {
     let analysisGeneration = ++this.profileShareAnalysisGeneration;
-    this.profileShareCloudClient.cancelActiveRequests();
+    this.profileShareAnalysisService.cancel();
     this.resetProfileShareStreamDisplay();
     this.currentTab = MainTabIndex.Chat;
     let profileSession = this.createProfileShareCloudSession(event);
