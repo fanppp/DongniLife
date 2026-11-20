@@ -42,4 +42,19 @@ export class MainSourceSyncService {
       return { ok: false, error };
     }
   }
+
+  async executeCalendarRead(context: common.Context, filesDir: string,
+    onProgress: (progress: DataManagerProgress) => void): Promise<SourceSyncResult> {
+    let scheduler = new StartupSourceSync(filesDir);
+    scheduler.markAttempted('calendar');
+    try {
+      await this.refreshCalendar(context, onProgress);
+      new StartupSourceSync(filesDir).markSynced('calendar');
+      return { ok: true, error: '' };
+    } catch (e) {
+      let error = (e as Error).message;
+      scheduler.markFailed('calendar');
+      return { ok: false, error };
+    }
+  }
 }

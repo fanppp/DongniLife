@@ -2504,19 +2504,16 @@ struct Index {
     if (this.dataManagerFacade === null) { throw new Error('日历服务正在初始化，请稍后重试'); }
     if (!this.beginMemoryOperation('calendar', readCalendar ? '读取日历' : '分析日历',
       readCalendar ? '正在读取已授权的日历安排' : '正在检查日历记忆变化')) { throw new Error('正在处理其他数据，请稍候'); }
-    let scheduler = new StartupSourceSync(this.filesDir);
     try {
-      if (readCalendar) { scheduler.markAttempted('calendar'); }
       if (readCalendar) {
-        await this.mainSourceSyncService.refreshCalendar(getContext(this) as common.Context,
+        let result = await this.mainSourceSyncService.executeCalendarRead(getContext(this) as common.Context, this.filesDir,
           (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
+        if (!result.ok) { throw new Error(result.error); }
       }
       await this.dataManagerFacade.refreshSourceMemory(this.getDataManagerModelConfig(), false, true,
         (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
-      if (readCalendar) { scheduler.markSynced('calendar'); }
       this.dataManagerProgressStage = '日历分析完成'; this.dataManagerProgressPercent = 100;
     } catch (e) {
-      if (readCalendar) { scheduler.markFailed('calendar'); }
       this.dataManagerSyncFailed = true; this.dataManagerProgressStage = '日历分析未完成';
       this.dataManagerProgressMessage = (e as Error).message;
       throw new Error(this.dataManagerProgressMessage);
