@@ -2828,7 +2828,7 @@ struct Index {
   }
 
   private refreshModelActivities(): void {
-    this.memoryModelActivities = this.dataManagerFacade === null ? [] : this.dataManagerFacade.modelActivities(this.memoryProgressStartedAt);
+    this.memoryModelActivities = this.mainDataManagerService.modelActivities(this.memoryProgressStartedAt);
   }
 
   private stopMemoryProgressTimer(): void {

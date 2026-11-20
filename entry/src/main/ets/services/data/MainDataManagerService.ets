@@ -1,5 +1,6 @@
 import { DataManagerFacade } from '../../datamanager/DataManagerFacade';
 import { DataManagerModelConfig, DataManagerProgress, QueryOptions, QueryResult, RefreshSummary } from '../../datamanager/DataManagerTypes';
+import { ModelStreamActivity } from '../../datamanager/ModelStreamActivity';
 import { createQueryEventsTool } from '../../datamanager/DataManagerQueryEventsTool';
 import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
 
@@ -32,5 +33,9 @@ export class MainDataManagerService {
     onProgress: (progress: DataManagerProgress) => void): Promise<void> {
     if (this.facade === null) throw new Error('DataManager is not initialized.');
     await this.facade.refreshSourceMemory(config, includeChat, includeCalendar, onProgress);
+  }
+
+  modelActivities(startedAt: number): ModelStreamActivity[] {
+    return this.facade === null ? [] : this.facade.modelActivities(startedAt);
   }
 }
