@@ -8,6 +8,8 @@ import { CloudModelPortAdapter, NoopSessionRuntimeAdapter } from '../../harness/
 import { CloudModelClient, CloudModelConfig } from '../../utils/CloudModelClient';
 import { FileStorePort } from '../../agent-core/ports/AgentPorts';
 import { AgentSession } from '../../agent-core/session/AgentSession';
+import { HttpMcpProvider } from '../../adapters/mcp/HttpMcpProvider';
+import { McpToolCatalog } from '../../agent-core/plugins/mcp/McpProvider';
 
 export interface ChatOrchestratorEvent {
   kind: string;
@@ -37,6 +39,15 @@ export class ChatOrchestrator {
 
   async run(options: ChatOrchestratorRunOptions): Promise<AgentRunResult> {
     let observability = new RuntimeObservability(options.fileStore, 'observability');
+    let mcpCatalog: McpToolCatalog | undefined = undefined;
+    let mcpEndpoint = options.config.mcpBaseUrl === undefined ? '' : options.config.mcpBaseUrl.trim();
+    if (mcpEndpoint.length > 0) {
+      mcpCatalog = new McpToolCatalog([new HttpMcpProvider({
+        endpoint: mcpEndpoint,
+        apiKey: options.config.mcpApiKey === undefined ? '' : options.config.mcpApiKey,
+        id: 'configured-http', version: '1.0.0'
+      })]);
+    }
     let runtime = new AgentRuntime({
       model: new CloudModelPortAdapter(options.modelClient, (): CloudModelConfig => options.config),
       session: new AgentSession(new NoopSessionRuntimeAdapter(), {
@@ -49,6 +60,7 @@ export class ChatOrchestrator {
         }
       }),
       eventSinks: observability.sinks(),
+      mcpCatalog: mcpCatalog,
       emit: (event): void => {
         let mappedEvent: ChatOrchestratorEvent = { kind: event.kind, content: event.content,
           toolName: event.toolName, argumentsText: event.argumentsText };

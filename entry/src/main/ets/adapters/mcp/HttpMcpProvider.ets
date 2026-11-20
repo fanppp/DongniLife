@@ -1,6 +1,6 @@
 import { http } from '@kit.NetworkKit';
 import { JSON as ArkJSON } from '@kit.ArkTS';
-import { AppRequests } from '../../../utils/AppRequests';
+import { AppRequests } from '../../utils/AppRequests';
 import { AgentScope } from '../../agent-core/runtime/AgentScope';
 import { CancellationToken } from '../../agent-core/runtime/CancellationToken';
 import { RuntimeTool, RuntimeToolResult } from '../../agent-core/runtime/AgentRuntimeTypes';
@@ -25,6 +25,13 @@ interface McpToolPayload {
   inputSchema?: Object;
 }
 
+interface McpToolDefinitionPayload { name: string; description: string; parameters: Object; }
+interface McpCallParams { name: string; arguments: Object; }
+interface McpClientInfo { name: string; version: string; }
+interface McpInitializeParams { protocolVersion: string; capabilities: Object; clientInfo: McpClientInfo; }
+interface McpRpcRequest { jsonrpc: string; id: number; method: string; params: Object; }
+interface McpEmptyParams {}
+
 export class HttpMcpProvider implements McpProvider {
   readonly descriptor: McpServerDescriptor;
   private endpoint: string;
@@ -45,7 +52,7 @@ export class HttpMcpProvider implements McpProvider {
 
   async listTools(scope: AgentScope): Promise<RuntimeTool[]> {
     await this.initialize(scope);
-    let response = await this.request('tools/list', {}, scope);
+    let response = await this.request('tools/list', {} as McpEmptyParams, scope);
     let result = response.result as Record<string, Object>;
     let rawTools = result['tools'] as McpToolPayload[];
     if (rawTools === undefined) throw new Error('MCP tools/list returned no tools array.');
@@ -56,14 +63,17 @@ export class HttpMcpProvider implements McpProvider {
 
   private toRuntimeTool(tool: McpToolPayload, scope: AgentScope): RuntimeTool {
     if (tool.name === undefined || tool.name.trim().length === 0) throw new Error('MCP tool name is required.');
+    let definition: McpToolDefinitionPayload = { name: tool.name,
+      description: tool.description === undefined ? '' : tool.description,
+      parameters: tool.inputSchema === undefined ? {} as McpEmptyParams : tool.inputSchema };
     return {
-      definition: { name: tool.name, description: tool.description === undefined ? '' : tool.description,
-        parameters: tool.inputSchema === undefined ? {} : tool.inputSchema },
+      definition: definition,
       execute: async (_callId: string, argumentsText: string, token: CancellationToken): Promise<RuntimeToolResult> => {
         token.throwIfCancelled();
-        let argumentsObject: Object = {};
+        let argumentsObject: Object = {} as McpEmptyParams;
         if (argumentsText.trim().length > 0) argumentsObject = JSON.parse(argumentsText) as Object;
-        let response = await this.request('tools/call', { name: tool.name, arguments: argumentsObject }, scope);
+        let callParams: McpCallParams = { name: tool.name, arguments: argumentsObject };
+        let response = await this.request('tools/call', callParams, scope);
         token.throwIfCancelled();
         let result = response.result as Record<string, Object>;
         let content = result['content'] === undefined ? JSON.stringify(result) : JSON.stringify(result['content']);
@@ -75,20 +85,21 @@ export class HttpMcpProvider implements McpProvider {
 
   private async initialize(scope: AgentScope): Promise<void> {
     if (this.sessionId.length > 0) return;
-    let response = await this.request('initialize', {
+    let initParams: McpInitializeParams = {
       protocolVersion: this.protocolVersion,
-      capabilities: {},
+      capabilities: {} as McpEmptyParams,
       clientInfo: { name: 'DongniLife', version: '1.0.0' }
-    }, scope);
+    };
+    let response = await this.request('initialize', initParams, scope);
     let result = response.result as Record<string, Object>;
     let negotiated = result['protocolVersion'] as string;
     if (negotiated !== undefined && negotiated.length > 0) this.protocolVersion = negotiated;
-    await this.request('notifications/initialized', {}, scope);
+    await this.request('notifications/initialized', {} as McpEmptyParams, scope);
   }
 
   private async request(method: string, params: Object, _scope: AgentScope): Promise<McpJsonRpcResponse> {
     let requestId = this.nextId++;
-    let body = { jsonrpc: '2.0', id: requestId, method: method, params: params };
+    let body: McpRpcRequest = { jsonrpc: '2.0', id: requestId, method: method, params: params };
     let headers: Record<string, string> = { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream',
       'MCP-Protocol-Version': this.protocolVersion };
     if (this.apiKey.length > 0) headers['Authorization'] = 'Bearer ' + this.apiKey;

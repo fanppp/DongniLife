@@ -21,6 +21,8 @@ import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
 import { AgentModule } from '../agent-core/module/AgentModule';
 import { CloudModelPortAdapter, ChatToolRuntimeAdapter, AgentSessionRuntimeAdapter } from './AgentRuntimeAdapters';
 import { AgentMemoryPluginAdapter } from './AgentMemoryPluginAdapter';
+import { HttpMcpProvider } from '../adapters/mcp/HttpMcpProvider';
+import { McpToolCatalog } from '../agent-core/plugins/mcp/McpProvider';
 import { SandboxCheckpointStore } from './SandboxCheckpointStore';
 import {
   AgentDeps,
@@ -168,6 +170,16 @@ export function createAgentHarness(subSpec: DomainAgentSpec, storage: DataManage
     plugins: [new MemoryPlugin('memory:' + subSpec.id, new AgentMemoryPluginAdapter(memory))]
   };
   let runtimeObservability = new RuntimeObservability(new SandboxFileStoreAdapter(sandbox), 'observability');
+  let configuredMcp: McpToolCatalog | undefined = undefined;
+  let runtimeConfig = depsBase.configProvider();
+  let mcpEndpoint = runtimeConfig.mcpBaseUrl === undefined ? '' : runtimeConfig.mcpBaseUrl.trim();
+  if (mcpEndpoint.length > 0) {
+    configuredMcp = new McpToolCatalog([new HttpMcpProvider({
+      endpoint: mcpEndpoint,
+      apiKey: runtimeConfig.mcpApiKey === undefined ? '' : runtimeConfig.mcpApiKey,
+      id: 'configured-http', version: '1.0.0'
+    })]);
+  }
   let runtime = new AgentRuntime({
     model: new CloudModelPortAdapter(depsBase.modelPort, depsBase.configProvider),
     session: new AgentSession(new AgentSessionRuntimeAdapter(sessionStore), {
@@ -181,6 +193,7 @@ export function createAgentHarness(subSpec: DomainAgentSpec, storage: DataManage
       }
     }),
     checkpointStore: new SandboxCheckpointStore(sandbox),
+    mcpCatalog: configuredMcp,
     eventSinks: runtimeObservability.sinks(),
     emit: (event): void => {
       AppLogger.info('AgentRuntime', subSpec.id + ' event=' + event.kind +
