@@ -2,7 +2,6 @@ import { AppTheme } from '../utils/AppTheme';
 import { SyncMetrics } from '../datamanager/SyncMetrics';
 import { ModelStreamActivity } from '../datamanager/ModelStreamActivity';
 import { ModelStreamActivityPanel } from '../components/ModelStreamActivityPanel';
-import { CalendarMemoryService } from '../utils/calendar/CalendarMemoryService';
 import { CalendarMemoryStore } from '../utils/calendar/CalendarMemoryStore';
 import { MailStore } from '../utils/mail/MailStore';
 import { StartupSourceSync, StartupSourceSelection, StartupSourceActions, StartupSyncProgress,
