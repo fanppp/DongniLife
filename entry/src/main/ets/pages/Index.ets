@@ -159,6 +159,7 @@ import { AgentWorkspaceService } from '../services/agent/AgentWorkspaceService';
 import { MainChatPromptService } from '../services/chat/MainChatPromptService';
 import { MainChatStreamViewModel } from '../services/chat/MainChatStreamViewModel';
 import { MainChatRunService } from '../services/chat/MainChatRunService';
+import { MainChatRunStateService } from '../services/chat/MainChatRunStateService';
 import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
@@ -471,7 +472,6 @@ struct Index {
   private cloudTaskSessionId: string = '';
   @State cloudAutoConfirm: boolean = true;
   @State @Watch('onChatAppearanceChanged') cloudThinking: boolean = false;
-  @State cloudChatCancelRequested: boolean = false;
   @State voiceStatus: VoiceInteractionStatus = 'idle';
   @State voicePartialTranscript: string = '';
   @State voiceActiveMessageId: string = '';
@@ -545,6 +545,7 @@ struct Index {
   private startupServicesReady: boolean = false;
   private agentRunService: AgentRunService = new AgentRunService();
   private mainChatRunService: MainChatRunService = new MainChatRunService(this.agentRunService);
+  private mainChatRunState: MainChatRunStateService = new MainChatRunStateService();
 
   @StorageProp('appForegroundEpoch') @Watch('maybeShowCalendarConsent')
   private appForegroundEpoch: number = 0;
@@ -2199,7 +2200,7 @@ struct Index {
         return summary;
       }
     } catch (e) {
-      if (this.cloudChatCancelRequested) {
+      if (this.mainChatRunState.cancelRequested) {
         throw e as Error;
       }
       AppLogger.warnCause('CloudAgent', 'chat context summary request failed, fallback to local summary', e as Error);
@@ -3530,10 +3531,9 @@ struct Index {
   // A result synchronized after a restart also becomes visible to the next
   // Agent turn. Do not automatically rerun the original user instruction.
   cancelCurrentCloudChat(): void {
-    if (!this.cloudThinking) {
+    if (!this.mainChatRunState.requestCancel()) {
       return;
     }
-    this.cloudChatCancelRequested = true;
     this.cloudClient.cancelActiveRequests();
     this.appendCloudLog('ReAct 云端聊天取消：已中断当前 HTTP 请求。');
   }
@@ -3547,7 +3547,7 @@ struct Index {
       return;
     }
     let pendingImageUris = this.cloudPendingChatImageUris;
-    if (!chatCanSendMessageWithImages(this.cloudUserInput, pendingImageUris) || this.cloudThinking) {
+    if (!chatCanSendMessageWithImages(this.cloudUserInput, pendingImageUris) || !this.mainChatRunState.begin()) {
       return;
     }
     let activeSession = this.ensureActiveChatSession();
@@ -3559,7 +3559,6 @@ struct Index {
     this.cloudUserInput = chatInputAfterAcceptedSend(this.cloudUserInput, true);
     this.cloudPendingChatImageUris = [];
     this.cloudThinking = true;
-    this.cloudChatCancelRequested = false;
     let chatSessionId = activeSession.id;
     let contextComposer = new ChatContextComposer({
       settings: this.currentChatContextBudgetSettings(),
@@ -3618,7 +3617,7 @@ struct Index {
         }
       }
       let contextMessages = await this.attachCurrentImagesToCloudContext(baseContextMessages, userMessage);
-      if (this.cloudChatCancelRequested) {
+      if (this.mainChatRunState.cancelRequested) {
         throw new Error('已取消本次回复。');
       }
       this.appendChatMessageToExactSession(chatSessionId, createChatMessage(assistantMessageId, 'assistant', CHAT_MESSAGE_KIND_CHAT, '',
@@ -3664,7 +3663,7 @@ struct Index {
       this.appendCloudLog(`ReAct 云端聊天返回：\n${response}${finishReasonLog}`);
     } catch (e) {
       let err = e as Error;
-      if (this.cloudChatCancelRequested) {
+      if (this.mainChatRunState.cancelRequested) {
         if (assistantMessageCreated) {
           this.finishCloudStreamMessageUpdate(chatSessionId, assistantMessageId,
             this.cancelledCloudChatContent(currentStreamRenderContent()), toolTraceLines);
@@ -3689,7 +3688,7 @@ struct Index {
       pageViewModel.endRun();
       this.clearCloudStreamPendingPersistence();
       this.cloudThinking = false;
-      this.cloudChatCancelRequested = false;
+      this.mainChatRunState.finish();
     }
   }
 
