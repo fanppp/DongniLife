@@ -19,7 +19,7 @@
 | A | 图片 adopt 机制未闭环（谁归档 URI、何时写 imagePaths）；deepThinking 快照/节流持久化归属/会话校验时机/取消错误时定时器清理未定义 | §4.4 重写：prompt 入参改 `AgentImageAttachments{uris?, dataUrls?}`，adopt 收进 harness（sessionStore.adoptImages 端口，主实现=ChatSessionStorage.adoptImageForSession，子实现=沙箱 assets/ 复制）；§4.1a 补步 0'（deepThinking 快照）、步 1'（会话存在性校验在占位前）、步 5/7/8/9 补节流持久化归属与定时器清理 |
 | C | P1 双路径审计可能双写，缺唯一 owner 不变量 | §4.6 新增审计 owner 不变量：一次 run 恰好一个审计写入方（adapter 路径=harness 审计订阅者；Runner 仅评测路径且 eval runId 前缀天然隔离）；P1 验收加"每 run 恰好一份 running→一份终态审计文件"断言 |
 | E | 只读目录模拟写失败在鸿蒙沙箱不可操作 | §4.6 改可注入 `AuditWriter` 接口：P1 用 fake writer 在 start/append/finish/fail 指定阶段返回失败，断言 run 完成+isPersisted=false+仅 error 日志；真机只做真实 filesDir 烟测 |
-| B | contentPreview 字段来源 | §4.2a 写明：contentPreview = content 截断（≤512 字符，复用 SubAgentAudit.contentPreview 现函数），不新增字段 |
+| B | contentPreview 字段来源 | §4.2a 写明：contentPreview = content 截断（≤512 字符，复用 AgentAudit.contentPreview 现函数），不新增字段 |
 | D | ScriptedModelPort 流式/非流式一致性 | §4.7 补约束：同一脚本同时实现 chatCompletion 与 chatCompletionStream（按 delta 切片回调），验收断言两条路径最终 content/finishReason/toolCalls 完全一致 |
 
 ## 修订对照表（v0.1 → v0.2，对 codex 第 1 轮 7 条最小清单）
@@ -30,7 +30,7 @@
 | 2 | 事件类型覆盖不足，无法替代 onTrace 反解析+三段式审计；ArkTS 判别联合有编译风险；订阅者异常未隔离 | §4.2 重写：具名 interface + `kind: string` 公共字段 + 显式 switch（不用 TS 判别联合）；补 thinking_update/tool_execution_start/run_cancelled/审计终态字段；补 ChatReactAgent 结构化回调改造（§4.2a）；订阅者异常隔离规则 |
 | 3 | 图片契约错误：ctx.imageDataUrls 已是 data URL，prompt 又按 URI 二次编码 | §4.4 重写：全链路统一 **data URL 契约**，编码只发生在 UI 边界一次；ask_sub_agent 直传不重编码 |
 | 4 | 实例生命周期/并发/registry 未定义；转发与直聊共用 session 但 audit 按 run 独立未闭合 | 新增 §4.6：registry 生命周期、实例复用、busy 互斥、session 共用 + audit per-run 语义（保留 running/finish/fail/写失败/孤儿跳过） |
-| 5 | P1 一步删 Runner 改五处，无法独立构建 | §5 重写：P1 保留 SubAgentRunner，harness 经 adapter 接入现有 Loop；删除推迟到 P3 |
+| 5 | P1 一步删 Runner 改五处，无法独立构建 | §5 重写：P1 保留 LegacyRunner，harness 经 adapter 接入现有 Loop；删除推迟到 P3 |
 | 6 | P2 直接动 Index 4300 行回归风险高 | P2 拆两步：先抽 ChatOrchestrator 中间层（行为不变），再切 harness |
 | 7 | O2 fake CloudModelClient 不可直接落地（具体 class） | §4.7 新增 CloudModelPort 具名接口 + 生产适配器；O2 关闭，验收含 fake 流式/thinking/tool call/取消 |
 | — | 每期验收缺自动化最小项 | §5 每期补验收清单（冷启动恢复/取消后再发/模型错误/工具 terminal/摘要复用/图片转发/审计写失败） |
@@ -43,7 +43,7 @@
 
 - **主聊天**一套：会话怎么存、上下文太长怎么压缩、图片怎么编码塞进请求、回复怎么
   流式显示——全部写在 `pages/Index.ets`（4300 行）的私有方法里，只有主聊天自己能用。
-- **子 Agent** 另一套：`agents/SubAgentRunner.ets` 每次跑任务时自己现场拼
+- **子 Agent** 另一套：`agents/LegacyRunner.ets` 每次跑任务时自己现场拼
   `[system, user]` 两条消息发给循环。它没有会话概念（聊完就丢）、没有图片入口、
   没有上下文压缩——因为它够不着主聊天那套东西。
 
@@ -59,7 +59,7 @@ pi 的核心（读自 `packages/agent/src/types.ts` / `agent.ts`，2026-11）：
 
 | pi 概念 | pi 做法 | 本项目映射 |
 |---|---|---|
-| Agent 类 | 持有 state，暴露 `prompt()`/`abort()`/`subscribe()` | `AgentHarness` 类，同样三件套 |
+| Agent 类 | 持有 state，暴露 `prompt()`/`abort()`/`subscribe()` | `AgentTarget` 类，同样三件套 |
 | 事件流 | `AgentEvent` 判别联合，UI/日志全是订阅者 | `AgentEvent`（ArkTS 具名 interface + kind 字段，§4.2） |
 | transcript | 消息数组即会话，自定义消息经 convertToLlm 转换 | 复用 `ChatMessage`（kind=chat/task_trace/context_notice/voice）；现有 buildCloudContextMessages* 即 convertToLlm |
 | session 持久化 | coding-agent 层 JSONL 落盘 | 复用 `ChatSessionStorage`（JSON 落盘），按 agent 命名空间隔离 |
@@ -78,7 +78,7 @@ pi 的核心（读自 `packages/agent/src/types.ts` / `agent.ts`，2026-11）：
 ## 3. 目标 / 非目标
 
 **目标**
-1. 新目录 `harness/`：一个 `AgentHarness` 类 + 事件类型 + 实例配置（spec）。
+1. 新目录 `harness/`：一个 `AgentTarget` 类 + 事件类型 + 实例配置（spec）。
 2. 子 Agent 完整迁移到 harness：多轮会话持久化（沙箱内 sessions）、图片输入、
    审计/记忆变成事件订阅者——补齐用户两个抱怨（多轮、图片）。
 3. 主聊天迁移到 harness：上下文组装、循环调用、流式渲染、取消、持久化全部走
@@ -103,29 +103,29 @@ utils/ChatToolRegistry.ets      ← 工具层（不动）
 utils/ChatSessionStorage.ets    ← 会话存储（不动，按命名空间复用）
 
 harness/                        ← 新底座
-  AgentHarnessTypes.ets         事件/spec/依赖 全部具名类型
-  AgentHarness.ets              AgentHarness 类（唯一入口）
+  AgentTargetTypes.ets         事件/spec/依赖 全部具名类型
+  AgentTarget.ets              AgentTarget 类（唯一入口）
   AgentEventLog.ets             事件→hilog 通用订阅者
   AgentContextComposer.ets      systemPrompt 组装 + 上下文压缩（transformContext）
   AgentImageEncoder.ets         图片 URI→jpeg dataURL（从 Index 抽出，UI 边界唯一编码点）
   CloudModelPort.ets            模型端口接口 + CloudModelClientAdapter（生产实现）
-  AgentHarnessRegistry.ets      id→实例注册表（生命周期见 §4.6）
+  AgentTargetRegistry.ets      id→实例注册表（生命周期见 §4.6）
 
 实例：
-  主聊天   = AgentHarness(mainSpec)    session=ChatSessionStorage 全局命名空间,
+  主聊天   = AgentTarget(mainSpec)    session=ChatSessionStorage 全局命名空间,
                                         tools=query_events+ask_sub_agent+…,
                                         memory=datamanager 画像（只读注入 prompt）,
                                         压缩=开, 流式=开
-  健康助手 = AgentHarness(healthSpec)  session=沙箱 sessions/, tools=save/recall_memory,
+  健康助手 = AgentTarget(healthSpec)  session=沙箱 sessions/, tools=save/recall_memory,
                                         memory=沙箱 memory.json, 压缩=截断式(D6)
-  旅游助手 = AgentHarness(travelSpec)  同上 + save_trip
+  旅游助手 = AgentTarget(travelSpec)  同上 + save_trip
   ask_sub_agent 工具 = registry.get(id) → target.promptWithImageDataUrls(task, dataUrls)
 ```
 
-### 4.1 AgentHarness 类（对外唯一 API）
+### 4.1 AgentTarget 类（对外唯一 API）
 
 ```ts
-export class AgentHarness {
+export class AgentTarget {
   constructor(spec: AgentSpec, deps: AgentDeps)
   // deps: modelPort(CloudModelPort), storage, filesDirProvider, configProvider
   prompt(text: string, images?: AgentImageAttachments): Promise<AgentRunResult>
@@ -158,7 +158,7 @@ export class AgentHarness {
 **崩溃恢复**：进程崩溃后 session 里可能残留空/半截 assistant 占位（现状同样
 存在，行为不变）：主聊天加载会话时把 kind=chat 且 content 为空的尾部 assistant
 消息按现状渲染（空泡）；子 Agent sessionStore.load 时**丢弃尾部空 assistant
-占位**（子会话是滚动单会话，加载即清洗，规则写死在 SubAgentSessionStore）。
+占位**（子会话是滚动单会话，加载即清洗，规则写死在 AgentSessionStore）。
 审计侧现状语义保留：running 状态的孤儿审计文件由读取方跳过（§4.6）。
 
 **transcript 字段契约（D1 细化）**：全 App transcript 消息统一用现有
@@ -195,7 +195,7 @@ AgentEndEvent 终态字段（审计/UI 共用）：
 ```
 
 **thinking 契约**：现有 parseChatStreamThinkingDelta 状态机（半截标签缓冲
-pendingTag、开闭标签、最终合并）**整体搬入 harness**（AgentHarness 私有），
+pendingTag、开闭标签、最终合并）**整体搬入 harness**（AgentTarget 私有），
 订阅者收到的是已分离的 message_update/thinking_update 两路 delta +
 agent_end 里的合并终稿——保证现有 UI 行为（折叠 thinking 块）不变。
 
@@ -214,7 +214,7 @@ forget 并自理错误）。退订：subscribe 返回退订函数；emit 前拷�
   提交**（finishReason='error'→writeFail，其余→writeFinish，§4.6 终态唯一性）；
   agent_error/run_cancelled 不写审计终态（只供日志/UI）。**审计写失败
   语义保留**：isPersisted 为假只 AppLogger.error，不中断 run（现状一致）。
-- AgentEventLog：全事件→hilog（统一格式 tag=AgentHarness，含 agentId/runId/kind
+- AgentEventLog：全事件→hilog（统一格式 tag=AgentTarget，含 agentId/runId/kind
   + 关键字段；替代散落的 appendCloudLog/dataManagerInfo 中属于对话链路的部分）。
 
 #### 4.2a ChatReactAgent 结构化回调改造（事件的数据源）
@@ -231,8 +231,8 @@ onToolExecutionEnd?: (r: ChatToolStructuredEnd) => void;
 
 ChatReactAgent 内部在 executeToolCall 前后调用（计时用 Date.now 差值）。
 harness 桥接成事件时：**contentPreview = content 前 512 字符截断（复用现有
-SubAgentAudit.contentPreview 函数），不要求循环层新增字段**。
-**SubAgentAudit.parseTraceLine 反解析在 P1 兼容层
+AgentAudit.contentPreview 函数），不要求循环层新增字段**。
+**AgentAudit.parseTraceLine 反解析在 P1 兼容层
 期间保留，P3 随 Runner 一起删除。**
 
 ### 4.3 AgentSpec（实例差异全在配置）
@@ -266,9 +266,9 @@ export interface AgentSessionStore {
 ```
 
 - 主实现 = ChatSessionStorage 委托（多会话由 UI 层选择 activeSessionId 后
-  绑定到 store 实例）；子实现 = SubAgentSessionStore（沙箱 sessions/main.json，
+  绑定到 store 实例）；子实现 = AgentSessionStore（沙箱 sessions/main.json，
   滚动单会话，轮数上限 40 轮超出丢最旧（O4 关闭：UI 提供"清空对话"）。
-- 现有 SubAgentSpec 的 sandbox/memory/audit 装配变成"子 Agent spec 工厂"
+- 现有 DomainAgentSpec 的 sandbox/memory/audit 装配变成"子 Agent spec 工厂"
   （领域模块自身返回 RuntimeSpec；共享 memory 工具由通用装配层
   createTools 注入，harness 不感知沙箱细节）。
 
@@ -308,7 +308,7 @@ export interface AgentImageAttachments {
 
 ```ts
 execute: async (argsText, ctx) => {
-  let target = registry.get(agentId);            // AgentHarnessRegistry
+  let target = registry.get(agentId);            // AgentTargetRegistry
   if (target === null) return errorPayload('未知的子智能体');
   if (target.isBusy) return errorPayload('该子智能体正在处理其他任务');
   // data URL 直传（ctx.imageDataUrls 已是编码后形态，零重编码，§4.4）
@@ -322,13 +322,13 @@ execute: async (argsText, ctx) => {
   独立审计文件**（audit 粒度=run，不是 session，与现状一致）。
 - 并发互斥：同一实例 isBusy 时转发直接返回错误载荷（不排队——现状也是
   单飞；主 Agent 循环会把错误呈现给用户）。
-- P1 期间本工具经 **adapter** 调现有 SubAgentRunner（§5），P3 才切直连。
+- P1 期间本工具经 **adapter** 调现有 LegacyRunner（§5），P3 才切直连。
 
 ### 4.6 实例生命周期 / 并发 / 审计一致性
 
-- **Registry**：`AgentHarnessRegistry` 在 Index.initSubAgents 创建并持有
+- **Registry**：`AgentTargetRegistry` 在 Index.initSubAgents 创建并持有
   （生命周期=App 进程）；main 实例在 P2 由 ChatOrchestrator 创建后注册。
-  registry 只做 id→实例映射 + list，无跨实例写入口（与现 SubAgentRegistry
+  registry 只做 id→实例映射 + list，无跨实例写入口（与现 AgentRegistry
   只读纪律一致）。
 - **实例复用**：每个 agentId 一个常驻实例（不 per-run 重建）；实例无状态
   字段跨 run 泄漏——busy 标志、当前 runId、abort 标志在每次 prompt 开始
@@ -336,7 +336,7 @@ execute: async (argsText, ctx) => {
 - **并发规则**：单实例串行（busy 互斥，见 §4.5）；不同实例可并行
   （主聊天等 ask_sub_agent 返回时自身 busy，子实例另开 run——两者
   runId/审计/事件流各自独立，事件带 agentId 区分）。
-- **审计语义保留**（现 SubAgentRunner/SubAgentAudit 契约逐条映射）：
+- **审计语义保留**（现 LegacyRunner/AgentAudit 契约逐条映射）：
   - running 三段式：agent_start 时 audit.start() 先落盘 running 记录→
     agent_end 时 finish（终态+统计）→ agent_error 时 fail；
   - 崩溃孤儿：running 记录残留，读取方（AgentsPage/overviews）按现状跳过；
@@ -355,23 +355,23 @@ execute: async (argsText, ctx) => {
     adapter 触达即不双写）；
   - 评测通过 Runtime contract tests 覆盖，不再保留旧 Runner 评测路径
     审计照常，且评测 runId 用 `eval-` 前缀（现状机制），与生产 run 天然隔离；
-  - 结构性保证：`SubAgentRunnerAdapter` 不 import SubAgentRunner（它只依赖
-    AgentHarness），Runner 也不 import harness——两条路径无共享审计写入代码，
+  - 结构性保证：`AgentRuntimeTarget` 不 import LegacyRunner（它只依赖
+    AgentTarget），Runner 也不 import harness——两条路径无共享审计写入代码，
     "双写"在依赖图上不可能；
   - P1 验收断言：每次转发/直聊 run 后，沙箱 audit/ 目录恰好新增一份文件且
     终态非 running（node harness 断言 + 真机 ls 抽查各一次）。
 - **AuditWriter 可注入接口（写失败语义可测，替代只读目录方案）**：
   ```ts
   export interface AuditWriter {
-    writeStart(record: SubAgentAuditRecord): boolean;    // running 首次落盘
-    writeAppend(record: SubAgentAuditRecord): boolean;   // trace/toolCall 增量落盘
-    writeFinish(record: SubAgentAuditRecord): boolean;   // 终态落盘（finish/fail 同一入口，record.finishReason 区分）
-    writeFail(record: SubAgentAuditRecord): boolean;     // 异常终态落盘
+    writeStart(record: AgentAuditRecord): boolean;    // running 首次落盘
+    writeAppend(record: AgentAuditRecord): boolean;   // trace/toolCall 增量落盘
+    writeFinish(record: AgentAuditRecord): boolean;   // 终态落盘（finish/fail 同一入口，record.finishReason 区分）
+    writeFail(record: AgentAuditRecord): boolean;     // 异常终态落盘
   }
   ```
   任一方法返回 false（写失败）：审计订阅者只 AppLogger.error + 置
   isPersisted=false，**绝不影响 run 结果**（现状语义）。
-  生产实现=沙箱文件写（现 SubAgentAudit 落盘逻辑拆到 writer）；评测/验收用
+  生产实现=沙箱文件写（现 AgentAudit 落盘逻辑拆到 writer）；评测/验收用
   `FailingAuditWriter`（构造时指定哪些阶段返回 false）。真机验收只做真实
   filesDir 烟测（正常写入路径），失败语义由 node harness + FailingAuditWriter
   证明——不依赖鸿蒙沙箱改权限。
@@ -420,9 +420,9 @@ export interface CloudModelPort {
 
 **P1 harness 核心 + 子 Agent 接入（兼容层，不删任何现有文件）**
 - 新建 harness/ 7 文件（§4 清单，含 AuditWriter 接口）+ ChatReactAgent
-  结构化回调（并存）+ SubAgentSessionStore + AgentsPage 聊天改走 harness
+  结构化回调（并存）+ AgentSessionStore + AgentsPage 聊天改走 harness
   实例（多轮持久化+图片输入）。
-- **SubAgentRunner 保留但仅剩评测在用**：新增 `SubAgentRunnerAdapter`
+- **LegacyRunner 保留但仅剩评测在用**：新增 `AgentRuntimeTarget`
   （薄壳：保持 ask_sub_agent 原调用签名，内部**直接调
   `instance.prompt()`，不经过 Runner.run**，§4.6 owner 不变量）；
   ask_sub_agent 切到 adapter。审计写入方=harness 审计事件订阅者
@@ -454,7 +454,7 @@ export interface CloudModelPort {
   （半截占位空泡现状行为）、模型错误落盘'[错误]'。
 
 **P3 清理与评测迁移**
-- 删 SubAgentRunner + ScriptedLoop + onTrace 字符串回调 + parseTraceLine；
+- 删 LegacyRunner + ScriptedLoop + onTrace 字符串回调 + parseTraceLine；
   评测全量迁 ScriptedModelPort；AgentEventLog 覆盖对话链路全部 hilog；
   SYSTEM_STATUS.md/skill 档案更新；node harness 回归全绿。
 
@@ -496,7 +496,7 @@ export interface CloudModelPort {
 - `dataUrls` 转发路径禁止重新编码、禁止再次归档；`uris` 路径必须先归档，归档失败不得继续发送。
 - `deepThinking`、节流器、abort 标志、runId 必须按 run 初始化，并在 `finally` 中清理。
 - 节流器在正常结束和取消路径必须 flush，在错误路径必须 clear。
-- adapter 不得 import `SubAgentRunner`；生产 adapter 不得调用 `Runner.run()`。
+- adapter 不得 import `LegacyRunner`；生产 adapter 不得调用 `Runner.run()`。
 - `Runner` 不得 import harness；`eval-` runId 只能用于评测路径。
 - P1 每个直聊/转发 run 都要断言：恰好一份审计文件，且最终状态不是 `running`。
 - 流式与非流式 fake 必须读取同一脚本步骤，并逐字段比较 `content`、`finishReason`、`toolCalls`。
@@ -611,7 +611,7 @@ P5：补齐 replay、checkpoint、retry、限流、migration、CI contract tests
 
 ### 9.7 当前实现状态（2026-11-19）
 
-已完成：TS Runtime/Loop/Context/PluginHost、不可变 AgentScope、Memory/MCP/Checkpoint/Retry/Concurrency 端口、模型 timeout 与 CircuitBreaker、可隔离的多事件 sink、主 Agent 与 health/travel 子 Agent 的 Runtime 接入、旧 SubAgentRunner/SubAgentLoop/AgentHarness 执行器删除，以及 `devecocli build --build-mode debug` 构建验证。
+已完成：TS Runtime/Loop/Context/PluginHost、不可变 AgentScope、Memory/MCP/Checkpoint/Retry/Concurrency 端口、模型 timeout 与 CircuitBreaker、可隔离的多事件 sink、主 Agent 与 health/travel 子 Agent 的 Runtime 接入、旧 LegacyRunner/LegacyLoop/AgentTarget 执行器删除，以及 `devecocli build --build-mode debug` 构建验证。
 
 当前工作树静态扫描确认 `entry/src/main/ets/agent-core` 不依赖 `.ets`、页面、utils 或 harness 适配层；设备测试因当前环境无连接设备，尚未执行 Hypium 真机用例。
 
