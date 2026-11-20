@@ -2854,11 +2854,12 @@ struct Index {
   }
 
   private updateStartupWorkProgress(value: DataManagerProgress, start: number = 0, span: number = 100): void {
-    this.dataManagerProgressStage = value.stage;
+    let snapshot = this.dataSyncProgressProjector.project(value, start, span);
+    this.dataManagerProgressStage = snapshot.stage;
     this.dataManagerProgressMessage = this.memoryOperationKind !== 'startup' || this.startupSourceSyncEnabled ?
-      value.message : '已关闭自动更新，当前项完成后停止。' + value.message;
-    this.dataManagerProgressCurrent = value.current; this.dataManagerProgressTotal = value.total;
-    this.startupSourceInnerPercent = Math.max(this.startupSourceInnerPercent, Math.min(100, Math.max(0, start + span * value.percent / 100)));
+      snapshot.message : '已关闭自动更新，当前项完成后停止。';
+    this.dataManagerProgressCurrent = snapshot.current; this.dataManagerProgressTotal = snapshot.total;
+    this.startupSourceInnerPercent = Math.max(this.startupSourceInnerPercent, snapshot.percent);
     this.dataManagerProgressPercent = 100 * (this.startupSourceCompleted + this.startupSourceInnerPercent / 100) /
       Math.max(1, this.startupSourceTotal);
   }
