@@ -2384,8 +2384,8 @@ struct Index {
         this.dataManagerSyncFailed = sourceError.length > 0;
         return false;
       }
-      if (!fullCheck && !this.dataManagerFacade.hasDataToSync()) {
-        if (sourceError.length === 0) { this.dataManagerFacade.recordSuccessfulMemoryCheck(); }
+      if (!fullCheck && !this.mainDataManagerService.hasDataToSync()) {
+        if (sourceError.length === 0) { this.mainDataManagerService.recordSuccessfulMemoryCheck(); }
         this.dataManagerProgressStage = sourceError ? '部分完成' : '完成';
         this.dataManagerProgressMessage = sourceError || (mailEnabled ? '近三天邮件已更新，暂无其他待同步数据' : '暂无待同步数据');
         this.dataManagerSyncFailed = sourceError.length > 0;
@@ -2513,7 +2513,7 @@ struct Index {
       this.syncReminderFirstOpenedAt = nowIsoLocal();
     }
     try {
-      if (this.dataManagerFacade.shouldRemindToSync(Date.now(), this.syncReminderFirstOpenedAt)) {
+      if (this.mainDataManagerService.shouldRemindToSync(Date.now(), this.syncReminderFirstOpenedAt)) {
         this.syncReminderShownThisSession = true;
         this.syncReminderDontRemindAgain = false;
         this.syncReminderVisible = true;

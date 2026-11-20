@@ -43,4 +43,10 @@ export class MainDataManagerService {
     if (this.facade === null) throw new Error('DataManager is not initialized.');
     return this.facade.queryIndexedEvents(options);
   }
+
+  hasDataToSync(): boolean { return this.facade !== null && this.facade.hasDataToSync(); }
+  recordSuccessfulMemoryCheck(): void { if (this.facade !== null) this.facade.recordSuccessfulMemoryCheck(); }
+  shouldRemindToSync(now: number, firstOpenedAt: string): boolean {
+    return this.facade !== null && this.facade.shouldRemindToSync(now, firstOpenedAt);
+  }
 }
