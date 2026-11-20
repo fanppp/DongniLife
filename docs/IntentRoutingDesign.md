@@ -34,7 +34,7 @@
 |---|---|
 | ShareInsightService 输出 `todo`（单个）+ `structured`（6 个扁平字段）+ `domains`（5 个标签） | 无"意图"概念；一张图只能携带一个 todo；structured.travel 是自由文本，没人消费 |
 | ShareMemoryWriter.maybeWriteExpressSignal：保存时 if(todo.type=='pickup' \|\| order 非空) 落 express 信号 | 意图处理硬编码在 writer 里，加一种意图就要改 writer（违反配置驱动铁律） |
-| ShareResultPage 领域 chips 点击 → agentPlaceholder toast | PRD 8.5 第⑥步"分发 Agent"是占位 |
+| ShareResultPage 领域 chips 点击 → Agent 路由意图 | PRD 8.5 第⑥步通过 AppStorage 信箱切换 Agents Tab 并打开目标 Agent |
 | travel executeSaveTrip 绑死 AgentAdapterToolEnv（memory/filesDir） | 分享链路无法复用，逻辑要抽纯函数 |
 | meal 场景 parseMeals 靠 MEAL_KEYWORDS 关键词扫 health memory 文本 | food 意图只要按含关键词格式写 health memory 即可零改动接通推荐 |
 
@@ -172,7 +172,7 @@ handler.buildProposal 返回 null 兜底丢弃（如 trip 缺 destination 或 st
 - 敏感内容（insight.sensitive）不影响意图卡展示，但 execute 前同样过
   hasSensitiveUnconfirmed 的既有确认流（复用 showSensitiveConfirm 模式，一次确认对
   本页所有意图生效——sensitiveConfirmed 已有页级状态）。
-- 现有三档保存按钮、DomainChips 全部不动；agentPlaceholder 保留（领域 chips 点击
+- 现有三档保存按钮、DomainChips 全部不动；领域 chips 写入 Agent 路由信箱并返回首页
   仍是轻提示，意图卡才是执行入口）。
 
 ### 3.5 接线与装配
