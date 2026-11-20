@@ -162,6 +162,7 @@ import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
 import { ProfileShareTextService } from '../services/share/ProfileShareTextService';
 import { ProfileShareContextService } from '../services/share/ProfileShareContextService';
+import { ProfileShareStreamService } from '../services/share/ProfileShareStreamService';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import {
   AgentChatTurn,
@@ -555,6 +556,7 @@ struct Index {
     new ProfileShareAnalysisService(this.profileShareCloudClient);
   private readonly profileShareTextService: ProfileShareTextService = new ProfileShareTextService();
   private readonly profileShareContextService: ProfileShareContextService = new ProfileShareContextService();
+  private profileShareStreamService: ProfileShareStreamService | null = null;
   private profileKnockShareService: ProfileKnockShareService = new ProfileKnockShareService();
   private profileKnockShareInitToken: number = 0;
   private chatToolRegistry: ChatToolRegistry = createDefaultChatToolRegistry();
@@ -738,6 +740,7 @@ struct Index {
   }
 
   private resetProfileShareStreamDisplay(): void {
+    if (this.profileShareStreamService !== null) { this.profileShareStreamService.reset(); return; }
     this.clearProfileShareStreamDisplayTimer();
     this.profileShareStreamDisplayGeneration += 1;
     this.profileShareStreamRequestActive = false;
@@ -751,12 +754,14 @@ struct Index {
   }
 
   private updateProfileShareStreamDisplayTarget(sessionId: string, messageId: string, content: string): void {
+    if (this.profileShareStreamService !== null) { this.profileShareStreamService.schedule(sessionId, messageId, content); return; }
     this.publishProfileShareStreamDisplaySnapshot(
       this.profileShareStreamDisplayPacer.setTarget(sessionId, messageId, content, []));
     this.scheduleProfileShareStreamDisplayFrame();
   }
 
   private finishProfileShareStreamMessage(sessionId: string, messageId: string, content: string): void {
+    if (this.profileShareStreamService !== null) { this.profileShareStreamService.finish(sessionId, messageId, content); return; }
     this.profileShareStreamRequestActive = false;
     this.publishProfileShareStreamDisplaySnapshot(
       this.profileShareStreamDisplayPacer.beginFinish(sessionId, messageId, content, []));
@@ -2973,6 +2978,10 @@ struct Index {
   }
 
   private async initializeProfileKnockShare(ctx: common.UIAbilityContext, initToken: number): Promise<void> {
+    this.profileShareStreamService = new ProfileShareStreamService(
+      (sessionId: string, messageId: string, content: string): void =>
+        this.updateChatMessageContentForSession(sessionId, messageId, content),
+      (snapshot: ChatStreamDisplaySnapshot): void => this.publishProfileShareStreamDisplaySnapshot(snapshot));
     let mainWindow = await window.getLastWindow(ctx);
     if (initToken !== this.profileKnockShareInitToken) {
       return;
