@@ -2484,17 +2484,14 @@ struct Index {
       throw new Error('请登录后使用AI筛选；也可关闭AI筛选，仅在本机读取邮件');
     }
     if (!this.beginMemoryOperation('mail', '读取邮件', '正在连接邮箱，读取近三天邮件')) { throw new Error('正在处理其他数据，请稍候'); }
-    let scheduler = new StartupSourceSync(this.filesDir);
     try {
-      scheduler.markAttempted('mail');
-      await this.mainSourceSyncService.refreshMail(this.filesDir, this.getDataManagerModelConfig(),
+      let result = await this.mainSourceSyncService.executeMail(this.filesDir, this.getDataManagerModelConfig(),
         (_message: string): void => {}, (progress: DataManagerProgress): void => {
           this.updateDataManagerProgress(progress);
         });
-      new StartupSourceSync(this.filesDir).markSynced('mail');
+      if (!result.ok) { throw new Error(result.error); }
       this.dataManagerProgressStage = '邮件读取完成'; this.dataManagerProgressPercent = 100;
     } catch (e) {
-      scheduler.markFailed('mail');
       this.dataManagerSyncFailed = true; this.dataManagerProgressStage = '邮件读取或分析未完成';
       this.dataManagerProgressMessage = (e as Error).message;
       throw new Error(this.dataManagerProgressMessage);

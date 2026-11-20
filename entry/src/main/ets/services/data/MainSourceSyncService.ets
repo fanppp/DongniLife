@@ -3,6 +3,9 @@ import { CalendarMemoryService } from '../../utils/calendar/CalendarMemoryServic
 import { MailService } from '../../utils/mail/MailService';
 import { DataManagerModelConfig } from '../../datamanager/DataManagerTypes';
 import { DataManagerProgress } from '../../datamanager/DataManagerTypes';
+import { StartupSourceSync } from '../../utils/StartupSourceSync';
+
+export interface SourceSyncResult { ok: boolean; error: string; }
 
 export class MainSourceSyncService {
   async readiness(context: common.Context, filesDir: string): Promise<boolean[]> {
@@ -23,5 +26,20 @@ export class MainSourceSyncService {
   async refreshMail(filesDir: string, config: DataManagerModelConfig,
     onMessage: (message: string) => void, onProgress: (progress: DataManagerProgress) => void): Promise<void> {
     await MailService.refresh(filesDir, config, onMessage, onProgress);
+  }
+
+  async executeMail(filesDir: string, config: DataManagerModelConfig,
+    onMessage: (message: string) => void, onProgress: (progress: DataManagerProgress) => void): Promise<SourceSyncResult> {
+    let scheduler = new StartupSourceSync(filesDir);
+    scheduler.markAttempted('mail');
+    try {
+      await this.refreshMail(filesDir, config, onMessage, onProgress);
+      new StartupSourceSync(filesDir).markSynced('mail');
+      return { ok: true, error: '' };
+    } catch (e) {
+      let error = (e as Error).message;
+      scheduler.markFailed('mail');
+      return { ok: false, error };
+    }
   }
 }
