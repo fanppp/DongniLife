@@ -14,7 +14,7 @@ import {
   PERSONAL_MEMORY_AGENT_CANCELLED,
   PersonalMemoryAgentService,
   PersonalMemoryChatContext
-} from './PersonalMemoryChatAgent';
+} from './PersonalMemoryAgentService';
 import { DataManagerFacade } from '../datamanager/DataManagerFacade';
 import { QueryOptions, QueryResult } from '../datamanager/DataManagerTypes';
 import { readChatCloudConfig } from '../utils/ChatCloudConfig';
