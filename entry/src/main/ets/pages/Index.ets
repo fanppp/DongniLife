@@ -3789,16 +3789,6 @@ struct Index {
       for (let i = 0; i < registeredTools.length; i++) {
         runtimeTools.push(new ChatToolRuntimeAdapter(registeredTools[i], toolContext));
       }
-      let runtimeSpec: AgentRuntimeSpec = {
-        systemPrompt: '',
-        model: this.getCloudConfig().plannerModel,
-        maxTokens: 4096,
-        temperature: 0,
-        maxIterations: 30,
-        stream: true,
-        tools: runtimeTools,
-        plugins: []
-      };
       let scope = this.mainAgentScopeFactory.create({
         agentId: 'main', userId: 'local-user', sessionId: chatSessionId,
         runId: 'main-' + new Date().getTime().toString()
@@ -3806,9 +3796,7 @@ struct Index {
       // Main chat uses the same module contract as every domain Agent. The
       // page supplies request-scoped tools and model settings at the boundary.
       let mainModule = new MainAgentModule();
-      let moduleSpec = mainModule.createSpec(scope);
-      runtimeSpec.systemPrompt = moduleSpec.systemPrompt;
-      runtimeSpec.maxIterations = moduleSpec.maxIterations;
+      let runtimeSpec = mainModule.createRuntimeSpec(scope, this.getCloudConfig().plannerModel, runtimeTools, true);
       let orchestrator = new ChatOrchestrator(this.agentRunService);
       let result = await orchestrator.run({
         modelClient: this.cloudClient,

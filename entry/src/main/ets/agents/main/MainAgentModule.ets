@@ -1,7 +1,7 @@
 import { AgentModule, AgentModuleManifest, AgentService, AgentUiDescriptor } from '../../agent-core/module/AgentModule';
 import { AgentPlugin } from '../../agent-core/runtime/AgentPlugin';
 import { AgentScope } from '../../agent-core/runtime/AgentScope';
-import { AgentRuntimeSpec } from '../../agent-core/runtime/AgentRuntimeTypes';
+import { AgentRuntimeSpec, RuntimeTool } from '../../agent-core/runtime/AgentRuntimeTypes';
 
 const MAIN_MANIFEST: AgentModuleManifest = {
   id: 'main',
@@ -30,6 +30,20 @@ export class MainAgentModule implements AgentModule {
       stream: true,
       tools: [],
       plugins: []
+    };
+  }
+
+  createRuntimeSpec(scope: AgentScope, model: string, tools: RuntimeTool[], stream: boolean): AgentRuntimeSpec {
+    let spec = this.createSpec(scope);
+    return {
+      systemPrompt: spec.systemPrompt,
+      model: model,
+      maxTokens: spec.maxTokens,
+      temperature: spec.temperature,
+      maxIterations: spec.maxIterations,
+      stream: stream,
+      tools: tools.slice(),
+      plugins: this.createPlugins(scope)
     };
   }
 
