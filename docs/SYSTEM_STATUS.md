@@ -190,7 +190,7 @@
 | T8 | 首页三推荐区（待办/此刻/猜你喜欢）长期融合评估 | P3 后 |
 | T13 | P3 遗留（TripScenarioDesign §12）：save_trip storage 依赖注入化、adcode 级城市标识（替代 canonical 字符串全等）（分享截图→trip 信号已由意图分发落地，见 §2.2b） | 产品化阶段按需 |
 
-### 3.3 子 Agent 框架后续（设计稿 SubAgentsDesign §9）
+### 3.3 Agent adapter 后续（设计稿 AgentAdapterDesign §9）
 
 | # | 事项 | 说明 |
 |---|---|---|
