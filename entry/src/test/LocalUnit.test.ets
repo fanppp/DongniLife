@@ -1,5 +1,6 @@
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
 import { agentRouteTargetForDomain } from '../main/ets/services/agent/AgentRouteIntent';
+import { DataSyncOperationCoordinator } from '../main/ets/services/data/DataSyncOperationCoordinator';
 
 export default function localUnitTest() {
   describe('localUnitTest', () => {
@@ -35,6 +36,16 @@ export default function localUnitTest() {
       expect(agentRouteTargetForDomain('行程#123')).assertEqual('travel');
       expect(agentRouteTargetForDomain('health#456')).assertEqual('health');
       expect(agentRouteTargetForDomain('custom#789')).assertEqual('custom');
+    });
+
+    it('data sync coordinator gates concurrent operations', 0, () => {
+      let coordinator = new DataSyncOperationCoordinator();
+      let first = coordinator.begin();
+      expect(first === 1).assertEqual(true);
+      expect(coordinator.begin() === null).assertEqual(true);
+      coordinator.end();
+      let second = coordinator.begin();
+      expect(second === 2).assertEqual(true);
     });
   });
 }
