@@ -1,6 +1,6 @@
-import { AgentScope } from './AgentScope';
-import { AgentPluginContext } from './AgentPlugin';
-import { RuntimeMessage } from './AgentRuntimeTypes';
+import { AgentScope } from '../runtime/AgentScope';
+import { AgentPluginContext } from '../runtime/AgentPlugin';
+import { RuntimeMessage } from '../runtime/AgentRuntimeTypes';
 
 export interface ContextPolicy {
   maxMessages: number;

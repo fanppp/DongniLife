@@ -1,7 +1,7 @@
 import { AgentScope } from './AgentScope';
 import { AgentPluginContext, PluginHost } from './AgentPlugin';
 import { RunCancellationToken } from './CancellationToken';
-import { AgentContextComposer } from './AgentContextComposer';
+import { AgentContextComposer } from '../context/AgentContextComposer';
 import { AgentLoop, AgentPausedError } from './AgentLoop';
 import {
   AgentRunRequest,
