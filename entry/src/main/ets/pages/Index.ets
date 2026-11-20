@@ -1569,7 +1569,7 @@ struct Index {
   }
 
   private async saveHomeAvatarReferencePhoto(sourceImage: string): Promise<string> {
-    if (this.dataManagerFacade === null) {
+    if (!this.mainDataManagerService.isReady()) {
       dataManagerWarn('saveHomeAvatarReferencePhoto skipped: facade is null');
       throw new Error('数据管理服务未就绪');
     }
@@ -1585,7 +1585,7 @@ struct Index {
     if (!this.ensureAiServiceLogin()) {
       throw new Error(AI_LOGIN_REQUIRED_MESSAGE);
     }
-    if (this.dataManagerFacade === null) {
+    if (!this.mainDataManagerService.isReady()) {
       dataManagerWarn('generateHomeAvatar skipped: facade is null');
       showToastSafely('数据管理服务未就绪', 1500);
       throw new Error('数据管理服务未就绪');
@@ -2506,7 +2506,7 @@ struct Index {
   private maybeShowSyncReminder(): void {
     if (this.collectionReminderRequest.length > 0 || AppStorage.get<boolean>('collectionReminderActiveBatch') === true ||
       this.syncReminderShownThisSession || this.syncReminderSuppressed || this.dataManagerRefreshing ||
-      this.shouldDisplayFirstLaunchOnboarding() || this.dataManagerFacade === null) {
+      this.shouldDisplayFirstLaunchOnboarding() || !this.mainDataManagerService.isReady()) {
       return;
     }
     if (this.syncReminderFirstOpenedAt.length === 0) {
@@ -2684,7 +2684,7 @@ struct Index {
       this.syncReminderVisible || this.dataManagerRefreshing ||
       this.dataManagerSyncFailed ||
       this.collectionReminderRequest.length > 0 ||
-      !this.startupServicesReady || this.dataManagerFacade === null) { return; }
+      !this.startupServicesReady || !this.mainDataManagerService.isReady()) { return; }
     this.calendarConsentShownForegroundEpoch = this.appForegroundEpoch;
     this.calendarConsentPending = true;
     this.runStartupServices().catch((): void => {
