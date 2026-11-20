@@ -13,7 +13,7 @@ import { BackpressureGate, splitIntoChunks } from '../main/ets/agent-core/orches
 import { McpToolCatalog, StaticMcpProvider } from '../main/ets/agent-core/plugins/mcp/McpProvider';
 import { RuntimeTool, RuntimeToolResult } from '../main/ets/agent-core/runtime/AgentRuntimeTypes';
 import { CancellationToken } from '../main/ets/agent-core/runtime/CancellationToken';
-import { parseMcpResponse } from '../main/ets/adapters/mcp/HttpMcpProvider';
+import { HttpMcpProvider, parseMcpResponse } from '../main/ets/adapters/mcp/HttpMcpProvider';
 import { AgentSession } from '../main/ets/agent-core/session/AgentSession';
 import { AgentSessionMessage, AgentSessionStore } from '../main/ets/agent-core/session/AgentSessionTypes';
 
@@ -117,6 +117,17 @@ export default function agentCoreContractTest() {
     it('parses MCP streamable HTTP SSE data frames', 0, () => {
       let response = parseMcpResponse('event: message\ndata: {"jsonrpc":"2.0","result":{"ok":true}}\n\n');
       expect((response.result as Record<string, Object>)['ok']).assertEqual(true);
+    });
+
+    it('rejects a non-HTTP MCP endpoint at configuration time', 0, () => {
+      let rejected = false;
+      try { new HttpMcpProvider({ endpoint: 'https://model/chat/completions', apiKey: '', id: 'm', version: '1' }); }
+      catch (_error) { rejected = true; }
+      expect(rejected).assertFalse();
+      rejected = false;
+      try { new HttpMcpProvider({ endpoint: 'model://chat', apiKey: '', id: 'm', version: '1' }); }
+      catch (_error) { rejected = true; }
+      expect(rejected).assertTrue();
     });
 
     it('closes an in-memory recording by run scope', 0, async () => {

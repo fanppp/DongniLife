@@ -57,10 +57,14 @@ export class HttpMcpProvider implements McpProvider {
   private nextId: number = 1;
 
   constructor(config: HttpMcpProviderConfig) {
-    if (config.endpoint.trim().length === 0 || config.id.trim().length === 0 || config.version.trim().length === 0) {
+    let endpoint = config.endpoint.trim();
+    if (endpoint.length === 0 || config.id.trim().length === 0 || config.version.trim().length === 0) {
       throw new Error('MCP endpoint, id and version are required.');
     }
-    this.endpoint = config.endpoint.trim();
+    if (!endpoint.startsWith('http://') && !endpoint.startsWith('https://')) {
+      throw new Error('MCP endpoint must use http:// or https://.');
+    }
+    this.endpoint = endpoint;
     this.apiKey = config.apiKey.trim();
     this.protocolVersion = config.protocolVersion === undefined ? '2025-03-26' : config.protocolVersion;
     this.descriptor = { id: config.id, version: config.version, capabilities: ['tools'] };
