@@ -157,6 +157,7 @@ import { MainChatStreamPersistenceService } from '../services/chat/MainChatStrea
 import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
 import { MainDataManagerService } from '../services/data/MainDataManagerService';
 import { MainSourceSyncService } from '../services/data/MainSourceSyncService';
+import { DataSyncOperationCoordinator } from '../services/data/DataSyncOperationCoordinator';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
@@ -515,6 +516,8 @@ struct Index {
   private dataManagerFacade: DataManagerFacade | null = null;
   private readonly mainDataManagerService: MainDataManagerService = new MainDataManagerService();
   private readonly mainSourceSyncService: MainSourceSyncService = new MainSourceSyncService();
+  private readonly dataSyncOperationCoordinator: DataSyncOperationCoordinator =
+    new DataSyncOperationCoordinator();
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
@@ -2319,8 +2322,9 @@ struct Index {
   // One owner and one lifecycle for every entry point. A new operation never
   // inherits another operation's title, failure state, counters or retry action.
   private beginMemoryOperation(kind: MemoryOperationKind, title: string, message: string = ''): boolean {
-    if (this.dataManagerRefreshing) { return false; }
-    this.memoryOperationEpoch++;
+    let operationEpoch = this.dataSyncOperationCoordinator.begin();
+    if (operationEpoch === null) { return false; }
+    this.memoryOperationEpoch = operationEpoch;
     this.memoryModelActivities = [];
     this.stopMemoryProgressTimer();
     this.memoryOperationKind = kind;
@@ -2337,6 +2341,7 @@ struct Index {
   private endMemoryOperation(): void {
     this.refreshModelActivities();
     this.stopMemoryProgressTimer(); this.startupSourceSyncRunning = false; this.dataManagerRefreshing = false;
+    this.dataSyncOperationCoordinator.end();
   }
 
   private async retryMemoryOperation(): Promise<void> {
