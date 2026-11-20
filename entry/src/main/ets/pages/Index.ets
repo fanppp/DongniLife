@@ -2377,7 +2377,7 @@ struct Index {
         try {
           scheduler.markAttempted('calendar');
           await this.mainSourceSyncService.refreshCalendar(getContext(this) as common.Context,
-            (_progress: DataManagerProgress): void => {}); calendarError = '';
+            (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); }); calendarError = '';
           new StartupSourceSync(this.filesDir).markSynced('calendar');
         }
         catch (e) {
