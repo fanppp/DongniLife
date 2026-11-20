@@ -1590,7 +1590,7 @@ struct Index {
       showToastSafely('数据管理服务未就绪', 1500);
       throw new Error('数据管理服务未就绪');
     }
-    if (this.dataManagerFacade.isAvatarProfileSnapshotUnchanged()) {
+    if (this.mainDataManagerService.isAvatarProfileSnapshotUnchanged()) {
       let confirmed = await this.confirmUnchangedAvatarRegeneration();
       if (!confirmed) {
         dataManagerInfo('generateHomeAvatar cancelled: profile snapshot unchanged');
@@ -1917,11 +1917,11 @@ struct Index {
       dataManagerWarn('reloadDataManagerViewModels skipped: facade is null');
       return;
     }
-    let snapshot = this.dataManagerFacade.loadPresentationSnapshot();
+    let snapshot = this.mainDataManagerService.loadPresentationSnapshot();
     this.homeProfile = snapshot.home;
     this.collectionViews = snapshot.collections;
     this.homeRecommendationViewDateKey = currentLocalDateKey();
-    this.avatarVersions = this.dataManagerFacade.listAvatarVersions();
+    this.avatarVersions = this.mainDataManagerService.listAvatarVersions();
     this.ensureCurrentAvatarForegroundCache();
     dataManagerInfo(`reloadDataManagerViewModels done: homeEvents=${this.homeProfile.totalEvents}, domains=${this.homeProfile.domains.map((item: HomeDomainViewModel) => item.domain + ':' + item.desc).join('|')}, collectionTabs=${this.collectionViews.length}`);
   }
@@ -1929,7 +1929,7 @@ struct Index {
   private cloudChatSystemMessage(): CloudChatMessage {
     let indexedProfile = '';
     if (this.dataManagerFacade !== null) {
-      try { indexedProfile = this.dataManagerFacade.loadProfileMarkdown().trim(); }
+      try { indexedProfile = this.mainDataManagerService.loadProfileMarkdown().trim(); }
       catch (error) { AppLogger.warnCause('CloudAgent', 'load profile markdown failed', error as Error); }
     }
     return MainChatPromptService.systemMessage({
@@ -2262,7 +2262,7 @@ struct Index {
       dataManagerWarn('reloadHomeViewModelIfDateChanged skipped: facade is null');
       return;
     }
-    this.homeProfile = this.dataManagerFacade.loadHomeViewModel();
+    this.homeProfile = this.mainDataManagerService.loadHomeViewModel();
     this.homeRecommendationViewDateKey = today;
     dataManagerInfo(`home recommendation view date changed: today=${today}, recommendations=${this.homeProfile.recommendations.length}`);
   }
@@ -3591,8 +3591,8 @@ struct Index {
       dataManagerWarn('setHomeRecommendationCompleted skipped: facade is null');
       return;
     }
-    if (this.dataManagerFacade.setHomeRecommendationCompleted(id, completed)) {
-      this.homeProfile = this.dataManagerFacade.loadHomeViewModel();
+    if (this.mainDataManagerService.setHomeRecommendationCompleted(id, completed)) {
+      this.homeProfile = this.mainDataManagerService.loadHomeViewModel();
     }
   }
 

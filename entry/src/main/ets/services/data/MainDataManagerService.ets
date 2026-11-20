@@ -1,5 +1,7 @@
 import { DataManagerFacade } from '../../datamanager/DataManagerFacade';
-import { DataManagerModelConfig, DataManagerProgress, QueryOptions, QueryResult, RefreshSummary } from '../../datamanager/DataManagerTypes';
+import { DataManagerModelConfig, DataManagerPresentation, DataManagerProgress, HomeProfileViewModel,
+  QueryOptions, QueryResult, RefreshSummary } from '../../datamanager/DataManagerTypes';
+import { AvatarVersionViewModel } from '../../datamanager/avatar/AvatarTypes';
 import { ModelStreamActivity } from '../../datamanager/ModelStreamActivity';
 import { createQueryEventsTool } from '../../datamanager/DataManagerQueryEventsTool';
 import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
@@ -48,5 +50,24 @@ export class MainDataManagerService {
   recordSuccessfulMemoryCheck(): void { if (this.facade !== null) this.facade.recordSuccessfulMemoryCheck(); }
   shouldRemindToSync(now: number, firstOpenedAt: string): boolean {
     return this.facade !== null && this.facade.shouldRemindToSync(now, firstOpenedAt);
+  }
+  loadHomeViewModel(): HomeProfileViewModel {
+    if (this.facade === null) throw new Error('DataManager is not initialized.');
+    return this.facade.loadHomeViewModel();
+  }
+  loadPresentationSnapshot(): DataManagerPresentation {
+    if (this.facade === null) throw new Error('DataManager is not initialized.');
+    return this.facade.loadPresentationSnapshot();
+  }
+  listAvatarVersions(): AvatarVersionViewModel[] {
+    return this.facade === null ? [] : this.facade.listAvatarVersions();
+  }
+  loadProfileMarkdown(): string { return this.facade === null ? '' : this.facade.loadProfileMarkdown(); }
+  isAvatarProfileSnapshotUnchanged(): boolean {
+    return this.facade !== null && this.facade.isAvatarProfileSnapshotUnchanged();
+  }
+  setHomeRecommendationCompleted(id: string, completed: boolean): boolean {
+    if (this.facade === null) return false;
+    return this.facade.setHomeRecommendationCompleted(id, completed);
   }
 }
