@@ -1,11 +1,11 @@
 import { parseJsonCompat, stringifyJsonCompat } from '../utils/JsonCompat';
 import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
 import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
-import { AgentImageAttachments, AgentTargetDescriptor } from '../adapters/agent/AgentHarnessTypes';
+import { AgentImageAttachments, AgentTargetDescriptor } from '../adapters/agent/AgentAdapterTypes';
 
 // 主→子编排（设计稿 §4.5）：把「转交给子 Agent」注册成主 Agent 的一个 ChatTool。
 // 主 Agent 在 ReAct 循环里自主决定何时调用——与 query_events 同构。
-// 转发=拿到目标 harness 实例调 prompt()（data URL 直传，零重编码）；子 Agent 在
+// 转发=拿到目标 adapter 实例调 prompt()（data URL 直传，零重编码）；子 Agent 在
 // 自己的沙箱/会话/记忆/审计里独立跑一轮，结果作为工具返回值回到主对话。
 // §8 纪律：生产转发只走 AgentExecutionTarget 实例。
 

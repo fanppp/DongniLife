@@ -16,7 +16,7 @@ export type ChatReactTraceHandler = (line: string) => void;
 export type ChatReactContentDeltaHandler = (delta: string) => void;
 
 // 结构化工具执行回调（设计稿 §4.2a）：与字符串 onTrace 并存（P3 删字符串版），
-// 供 harness 桥接成类型化事件，杜绝审计侧对 trace 字符串的反解析。
+// 供 adapter 桥接成类型化事件，杜绝审计侧对 trace 字符串的反解析。
 export interface ChatToolStructuredEnd {
   toolCallId: string;
   toolName: string;

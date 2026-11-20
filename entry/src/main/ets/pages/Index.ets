@@ -163,7 +163,7 @@ import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/Agen
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
 import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
-import { AgentImageAttachments } from '../adapters/agent/AgentHarnessTypes';
+import { AgentImageAttachments } from '../adapters/agent/AgentAdapterTypes';
 import {
   AgentAuditRecord,
   AgentAuditSummary,
@@ -519,10 +519,10 @@ struct Index {
   private dataManagerFacade: DataManagerFacade | null = null;
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentDirectory: AgentDirectory | null = null;
-  // 执行层：子 Agent harness 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
-  // agentDirectory 仅作只读投影（读沙箱 memory/audit 文件），执行全走 harness。
+  // 执行层：子 Agent adapter 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
+  // agentDirectory 仅作只读投影（读沙箱 memory/audit 文件），执行全走 adapter。
   private agentTargetRegistry: AgentTargetRegistry = new AgentTargetRegistry();
-  // 模块注册表是新接入入口；旧 harness registry 暂时保留为执行兼容层。
+  // 模块注册表是新接入入口；旧 adapter registry 暂时保留为执行兼容层。
   private agentModuleRegistry: AgentModuleRegistry = new AgentModuleRegistry();
   // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），
   // 供 runOptions.imageDataUrls 透传给工具（ask_sub_agent 转发给子 Agent）。
@@ -2051,10 +2051,10 @@ struct Index {
   }
 
   /**
-   * 子智能体聊天（AgentsPage sendChat 回调）：转发到该 agent 的常驻 harness 实例。
-   * 多轮历史由 harness 的 sessionStore 持久化（沙箱 sessions/），本方法只发本轮——
+   * 子智能体聊天（AgentsPage sendChat 回调）：转发到该 agent 的常驻 adapter 实例。
+   * 多轮历史由 adapter 的 sessionStore 持久化（沙箱 sessions/），本方法只发本轮——
    * 杀 App 重进、切页再回来都能续上（loadAgentChatHistory 读回展示）。
-   * imageUris 非空时走图片路径（harness 内 adopt+编码）；循环/沙箱/记忆/审计全走同一套底座。
+   * imageUris 非空时走图片路径（adapter 内 adopt+编码）；循环/沙箱/记忆/审计全走同一套底座。
    */
   private async sendAgentChat(agentId: string, text: string, imageUris: string[]): Promise<string> {
     let target = this.agentTargetRegistry.get(agentId);

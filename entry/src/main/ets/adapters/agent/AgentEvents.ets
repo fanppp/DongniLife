@@ -21,7 +21,7 @@ import {
   ToolExecutionStartEvent,
   TurnEndEvent,
   TurnStartEvent
-} from './AgentHarnessTypes';
+} from './AgentAdapterTypes';
 
 // 事件构造器（设计稿 §4.2）：ArkTS 严格模式禁匿名对象字面量与 Object.assign，
 // 每种事件用显式具名 interface 全字段字面量构造。集中在此，保证字段齐全。

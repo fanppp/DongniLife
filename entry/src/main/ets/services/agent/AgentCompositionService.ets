@@ -6,8 +6,8 @@ import { HealthAgentModule } from '../../agents/health/HealthAgentModule';
 import { TravelAgentModule } from '../../agents/travel/TravelAgentModule';
 import { PersonalMemoryAgentModule } from '../../agents/personal-memory/PersonalMemoryAgentModule';
 import { AgentDirectory } from './AgentDirectory';
-import { AgentDeps } from '../../adapters/agent/AgentHarnessTypes';
-import { createAgentModuleHarness, AgentHarnessBundle } from '../../adapters/agent/AgentHarnessFactory';
+import { AgentDeps } from '../../adapters/agent/AgentAdapterTypes';
+import { createAgentModuleAdapter, AgentAdapterBundle } from '../../adapters/agent/AgentAdapterFactory';
 import { RuntimeAgentTarget } from '../../adapters/agent/RuntimeAgentTarget';
 import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
 
@@ -15,7 +15,7 @@ export interface AgentCompositionResult {
   directory: AgentDirectory;
   modules: AgentModuleRegistry;
   targets: AgentTargetRegistry;
-  bundles: AgentHarnessBundle[];
+  bundles: AgentAdapterBundle[];
 }
 
 export class AgentCompositionService {
@@ -43,8 +43,8 @@ export class AgentCompositionService {
       filesDirProvider: (): string => filesDir,
       configProvider: configProvider
     };
-    let healthBundle = createAgentModuleHarness(health, storage, filesDir, deps);
-    let travelBundle = createAgentModuleHarness(travel, storage, filesDir, deps);
+    let healthBundle = createAgentModuleAdapter(health, storage, filesDir, deps);
+    let travelBundle = createAgentModuleAdapter(travel, storage, filesDir, deps);
     let healthTarget = new RuntimeAgentTarget(healthBundle.spec, healthBundle.runtimeSpec,
       healthBundle.runtime, healthBundle.scopeFactory);
     let travelTarget = new RuntimeAgentTarget(travelBundle.spec, travelBundle.runtimeSpec,

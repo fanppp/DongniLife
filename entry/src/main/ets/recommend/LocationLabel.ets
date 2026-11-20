@@ -53,7 +53,7 @@ export function recFenceLabel(current: RecGeoPoint, home: RecGeoPoint | null,
 }
 
 // —— P3：围栏迁移检测（持久化基线，TripScenarioDesign §6）——
-// 纯函数/纯模块状态，零 @kit 依赖，node harness 可评测。
+// 纯函数/纯模块状态，零 @kit 依赖，node adapter 可评测。
 
 export interface RecFenceTransition {
   fromLabel: string; // 上次标签（''=基线缺失）

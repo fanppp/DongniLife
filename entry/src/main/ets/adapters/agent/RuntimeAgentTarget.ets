@@ -1,9 +1,9 @@
-import { AgentExecutionTarget, AgentImageAttachments, AgentRunResult, AgentTargetSpec } from './AgentHarnessTypes';
+import { AgentExecutionTarget, AgentImageAttachments, AgentRunResult, AgentTargetSpec } from './AgentAdapterTypes';
 import { AgentRuntime } from '../../agent-core/runtime/AgentRuntime';
 import { AgentScopeFactory } from '../../agent-core/module/AgentScopeFactory';
 import { AgentRuntimeSpec } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { AgentImageEncoder } from './AgentImageEncoder';
-import { AgentEvent, AgentEventListener, AgentTargetDescriptor } from './AgentHarnessTypes';
+import { AgentEvent, AgentEventListener, AgentTargetDescriptor } from './AgentAdapterTypes';
 import { makeAgentEnd, makeAgentError, makeAgentStart, makeToolEnd, makeToolStart,
   makeTurnEnd, makeTurnStart } from './AgentEvents';
 import { RuntimeEvent } from '../../agent-core/runtime/AgentRuntimeTypes';
@@ -42,7 +42,7 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
     return { id: this.spec.id, displayName: this.spec.displayName, description: this.spec.description };
   }
 
-  getSessionStore(): import('./AgentHarnessTypes').AgentSessionStore {
+  getSessionStore(): import('./AgentAdapterTypes').AgentSessionStore {
     return this.spec.sessionStore;
   }
 

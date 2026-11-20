@@ -26,9 +26,9 @@ import { SandboxCheckpointStore } from './SandboxCheckpointStore';
 import {
   AgentDeps,
   AgentTargetSpec
-} from './AgentHarnessTypes';
+} from './AgentAdapterTypes';
 
-interface ModuleHarnessDefinition {
+interface ModuleAdapterDefinition {
   id: string;
   displayName: string;
   description: string;
@@ -37,14 +37,14 @@ interface ModuleHarnessDefinition {
 
 // Agent module adapter: combines module-owned RuntimeSpec/tools with shared
 // session, memory, audit, checkpoint and platform ports.
-// 隔离在此实现（用户铁律：harness 一套，会话/记忆/权限隔离）：
+// 隔离在此实现（用户铁律：adapter 一套，会话/记忆/权限隔离）：
 // - 会话：AgentSessionStore → 沙箱 sessions/main.json（与主聊天会话互不可见）
 // - 记忆：AgentMemory → 沙箱 memory/memory.json（每 agent 独立）
 // - 审计：SandboxAuditWriter → 沙箱 audit/（事件订阅者，终态唯一提交）
 // - 权限/文件：AgentSandbox 路径校验（所有写都被 resolve 拦在沙箱内）
 // 每个子 Agent 一个常驻实例（§4.6），audit/log 订阅者在构造时注册一次。
 
-export interface AgentHarnessBundle {
+export interface AgentAdapterBundle {
   spec: AgentTargetSpec;
   runtime: AgentRuntime;
   runtimeSpec: AgentRuntimeSpec;
@@ -55,7 +55,7 @@ export interface AgentHarnessBundle {
   auditSubscriber: AuditEventSubscriber;
 }
 
-export interface AgentHarnessOptions {
+export interface AgentAdapterOptions {
   // 评测注入 FailingAuditWriter 用（§4.6）；缺省=沙箱文件写。
   auditWriter?: AuditWriter;
 }
@@ -65,8 +65,8 @@ export interface AgentHarnessOptions {
  * tools; this adapter only supplies the per-agent session, memory, sandbox,
  * audit and model ports shared by every agent.
  */
-export function createAgentModuleHarness(module: AgentModule, storage: DataManagerStorage,
-  filesDir: string, depsBase: AgentDeps, options?: AgentHarnessOptions): AgentHarnessBundle {
+export function createAgentModuleAdapter(module: AgentModule, storage: DataManagerStorage,
+  filesDir: string, depsBase: AgentDeps, options?: AgentAdapterOptions): AgentAdapterBundle {
   let moduleScopeFactory = new AgentScopeFactory();
   let moduleScope = moduleScopeFactory.create({
     agentId: module.manifest.id,
@@ -75,15 +75,15 @@ export function createAgentModuleHarness(module: AgentModule, storage: DataManag
     runId: 'module-bootstrap-' + new Date().getTime().toString()
   });
   let moduleSpec = module.createSpec(moduleScope);
-  let moduleDefinition: ModuleHarnessDefinition = {
+  let moduleDefinition: ModuleAdapterDefinition = {
     id: module.manifest.id,
     displayName: module.manifest.displayName,
     description: module.manifest.description,
     systemPrompt: moduleSpec.systemPrompt
   };
-  let bundle = createModuleHarness(moduleDefinition, moduleSpec.tools, moduleSpec, storage, filesDir, depsBase, options);
+  let bundle = createModuleAdapter(moduleDefinition, moduleSpec.tools, moduleSpec, storage, filesDir, depsBase, options);
   // The runtime target consumes the module-owned canonical spec. Memory tools
-  // remain supplied by the shared harness and are appended to module tools.
+  // remain supplied by the shared adapter and are appended to module tools.
   let moduleRuntimeTools: RuntimeTool[] = moduleSpec.tools.slice();
   for (let i = 0; i < bundle.runtimeSpec.tools.length; i++) {
     let candidate = bundle.runtimeSpec.tools[i];
@@ -104,9 +104,9 @@ export function createAgentModuleHarness(module: AgentModule, storage: DataManag
   return bundle;
 }
 
-function createModuleHarness(subSpec: ModuleHarnessDefinition, moduleTools: RuntimeTool[], moduleSpec: AgentRuntimeSpec,
+function createModuleAdapter(subSpec: ModuleAdapterDefinition, moduleTools: RuntimeTool[], moduleSpec: AgentRuntimeSpec,
   storage: DataManagerStorage,
-  filesDir: string, depsBase: AgentDeps, options?: AgentHarnessOptions): AgentHarnessBundle {
+  filesDir: string, depsBase: AgentDeps, options?: AgentAdapterOptions): AgentAdapterBundle {
   let sandbox = new AgentSandbox(filesDir, subSpec.id, storage);
   sandbox.ensureBaseDirs();
   sandbox.storageRef().ensureDir(sandbox.resolve('sessions'));

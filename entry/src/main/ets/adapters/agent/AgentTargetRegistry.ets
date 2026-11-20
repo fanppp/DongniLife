@@ -1,4 +1,4 @@
-import { AgentExecutionTarget } from './AgentHarnessTypes';
+import { AgentExecutionTarget } from './AgentAdapterTypes';
 
 // Agent target registry: id -> resident execution target, app-process lifetime.
 // 只做映射 + list，无跨实例写入口（与旧 AgentRegistry 只读纪律一致）。
@@ -7,12 +7,12 @@ import { AgentExecutionTarget } from './AgentHarnessTypes';
 export class AgentTargetRegistry {
   private instances: AgentExecutionTarget[] = [];
 
-  register(harness: AgentExecutionTarget): void {
-    let id = harness.getDescriptor().id;
+  register(adapter: AgentExecutionTarget): void {
+    let id = adapter.getDescriptor().id;
     if (this.get(id) !== null) {
-      throw new Error('agent harness already registered: ' + id);
+      throw new Error('agent adapter already registered: ' + id);
     }
-    this.instances.push(harness);
+    this.instances.push(adapter);
   }
 
   get(agentId: string): AgentExecutionTarget | null {

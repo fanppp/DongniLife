@@ -13,7 +13,7 @@ import {
 // chatCompletionStream（content 按 delta 切片回调后返回同一个结果对象），
 // 保证 ChatReactAgent.requestCompletion 的 stream/非 stream 分叉读到同一数据源。
 // 取消模拟：hangOnStep 指定的步骤永不 resolve，直到 cancelActiveRequests 被调
-// （reject），供 harness.abort 链路评测。
+// （reject），供 adapter.abort 链路评测。
 
 export interface ScriptedStep {
   content: string;

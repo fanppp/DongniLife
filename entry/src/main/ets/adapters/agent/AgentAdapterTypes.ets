@@ -2,9 +2,9 @@ import { ChatMessage } from '../../pages/chat/ChatSessionTypes';
 import { CloudModelConfig, CloudModelPort } from '../../utils/CloudModelClient';
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 
-// Harness adapter contracts shared by the Agent targets.
-// 铁律：全 App 只有这一套 harness，主/子 Agent 都是实例；会话/记忆/权限相互隔离
-// （隔离由各自的 AgentSessionStore/沙箱实现承担，harness 本体无差别）。
+// Adapter adapter contracts shared by the Agent targets.
+// 铁律：全 App 只有这一套 adapter，主/子 Agent 都是实例；会话/记忆/权限相互隔离
+// （隔离由各自的 AgentSessionStore/沙箱实现承担，adapter 本体无差别）。
 // ArkTS 严格模式：不用索引签名、不用匿名对象字面量；事件=具名 interface +
 // kind 字段 + 消费方显式 switch 后 as 窄化（P0 探针已验证可编译）。
 
@@ -27,7 +27,7 @@ export interface AgentEventBase {
   agentId: string;
   runId: string;
   at: number;
-  // Canonical RuntimeEvent envelope fields. Harness projections preserve
+  // Canonical RuntimeEvent envelope fields. Adapter projections preserve
   // these identifiers so audit/telemetry consumers do not need a second key.
   eventId?: string;
   seq?: number;
@@ -110,7 +110,7 @@ export type AgentEventListener = (event: AgentEvent) => void;
 
 // —— 运行入参/结果 ——
 
-// 图片附件双形态（§4.4）：uris=本地 URI（UI 边界，harness 负责 adopt+编码）；
+// 图片附件双形态（§4.4）：uris=本地 URI（UI 边界，adapter 负责 adopt+编码）；
 // dataUrls=已编码 jpeg data URL（仅 ask_sub_agent 转发，零重编码零再归档）。
 // 显式互斥：同时非空或数组含空串→prompt 直接拒绝。都缺省=纯文本（合法）。
 export interface AgentImageAttachments {

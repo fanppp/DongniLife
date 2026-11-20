@@ -1,6 +1,6 @@
 import { ChatMessage, CHAT_MESSAGE_KIND_CHAT } from '../../pages/chat/ChatSessionTypes';
 import { AgentSandbox } from '../../services/agent/AgentSandbox';
-import { AgentSessionStore as HarnessSessionStore } from './AgentHarnessTypes';
+import { AgentSessionStore as AdapterSessionStore } from './AgentAdapterTypes';
 import { fileIo } from '@kit.CoreFileKit';
 
 // 子 Agent 会话存储（设计稿 §4.3/D3）：沙箱内 sessions/main.json 滚动单会话。
@@ -46,7 +46,7 @@ function fileNameFromPath(path: string): string {
   return slashIndex >= 0 ? path.substring(slashIndex + 1) : path;
 }
 
-export class SandboxSessionStore implements HarnessSessionStore {
+export class SandboxSessionStore implements AdapterSessionStore {
   private sandbox: AgentSandbox;
   private idSeq: number = 0;
 
