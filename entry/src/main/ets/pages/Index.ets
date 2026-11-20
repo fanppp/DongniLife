@@ -161,6 +161,7 @@ import { DataSyncProgressProjector, DataSyncProgressSnapshot } from '../services
 import { DataSyncOutcomePolicy } from '../services/data/DataSyncOutcomePolicy';
 import { DataSyncCommandService } from '../services/data/DataSyncCommandService';
 import { DataSyncLifecycleCallbacks, DataSyncLifecycleService } from '../services/data/DataSyncLifecycleService';
+import { DataSyncStartupOutcomePolicy } from '../services/data/DataSyncStartupOutcomePolicy';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
@@ -489,6 +490,7 @@ struct Index {
   private readonly dataSyncOutcomePolicy: DataSyncOutcomePolicy = new DataSyncOutcomePolicy();
   private readonly dataSyncCommandService: DataSyncCommandService = new DataSyncCommandService();
   private readonly dataSyncLifecycleService: DataSyncLifecycleService = new DataSyncLifecycleService();
+  private readonly dataSyncStartupOutcomePolicy: DataSyncStartupOutcomePolicy = new DataSyncStartupOutcomePolicy();
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
@@ -2782,14 +2784,11 @@ struct Index {
     try {
       let result = await scheduler.run(selection, actions, Date.now(),
         (value: StartupSyncProgress): void => { this.updateStartupSourceProgress(value); }, retryFailed);
-      this.dataManagerSyncFailed = result.failed.length > 0;
-      this.dataManagerProgressPercent = this.dataManagerSyncFailed ? this.dataManagerProgressPercent : 100;
-      this.dataManagerProgressStage = this.dataManagerSyncFailed ? '部分来源未完成' : !scheduler.isEnabled() ? '本次处理已结束' :
-        result.updated.length > 0 ? (retryFailed ? '重试完成' : '已自动更新') : '已是最新';
-      this.dataManagerProgressMessage = result.failed.length > 0 ?
-        result.failed.map((source: string): string => source === 'mail' ? '邮件' : source === 'calendar' ? '日历' : '聊天')
-          .join('、') + '未完成，已保存成功步骤。可点击重试；重新打开应用不会反复执行本轮失败任务。' :
-        '已检查开启的邮件、日历和聊天来源；其他采集内容仍需手动同步。';
+      let outcome = this.dataSyncStartupOutcomePolicy.project(result, retryFailed, scheduler.isEnabled());
+      this.dataManagerSyncFailed = outcome.failed;
+      if (!outcome.failed) { this.dataManagerProgressPercent = outcome.percent; }
+      this.dataManagerProgressStage = outcome.stage;
+      this.dataManagerProgressMessage = outcome.message;
     } catch (e) {
       this.dataManagerSyncFailed = true; this.dataManagerProgressStage = '来源处理未完成';
       this.dataManagerProgressMessage = (e as Error).message;

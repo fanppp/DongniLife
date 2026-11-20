@@ -6,6 +6,7 @@ import { DataSyncOutcomePolicy } from '../main/ets/services/data/DataSyncOutcome
 import { DataSyncRetryPolicy } from '../main/ets/services/data/DataSyncRetryPolicy';
 import { DataSyncLifecycleService, DataSyncLifecycleCallbacks } from '../main/ets/services/data/DataSyncLifecycleService';
 import { DataSyncCommandService } from '../main/ets/services/data/DataSyncCommandService';
+import { DataSyncStartupOutcomePolicy } from '../main/ets/services/data/DataSyncStartupOutcomePolicy';
 import { DataManagerProgress } from '../main/ets/datamanager/DataManagerTypes';
 
 export default function localUnitTest() {
@@ -95,6 +96,17 @@ export default function localUnitTest() {
         startup: async (): Promise<void> => { calls.push('startup'); },
         refresh: async (plan): Promise<void> => { calls.push(plan.mode + ':' + String(plan.collectionOnly)); } });
       expect(calls.join('|')).assertEqual('mail|calendar|startup|collection:true');
+    });
+
+    it('startup outcome policy projects retry and failure states', 0, () => {
+      let policy = new DataSyncStartupOutcomePolicy();
+      let success = policy.project({ updated: ['mail'], failed: [] }, false, true);
+      expect(success.stage).assertEqual('已自动更新');
+      expect(success.percent).assertEqual(100);
+      let failed = policy.project({ updated: ['mail'], failed: ['calendar'] }, true, true);
+      expect(failed.failed).assertEqual(true);
+      expect(failed.stage).assertEqual('部分来源未完成');
+      expect(failed.message.indexOf('日历') >= 0).assertEqual(true);
     });
 
     it('data sync progress projector maps and clamps ranges', 0, () => {
