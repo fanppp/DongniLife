@@ -163,8 +163,7 @@ import { DataSyncRetryPolicy } from '../services/data/DataSyncRetryPolicy';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
-import { ProfileShareTextService } from '../services/share/ProfileShareTextService';
-import { ProfileShareContextService } from '../services/share/ProfileShareContextService';
+import { ProfileShareSnapshotService, ProfileShareSnapshotInput } from '../services/share/ProfileShareSnapshotService';
 import { ProfileShareStreamService } from '../services/share/ProfileShareStreamService';
 import { AGENT_ROUTE_REQUEST_KEY, agentRouteTargetForDomain, consumeAgentRouteIntent } from '../services/agent/AgentRouteIntent';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
@@ -216,7 +215,6 @@ import {
   avatarErrorMessage
 } from '../datamanager/avatar/AvatarTypes';
 import { dataManagerError, dataManagerInfo, dataManagerWarn } from '../datamanager/DataManagerLog';
-import { getAppBundleName } from '../utils/AppIdentity';
 import { AppLogger } from '../utils/AppLogger';
 import { DEBUG_ENABLED_STORAGE_KEY, DebugSettings } from '../utils/DebugSettings';
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
@@ -244,11 +242,9 @@ import {
 import { stringifyJsonCompat } from '../utils/JsonCompat';
 import { buildUserProfilePromptBlock, publishUserProfilePromptBlock } from '../utils/UserProfilePrompt';
 import {
-  createAiGeneratedContentMetadata,
   ensureAiGeneratedTextNotice
 } from '../utils/AiGeneratedContent';
 import {
-  PROFILE_KNOCK_SHARE_UTD,
   ProfileKnockShareService,
   ProfileShareEnvelope,
   ProfileShareReceivedEvent
@@ -294,35 +290,6 @@ interface HdcConnectAttempt {
   body: string;
   message: string;
   health?: HdcHealthResponse;
-}
-
-interface ProfileShareDomainSnapshot {
-  domain: string;
-  title: string;
-  desc: string;
-  fullDesc: string;
-  claims: string[];
-  eventCount: number;
-}
-
-interface ProfileShareRecommendationSnapshot {
-  domain: string;
-  tag: string;
-  title: string;
-  desc: string;
-  meta: string;
-  completed: boolean;
-}
-
-interface ProfileShareSnapshot {
-  updatedLabel: string;
-  completeness: number;
-  totalEvents: number;
-  empty: boolean;
-  domains: ProfileShareDomainSnapshot[];
-  recommendations: ProfileShareRecommendationSnapshot[];
-  activeChatTitle: string;
-  recentChatMessages: string[];
 }
 
 interface CloudAgentTaskSubmitResult {
@@ -565,8 +532,7 @@ struct Index {
   private cloudClient: CloudModelClient = new CloudModelClient();
   private readonly profileShareAnalysisService: ProfileShareAnalysisService =
     new ProfileShareAnalysisService();
-  private readonly profileShareTextService: ProfileShareTextService = new ProfileShareTextService();
-  private readonly profileShareContextService: ProfileShareContextService = new ProfileShareContextService();
+  private readonly profileShareSnapshotService: ProfileShareSnapshotService = new ProfileShareSnapshotService();
   private profileShareStreamService: ProfileShareStreamService | null = null;
   private profileKnockShareService: ProfileKnockShareService = new ProfileKnockShareService();
   private profileKnockShareInitToken: number = 0;
@@ -3028,119 +2994,13 @@ struct Index {
   }
 
   private buildProfileShareEnvelope(): ProfileShareEnvelope {
-    let snapshot = this.buildProfileShareSnapshot();
-    let generationTime = new Date();
-    let generatedAt = generationTime.toISOString();
-    let contentId = 'profile-' + String(generationTime.getTime());
-    return {
-      schemaVersion: 1,
-      typeId: PROFILE_KNOCK_SHARE_UTD,
-      appId: getAppBundleName(),
-      appName: 'MobiInfer LLM Chat',
-      generatedAt: generatedAt,
-      profileText: ensureAiGeneratedTextNotice(this.buildProfileShareText(snapshot)),
-      profile: snapshot,
-      aiGenerated: true,
-      aiContentMetadata: createAiGeneratedContentMetadata(contentId, generatedAt)
+    let input: ProfileShareSnapshotInput = {
+      homeProfile: this.homeProfile,
+      sessions: this.chatSessions,
+      activeSessionId: this.activeChatSessionId,
+      activeMessages: this.activeChatMessages
     };
-  }
-
-  private buildProfileShareSnapshot(): ProfileShareSnapshot {
-    let domains: ProfileShareDomainSnapshot[] = this.homeProfile.domains.slice(0, 12)
-      .map((item: HomeDomainViewModel): ProfileShareDomainSnapshot => {
-        return {
-          domain: item.domain,
-          title: item.title,
-          desc: item.desc,
-          fullDesc: item.fullDesc,
-          claims: item.claims.slice(0, 6),
-          eventCount: item.eventCount
-        };
-      });
-    let recommendations: ProfileShareRecommendationSnapshot[] = this.homeProfile.recommendations.slice(0, 8)
-      .map((item): ProfileShareRecommendationSnapshot => {
-        return {
-          domain: item.domain,
-          tag: item.tag,
-          title: item.title,
-          desc: item.desc,
-          meta: item.meta,
-          completed: item.completed
-        };
-      });
-    return {
-      updatedLabel: this.homeProfile.updatedLabel,
-      completeness: this.homeProfile.completeness,
-      totalEvents: this.homeProfile.totalEvents,
-      empty: this.homeProfile.empty,
-      domains: domains,
-      recommendations: recommendations,
-      activeChatTitle: this.activeChatTitleForProfileShare(),
-      recentChatMessages: this.recentChatLinesForProfileShare()
-    };
-  }
-
-  private buildProfileShareText(snapshot: ProfileShareSnapshot): string {
-    let lines: string[] = [];
-    lines.push('应用：MobiInfer LLM Chat');
-    lines.push('生成时间：' + new Date().toLocaleString());
-    lines.push('画像更新时间：' + (snapshot.updatedLabel.length > 0 ? snapshot.updatedLabel : '未知'));
-    lines.push('画像完整度：' + String(snapshot.completeness) + '%');
-    lines.push('累计事件数：' + String(snapshot.totalEvents));
-    if (snapshot.empty) {
-      lines.push('画像状态：当前画像为空或尚未完成整理。');
-    }
-    lines.push('');
-    lines.push('画像领域：');
-    if (snapshot.domains.length === 0) {
-      lines.push('- 暂无领域摘要');
-    }
-    for (let i = 0; i < snapshot.domains.length; i++) {
-      let domain = snapshot.domains[i];
-      lines.push('- ' + domain.title + '(' + domain.domain + ')：' +
-        this.limitProfileShareText(domain.fullDesc.length > 0 ? domain.fullDesc : domain.desc, 360) +
-        '；事件数=' + String(domain.eventCount));
-      if (domain.claims.length > 0) {
-        lines.push('  证据要点：' + domain.claims.map((claim: string): string =>
-          this.compactProfileShareText(claim, 90)).join('；'));
-      }
-    }
-    lines.push('');
-    lines.push('近期关注/建议：');
-    if (snapshot.recommendations.length === 0) {
-      lines.push('- 暂无建议');
-    }
-    for (let i = 0; i < snapshot.recommendations.length; i++) {
-      let item = snapshot.recommendations[i];
-      lines.push('- [' + item.tag + '] ' + item.title + '：' +
-        this.limitProfileShareText(item.desc, 260) +
-        (item.meta.length > 0 ? '（' + item.meta + '）' : ''));
-    }
-    if (snapshot.recentChatMessages.length > 0) {
-      lines.push('');
-      lines.push('当前聊天上下文摘要：' + snapshot.activeChatTitle);
-      for (let i = 0; i < snapshot.recentChatMessages.length; i++) {
-        lines.push('- ' + snapshot.recentChatMessages[i]);
-      }
-    }
-    return this.limitProfileShareText(lines.join('\n'), 12000);
-  }
-
-  private activeChatTitleForProfileShare(): string {
-    return this.profileShareContextService.activeTitle(this.chatSessions, this.activeChatSessionId);
-  }
-
-  private recentChatLinesForProfileShare(): string[] {
-    return this.profileShareContextService.recentLines(this.activeChatMessages,
-      (text: string, maxLength: number): string => this.compactProfileShareText(text, maxLength));
-  }
-
-  private compactProfileShareText(text: string, maxLength: number): string {
-    return this.profileShareTextService.compact(text, maxLength);
-  }
-
-  private limitProfileShareText(text: string, maxLength: number): string {
-    return this.profileShareTextService.limit(text, maxLength);
+    return this.profileShareSnapshotService.buildEnvelope(input);
   }
 
   private createProfileShareCloudSession(event: ProfileShareReceivedEvent): ChatSessionRecord | null {
@@ -3248,9 +3108,9 @@ struct Index {
       '不要编造未出现的事实，不要输出隐私原文，不要给出医疗、金融、法律等高风险判断。' +
       '请用中文输出 Markdown，包含：同频分(0-100)、核心同频点、关键差异、分数原因、适合一起做的事。';
     let userPrompt = '本机用户画像摘要：\n' +
-      this.limitProfileShareText(localProfile, 12000) +
+      this.profileShareSnapshotService.limitText(localProfile, 12000) +
       '\n\n对方用户画像摘要：\n' +
-      this.limitProfileShareText(remoteProfile, 12000) +
+      this.profileShareSnapshotService.limitText(remoteProfile, 12000) +
       '\n\n请生成一份面向双方用户都能阅读的同频报告。';
     return [
       {
