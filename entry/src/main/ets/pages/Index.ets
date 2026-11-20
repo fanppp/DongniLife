@@ -219,7 +219,6 @@ import { getAppBundleName } from '../utils/AppIdentity';
 import { AppLogger } from '../utils/AppLogger';
 import { DEBUG_ENABLED_STORAGE_KEY, DebugSettings } from '../utils/DebugSettings';
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
-import { AgentRuntimeSpec } from '../agent-core/runtime/AgentRuntimeTypes';
 import { AgentRunService } from '../services/agent/AgentRunService';
 import { ChatToolRuntimeAdapter,
   cloudMessagesToRuntime } from '../harness/AgentRuntimeAdapters';
