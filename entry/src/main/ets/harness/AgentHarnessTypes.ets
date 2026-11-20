@@ -138,8 +138,8 @@ export interface AgentTargetDescriptor {
 
 // 执行目标抽象：旧 AgentHarness 与 TS Runtime Facade 共用同一调用面。
 export interface AgentExecutionTarget {
-  getSpec(): AgentSpec;
   getDescriptor(): AgentTargetDescriptor;
+  getSessionStore(): AgentSessionStore;
   readonly isBusy: boolean;
   prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string): Promise<AgentRunResult>;
   abort(): void;

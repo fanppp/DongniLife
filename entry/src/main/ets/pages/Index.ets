@@ -2110,7 +2110,7 @@ struct Index {
     if (target === null) {
       return [];
     }
-    let messages = target.getSpec().sessionStore.loadHistory();
+    let messages = target.getSessionStore().loadHistory();
     let turns: AgentChatTurn[] = [];
     for (let i = 0; i < messages.length; i++) {
       let message = messages[i];
@@ -2137,7 +2137,7 @@ struct Index {
     if (target === null) {
       return;
     }
-    let store = target.getSpec().sessionStore;
+    let store = target.getSessionStore();
     if (store.clear !== undefined) {
       store.clear();
     }

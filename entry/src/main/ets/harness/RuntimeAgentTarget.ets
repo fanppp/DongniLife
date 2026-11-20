@@ -38,12 +38,12 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
     };
   }
 
-  getSpec(): AgentSpec {
-    return this.spec;
-  }
-
   getDescriptor(): AgentTargetDescriptor {
     return { id: this.spec.id, displayName: this.spec.displayName, description: this.spec.description };
+  }
+
+  getSessionStore(): import('./AgentHarnessTypes').AgentSessionStore {
+    return this.spec.sessionStore;
   }
 
   get isBusy(): boolean {

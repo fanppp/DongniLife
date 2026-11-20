@@ -1,7 +1,7 @@
 import { parseJsonCompat, stringifyJsonCompat } from '../utils/JsonCompat';
 import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
 import { AgentTargetRegistry } from '../harness/AgentTargetRegistry';
-import { AgentImageAttachments, AgentSpec } from '../harness/AgentHarnessTypes';
+import { AgentImageAttachments, AgentTargetDescriptor } from '../harness/AgentHarnessTypes';
 
 // 主→子编排（设计稿 §4.5）：把「转交给子 Agent」注册成主 Agent 的一个 ChatTool。
 // 主 Agent 在 ReAct 循环里自主决定何时调用——与 query_events 同构。
@@ -41,12 +41,12 @@ interface AskAgentStringProp {
   enum?: string[];
 }
 
-function listSpecs(registry: AgentTargetRegistry): AgentSpec[] {
-  return registry.list().map((h): AgentSpec => h.getSpec());
+function listDescriptors(registry: AgentTargetRegistry): AgentTargetDescriptor[] {
+  return registry.list().map((h): AgentTargetDescriptor => h.getDescriptor());
 }
 
 export function buildAskAgentToolDescription(registry: AgentTargetRegistry): string {
-  let specs = listSpecs(registry);
+  let specs = listDescriptors(registry);
   let lines: string[] = [];
   for (let i = 0; i < specs.length; i++) {
     lines.push(specs[i].id + '（' + specs[i].displayName + '：' + specs[i].description + '）');
@@ -62,7 +62,7 @@ export function buildAskAgentToolDescription(registry: AgentTargetRegistry): str
  * 没有子 Agent 注册时返回空串。
  */
 export function buildAgentRoutingPromptBlock(registry: AgentTargetRegistry): string {
-  let specs = listSpecs(registry);
+  let specs = listDescriptors(registry);
   if (specs.length === 0) {
     return '';
   }
@@ -83,7 +83,7 @@ export function createAskAgentTool(registry: AgentTargetRegistry): ChatTool {
   let agentIdProp: AskAgentStringProp = {
     type: 'string',
     description: '目标子智能体 id。',
-    enum: listSpecs(registry).map((spec: AgentSpec): string => spec.id)
+    enum: listDescriptors(registry).map((descriptor: AgentTargetDescriptor): string => descriptor.id)
   };
   properties['agent_id'] = agentIdProp as Object;
   let taskProp: AskAgentStringProp = {
