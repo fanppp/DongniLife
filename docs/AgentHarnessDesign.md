@@ -422,7 +422,7 @@ export interface CloudModelPort {
 - 新建 adapters/agent/ 7 文件（§4 清单，含 AuditWriter 接口）+ ChatReactAgent
   结构化回调（并存）+ AgentSessionStore + AgentsPage 聊天改走 adapter
   实例（多轮持久化+图片输入）。
-- **LegacyRunner 保留但仅剩评测在用**：新增 `AgentRuntimeTarget`
+- **旧执行器已删除**：`AgentRuntimeTarget` 是唯一生产执行目标
   （薄壳：保持 ask_sub_agent 原调用签名，内部**直接调
   `instance.prompt()`，不经过 Runner.run**，§4.6 owner 不变量）；
   ask_sub_agent 切到 adapter。审计写入方=adapter 审计事件订阅者
