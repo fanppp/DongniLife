@@ -28,7 +28,8 @@ export class AgentCompositionService {
     let personalMemory = new PersonalMemoryAgentModule();
     directory.register(health.manifest);
     directory.register(travel.manifest);
-    directory.register(personalMemory.manifest);
+    // The A2A extension is a module, but it is not a sandbox chat target and
+    // therefore must not appear in the AgentsPage directory projection.
 
     let modules = new AgentModuleRegistry();
     modules.register(main);
