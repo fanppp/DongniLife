@@ -4,6 +4,7 @@ import { DataSyncOperationCoordinator } from '../main/ets/services/data/DataSync
 import { DataSyncProgressProjector } from '../main/ets/services/data/DataSyncProgressProjector';
 import { DataSyncOutcomePolicy } from '../main/ets/services/data/DataSyncOutcomePolicy';
 import { DataSyncRetryPolicy } from '../main/ets/services/data/DataSyncRetryPolicy';
+import { DataSyncLifecycleService, DataSyncLifecycleCallbacks } from '../main/ets/services/data/DataSyncLifecycleService';
 import { DataManagerProgress } from '../main/ets/datamanager/DataManagerTypes';
 
 export default function localUnitTest() {
@@ -52,6 +53,25 @@ export default function localUnitTest() {
       let second = coordinator.begin('startup');
       expect(second === 2).assertEqual(true);
       expect(coordinator.currentKind()).assertEqual('startup');
+    });
+
+    it('data sync lifecycle initializes and cleans up through callbacks', 0, () => {
+      let lifecycle = new DataSyncLifecycleService();
+      let events: string[] = [];
+      let callbacks: DataSyncLifecycleCallbacks = {
+        clearActivities: (): void => { events.push('clear'); },
+        stopProgressTimer: (): void => { events.push('stop'); },
+        startProgressTimer: (): void => { events.push('start'); },
+        refreshActivities: (): void => { events.push('refresh'); },
+        setRunning: (running: boolean): void => { events.push(running ? 'running' : 'idle'); },
+        setStartupRunning: (running: boolean): void => { events.push(running ? 'startup' : 'no-startup'); },
+        resetProgress: (title: string, message: string): void => { events.push(title + ':' + message); }
+      };
+      let epoch = lifecycle.begin('startup', '每日自动更新', '准备中', callbacks);
+      expect(epoch === 1).assertEqual(true);
+      expect(lifecycle.begin('mail', '邮件', '', callbacks) === null).assertEqual(true);
+      lifecycle.end(callbacks);
+      expect(events.join('|')).assertEqual('clear|stop|startup|running|每日自动更新:准备中|start|refresh|stop|no-startup|idle');
     });
 
     it('data sync progress projector maps and clamps ranges', 0, () => {
