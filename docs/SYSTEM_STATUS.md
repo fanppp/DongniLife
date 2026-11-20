@@ -1,7 +1,7 @@
 # 懂你 Life · 系统现状与待做清单
 
 > 更新：2026-11-19（截图意图分发落地后）。本文档只描述**当前代码真实状态**；
-> 设计过程稿见 `docs/SubAgentsDesign.md`、`docs/RecommendationDesign.md`、
+> 设计过程稿见 `docs/AgentAdapterDesign.md`、`docs/RecommendationDesign.md`、
 > `docs/TripScenarioDesign.md`（P3 详设，含 codex 4 轮审核记录）、
 > `docs/IntentRoutingDesign.md`（意图分发，一轮窄审），
 > 产品范围见 `docs/PRODUCT_REQUIREMENTS_V1.md`。
@@ -102,7 +102,7 @@
 - **UI**：ShareResultPage 每张截图卡下 `IntentCards` 区（title/summary/忽略/确认按钮，
   已执行→"已添加 ✓"禁用），状态一律按 proposal.uid（装配期稳定键）增删，
   敏感内容过既有 showAlertDialog 确认流。
-- **验证**：node harness `tools/build_intent_harness.py`（新增）实跑
+- **验证**：node harness `devecocli check arkts`（新增）实跑
   pure/integration 两套全过（验收矩阵 1-6：门槛/白名单/降序/uid/信号落盘/
   consumeOverlapping/express 字段/food→MealScenario.assemble 公开路径消费/fallback 空）；
   trip harness 五套回归全过 TOTAL FAILURES:0；assembleHap BUILD SUCCESSFUL+signed hap
@@ -140,7 +140,7 @@
   内 P3 新代码的 3 个 ArkTS 错误而 FAIL**（PermissionRequestResult 命名空间/any 联合类型），
   修复后才转绿——错误定位在新文件内即证明编译器真进入了 P3 代码（Index.ets 有 18 处
   TripScenario/RecLocationService 引用，新文件均在可达 import 图内）。
-- **逻辑评测**：node harness（tsc 编 CJS + fs/crypto 真桩）**实跑**（工具 `tools/build_trip_harness.py`）：
+- **逻辑评测**：node harness（tsc 编 CJS + fs/crypto 真桩）**实跑**（工具 `devecocli build --build-mode debug`）：
   recommend 五套 pure-meal/integration-meal/integration-express/pure-trip/integration-trip
   全过（TOTAL FAILURES: 0，本轮实跑输出）。P3 评测覆盖围栏基线/迁移/过旧/未知版本、
   城市归一化、信号 TTL/到达字段合并/consumeOverlapping、payload 逐字段解析、R1/R2/R3 规则与优先序、
@@ -176,7 +176,7 @@
 | # | 事项 | 依赖 | 说明 |
 |---|---|---|---|
 | T1 | ~~**装机实测**~~ ✅ **主体已走查**（2026-11-19 真机，详见 §2.4）：智能体Tab/此刻推荐反馈落盘/聊天save_trip/trip行前提醒/**截图分享trip意图卡→确认→信号落盘**/express已取件负面用例 均通过。残留待验：LOCATION权限三分支+定位围栏（需开位置服务开关）、到达城市在途推荐（需人在目的地）、express意图卡正面用例（分享未取件截图） | 用户配合开开关/换地点/分享未取件图 | — |
-| T2 | E1-E4 + recommend 评测挂进 `entry/src/test/`（CI 化） | hvigor test 脚手架确认 | 评测代码已就位（agents/health/HealthEvalCases、recommend/*EvalCases、trip/TripEvalCases）；node harness（tools/build_trip_harness.py）已能实跑，差 hvigor test 入口挂载 |
+| T2 | E1-E4 + recommend 评测挂进 `entry/src/test/`（CI 化） | hvigor test 脚手架确认 | 评测代码已就位（agents/health/HealthEvalCases、recommend/*EvalCases、trip/TripEvalCases）；node harness（devecocli build --build-mode debug）已能实跑，差 hvigor test 入口挂载 |
 | T3 | 完整画像展示页（堵 §2.3 缺口） | 需用户确认做不做 | 把 loadProfileMarkdown 的系统推断画像呈现给用户，与手填资料页并列或合并 |
 
 ### 3.2 推荐管线后续期（设计稿已定，见 RecommendationDesign §10）
