@@ -156,6 +156,7 @@ import { MainChatRunService } from '../services/chat/MainChatRunService';
 import { MainChatRunStateService } from '../services/chat/MainChatRunStateService';
 import { MainChatStreamPersistenceService } from '../services/chat/MainChatStreamPersistenceService';
 import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
+import { MainDataManagerService } from '../services/data/MainDataManagerService';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import {
   AgentChatTurn,
@@ -502,6 +503,7 @@ struct Index {
 
   private filesDir: string = '';
   private dataManagerFacade: DataManagerFacade | null = null;
+  private readonly mainDataManagerService: MainDataManagerService = new MainDataManagerService();
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：子 Agent adapter 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
@@ -1632,23 +1634,9 @@ struct Index {
       return;
     }
     dataManagerInfo('initDataManager start: filesDir=' + this.filesDir);
-    this.dataManagerFacade = new DataManagerFacade(this.filesDir);
-    this.dataManagerFacade.ensureReady();
-    this.registerDataManagerChatTools();
+    this.dataManagerFacade = this.mainDataManagerService.initialize(this.filesDir, this.chatToolRegistry);
     this.reloadDataManagerViewModels();
     dataManagerInfo('initDataManager done');
-  }
-
-  private registerDataManagerChatTools(): void {
-    this.chatToolRegistry.registerTool(createQueryEventsTool(
-      (): boolean => this.dataManagerFacade !== null && this.dataManagerFacade.hasBuiltIndexes(),
-      (options: QueryOptions): QueryResult => {
-        if (this.dataManagerFacade === null) {
-          throw new Error('DataManager is not initialized.');
-        }
-        return this.dataManagerFacade.queryIndexedEvents(options);
-      }
-    ));
   }
 
   private initAgents(): void {
