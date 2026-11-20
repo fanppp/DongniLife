@@ -353,7 +353,7 @@ execute: async (argsText, ctx) => {
     Runner 内联审计留调用点**——adapter 是"薄壳"：直接调 `instance.prompt()`，
     不经过 Runner.run（Runner 的内联审计代码只在 Runner.run 里执行，不被
     adapter 触达即不双写）；
-  - 评测通过 Runtime contract tests 覆盖，不再保留旧 Runner 评测路径
+  - 评测通过 Runtime contract tests 覆盖，不再保留旧执行器评测路径
     审计照常，且评测 runId 用 `eval-` 前缀（现状机制），与生产 run 天然隔离；
   - 结构性保证：`AgentRuntimeTarget` 不 import LegacyRunner（它只依赖
     AgentTarget），Runner 也不 import harness——两条路径无共享审计写入代码，
