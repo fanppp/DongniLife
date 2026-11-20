@@ -2361,35 +2361,15 @@ struct Index {
     let scheduler = new StartupSourceSync(this.filesDir);
     let syncMetrics = new SyncMetrics();
     try {
-      if (readCalendar && calendarEnabled) {
-        this.dataManagerProgressStage = '更新日历';
-        syncMetrics.mark('更新日历');
-        try {
-          scheduler.markAttempted('calendar');
-          await this.mainSourceSyncService.refreshCalendar(getContext(this) as common.Context,
-            (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); }); calendarError = '';
-          new StartupSourceSync(this.filesDir).markSynced('calendar');
-        }
-        catch (e) {
-          scheduler.markFailed('calendar');
-          calendarError = (e as Error).message;
-          dataManagerWarn('Calendar unavailable; continuing other memory sources');
-          this.appendCloudLog('Calendar refresh failed: ' + calendarError);
-        }
-        this.reloadDataManagerViewModels();
-      }
-      if (mailEnabled) {
-        this.dataManagerProgressStage = '更新邮件';
-        syncMetrics.mark('更新邮件');
-        try {
-          scheduler.markAttempted('mail');
-          await this.mainSourceSyncService.refreshMail(this.filesDir, this.getDataManagerModelConfig(), (message: string): void => {
-            this.dataManagerProgressMessage = message;
-          }, (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
-          new StartupSourceSync(this.filesDir).markSynced('mail');
-        } catch (e) { scheduler.markFailed('mail'); mailError = (e as Error).message; }
-        this.reloadDataManagerViewModels();
-      }
+      let sourceBatch = await this.mainSourceSyncService.executeConfiguredSources(
+        getContext(this) as common.Context, this.filesDir, this.getDataManagerModelConfig(),
+        readCalendar, calendarEnabled, mailEnabled,
+        (stage: string): void => { this.dataManagerProgressStage = stage; syncMetrics.mark(stage); },
+        (message: string): void => { this.dataManagerProgressMessage = message; },
+        (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
+      calendarError = sourceBatch.calendarError; mailError = sourceBatch.mailError;
+      if (calendarError.length > 0) { dataManagerWarn('Calendar unavailable; continuing other memory sources'); }
+      this.reloadDataManagerViewModels();
       if (!readCalendar && calendarEnabled && !calendarError) {
         let readAt = Date.parse(new CalendarMemoryStore(this.filesDir).snapshot().syncedAt);
         if (Number.isFinite(readAt)) { new StartupSourceSync(this.filesDir).markSynced('calendar', readAt); }

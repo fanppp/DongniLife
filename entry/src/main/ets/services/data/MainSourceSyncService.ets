@@ -6,6 +6,7 @@ import { DataManagerProgress } from '../../datamanager/DataManagerTypes';
 import { StartupSourceSync } from '../../utils/StartupSourceSync';
 
 export interface SourceSyncResult { ok: boolean; error: string; }
+export interface SourceSyncBatchResult { calendarError: string; mailError: string; }
 
 export class MainSourceSyncService {
   async readiness(context: common.Context, filesDir: string): Promise<boolean[]> {
@@ -56,5 +57,24 @@ export class MainSourceSyncService {
       scheduler.markFailed('calendar');
       return { ok: false, error };
     }
+  }
+
+  async executeConfiguredSources(context: common.Context, filesDir: string, config: DataManagerModelConfig,
+    readCalendar: boolean, calendarEnabled: boolean, mailEnabled: boolean,
+    onStage: (stage: string) => void, onMessage: (message: string) => void,
+    onProgress: (progress: DataManagerProgress) => void): Promise<SourceSyncBatchResult> {
+    let calendarError = '';
+    let mailError = '';
+    if (readCalendar && calendarEnabled) {
+      onStage('更新日历');
+      let calendar = await this.executeCalendarRead(context, filesDir, onProgress);
+      calendarError = calendar.error;
+    }
+    if (mailEnabled) {
+      onStage('更新邮件');
+      let mail = await this.executeMail(filesDir, config, onMessage, onProgress);
+      mailError = mail.error;
+    }
+    return { calendarError, mailError };
   }
 }
