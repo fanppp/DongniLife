@@ -2,6 +2,7 @@ import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from
 import { agentRouteTargetForDomain } from '../main/ets/services/agent/AgentRouteIntent';
 import { DataSyncOperationCoordinator } from '../main/ets/services/data/DataSyncOperationCoordinator';
 import { DataSyncProgressProjector } from '../main/ets/services/data/DataSyncProgressProjector';
+import { DataSyncOutcomePolicy } from '../main/ets/services/data/DataSyncOutcomePolicy';
 import { DataManagerProgress } from '../main/ets/datamanager/DataManagerTypes';
 
 export default function localUnitTest() {
@@ -57,6 +58,13 @@ export default function localUnitTest() {
       expect(snapshot.percent === 65).assertEqual(true);
       expect(snapshot.current === 4 && snapshot.total === 5).assertEqual(true);
       expect(projector.project({ stage: '', message: '', percent: 200, current: 0, total: 0 }).percent === 100).assertEqual(true);
+    });
+
+    it('data sync outcome policy joins source failures', 0, () => {
+      let policy = new DataSyncOutcomePolicy();
+      expect(policy.sourceError('calendar failed', 'mail failed')).assertEqual('日历：calendar failed；邮件：mail failed');
+      expect(policy.sourceError('', '')).assertEqual('');
+      expect(policy.hasErrors(policy.sourceError('calendar failed', ''))).assertEqual(true);
     });
   });
 }
