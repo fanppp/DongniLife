@@ -404,6 +404,8 @@ PersistentStorage.persistProp('endpointDefault.avatarImageOutputFormat', '');
 @Entry
 @Component
 struct Index {
+  @StorageProp('agentRouteRequest') @Watch('onAgentRouteRequestChanged')
+  private agentRouteRequest: string = '';
   @State autoConfirm: boolean = true;
   @StorageLink(FIRST_LAUNCH_ONBOARDING_STORAGE_KEY) firstLaunchOnboardingVersion: string = '';
   @StorageLink(SYNC_REMINDER_SUPPRESSED_KEY) syncReminderSuppressed: boolean = false;
@@ -418,6 +420,7 @@ struct Index {
   @StorageProp(DEBUG_ENABLED_STORAGE_KEY) @Watch('onDebugEnabledChanged') private debugEnabled: boolean = false;
   @StorageProp(PENDING_SHARE_IMAGE_REQUEST_KEY) @Watch('onPendingShareImageChanged')
   private pendingShareImageRequest: string = '';
+  @State private agentRouteTargetId: string = '';
   @StorageLink(SHARE_MEMORY_SAVE_REQUEST_KEY) @Watch('onShareMemorySaveRequested')
   private shareMemorySaveToken: string = '';
   @StorageProp(HUAWEI_ACCOUNT_SESSION_KEY) @Watch('onAiAccountSessionChanged')
@@ -2606,6 +2609,15 @@ struct Index {
     }
   }
 
+  private onAgentRouteRequestChanged(): void {
+    let requested = this.agentRouteRequest.trim().toLowerCase();
+    if (requested.length === 0) return;
+    AppStorage.setOrCreate('agentRouteRequest', '');
+    this.agentRouteTargetId = requested.indexOf('travel') >= 0 || requested.indexOf('行程') >= 0 ? 'travel' :
+      requested.indexOf('health') >= 0 || requested.indexOf('饮食') >= 0 ? 'health' : requested;
+    this.currentTab = MainTabIndex.Agents;
+  }
+
   private openShareResultPage(raw: string): void {
     let request = ShareImageBridge.parseRequest(raw);
     if (request === null) {
@@ -4073,6 +4085,7 @@ struct Index {
     TabContent() {
       AgentsPage({
         overviews: this.agentOverviews,
+        initialAgentId: this.agentRouteTargetId,
         navigationBottomInset: this.mainTabBottomInset(),
         loadDetail: (agentId: string): AgentDetail => {
           return this.agentWorkspace === null ? { id: agentId, displayName: '', description: '', memoryEntries: [], audits: [] } :

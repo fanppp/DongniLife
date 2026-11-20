@@ -11,9 +11,9 @@ import {
   AgentToolCallRecord
 } from '../../services/agent/AgentTypes';
 
-// 智能体页（功能1）：展示所有子智能体，点进详情查看该 Agent 的记忆条目
+// 智能体页（功能1）：展示所有扩展 Agent，点进详情查看 Agent 的记忆条目
 // （进餐记录 / 旅游规划记录等）与审计流水（每次任务的输入/工具调用/回答）。
-// 详情页顶部支持与子智能体直接多轮聊天（走 adapter 底座，会话持久化在
+// 详情页顶部支持与扩展 Agent 直接多轮聊天（走 adapter 底座，会话持久化在
 // 该 Agent 自己的沙箱里——杀 App 重进仍在），支持发图片（如饮食照片）。
 // 记忆/审计数据仍由 Index 经 AgentRegistry 只读提供，本页不做任何持久化写入。
 
@@ -24,6 +24,7 @@ const SUB_AGENT_CHAT_IMAGE_MAX = 4;
 export struct AgentsPage {
   @Prop overviews: AgentOverview[] = [];
   @Prop navigationBottomInset: number = 0;
+  @Prop @Watch('onInitialAgentIdChanged') initialAgentId: string = '';
   loadDetail: (agentId: string) => AgentDetail = (): AgentDetail => {
     return { id: '', displayName: '', description: '', memoryEntries: [], audits: [] };
   };
@@ -50,6 +51,14 @@ export struct AgentsPage {
   @State private chatBusy: boolean = false;
   @State private pendingImageUris: string[] = [];
   private pageScroller: Scroller = new Scroller();
+
+  aboutToAppear(): void {
+    if (this.initialAgentId.length > 0) this.openAgent(this.initialAgentId);
+  }
+
+  private onInitialAgentIdChanged(): void {
+    if (this.initialAgentId.length > 0) this.openAgent(this.initialAgentId);
+  }
 
   private agentIconText(id: string): string {
     let value = AGENT_ICON_TEXT[id];

@@ -311,7 +311,9 @@ struct ShareResultPage {
   }
 
   private agentPlaceholder(domain: string): void {
-    showToastSafely(domain + ' Agent 即将上线，当前可先保存为记忆', 2000);
+    AppStorage.setOrCreate('agentRouteRequest', domain);
+    showToastSafely('已转到 ' + domain + ' Agent', 1500);
+    router.back();
   }
 
   // —— 意图卡（IntentRoutingDesign §3.4）：用户点「确认」才执行，防重复只认 uid ——
