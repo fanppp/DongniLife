@@ -35,7 +35,7 @@
 | ShareInsightService 输出 `todo`（单个）+ `structured`（6 个扁平字段）+ `domains`（5 个标签） | 无"意图"概念；一张图只能携带一个 todo；structured.travel 是自由文本，没人消费 |
 | ShareMemoryWriter.maybeWriteExpressSignal：保存时 if(todo.type=='pickup' \|\| order 非空) 落 express 信号 | 意图处理硬编码在 writer 里，加一种意图就要改 writer（违反配置驱动铁律） |
 | ShareResultPage 领域 chips 点击 → subAgentPlaceholder toast | PRD 8.5 第⑥步"分发子 Agent"是占位 |
-| travel executeSaveTrip 绑死 SubAgentToolEnv（memory/filesDir） | 分享链路无法复用，逻辑要抽纯函数 |
+| travel executeSaveTrip 绑死 AgentAdapterToolEnv（memory/filesDir） | 分享链路无法复用，逻辑要抽纯函数 |
 | meal 场景 parseMeals 靠 MEAL_KEYWORDS 关键词扫 health memory 文本 | food 意图只要按含关键词格式写 health memory 即可零改动接通推荐 |
 
 ## 三、架构：意图 → 处理器注册表（照 RecScenario 模式）
@@ -132,8 +132,8 @@ handler.buildProposal 返回 null 兜底丢弃（如 trip 缺 destination 或 st
   TravelAgentSpec.executeSaveTrip 改为薄壳：parseJsonCompat 参数 + 调 saveTripSignal +
   ok/error payload 包装；TripIntentHandler.execute 直接调 saveTripSignal。
   **分享链路和聊天链路写信号是同一条代码路径**，杜绝双实现漂移。
-- 沙箱 memory 写法（在 TripSignalWriter 内）：`new SubAgentSandbox(filesDir, 'travel', storage)` +
-  `new SubAgentMemory(sandbox)`（真实构造签名已核实：Sandbox(filesDir, agentId, storage)；
+- 沙箱 memory 写法（在 TripSignalWriter 内）：`new AgentSandbox(filesDir, 'travel', storage)` +
+  `new AgentMemory(sandbox)`（真实构造签名已核实：Sandbox(filesDir, agentId, storage)；
   memory.add 自带串行队列，跨实例最终一致即可——推荐管线读的是信号文件不是 memory）。
 
 **ExpressIntentHandler**
@@ -153,10 +153,10 @@ handler.buildProposal 返回 null 兜底丢弃（如 trip 缺 destination 或 st
   `用户用餐记录：{meal} 吃了 {foods}（来源：截图分享 {time}）`
   ——刻意含 '用餐记录'/'吃了' 关键词，meal 场景 MEAL_KEYWORDS 现有解析直接命中，
   饭点推荐/营养标签规则零改动接通。source='main'。
-- ⚠ 餐段猜定的诚实边界：`SubAgentMemory.add` 的 createdAt 固定为写入时刻、不可覆盖，
+- ⚠ 餐段猜定的诚实边界：`AgentMemory.add` 的 createdAt 固定为写入时刻、不可覆盖，
   而 MealScenario 用 `recGuessMealSlot(entry.createdAt)` 猜餐段——晚上确认一张午餐截图
   会被猜成宵夜段，"本餐未记录"规则可能在错误的餐段生效。本期接受（fields.meal 已写进
-  文本供人读），根治属 T9 结构化餐食（记录带真实餐次时间戳），不在本期扩 SubAgentMemory API。
+  文本供人读），根治属 T9 结构化餐食（记录带真实餐次时间戳），不在本期扩 AgentMemory API。
 - 边界：只记文本，不做照片→结构化餐食（那是 T9/D 块）；不碰健康数值。
 
 ### 3.4 ShareResultPage UI 增量
@@ -199,13 +199,13 @@ handler.buildProposal 返回 null 兜底丢弃（如 trip 缺 destination 或 st
 不做（明确出圈）：payment/collection/health_metric/list 意图（等各自存储立项）、
 全自动执行、意图卡进桌面卡片（T5 一起）、食物照片结构化（T9）。
 
-验收矩阵（node harness 可跑纯逻辑段）：
+验收矩阵（node adapter 可跑纯逻辑段）：
 1. 模型输出 3 意图（trip 0.9 + express 0.8 + food 0.4）→ 解析后 intents 长度 2（food 被 confidence 门槛丢弃），按降序。
 2. 未知 type='payment' → 丢弃；fields 缺 destination 的 trip → buildProposal null。
 3. trip execute → 信号文件出现 kind='trip' 且 consumeOverlapping 生效（重叠旧信号被删）；与聊天 save_trip 走同一函数（单实现断言：改一处两条链路行为一致）。
 4. express picked_up=true → null；false → execute 落信号，字段与旧 maybeWriteExpressSignal 输出等价。
 5. food execute → health memory 追加含 '吃了' 关键词条目；经 MealScenario 公开路径验证：
-   assemble(deps, trigger) 后 ctx.meals 含该条（parseMeals 是 private，harness 不直接调——审稿第4条）。
+   assemble(deps, trigger) 后 ctx.meals 含该条（parseMeals 是 private，adapter 不直接调——审稿第4条）。
 6. fallbackShareInsight（模型不可用）→ intents=[]，页面意图区不渲染。
 7. 装机走查：分享高铁票截图 → 意图卡出现 → 确认 → 首页 trip_planned 推荐出现；
    分享外卖订单截图 → food 卡 → 确认 → 智能体页 health 记忆可见该条 → 饭点 meal 推荐触发。

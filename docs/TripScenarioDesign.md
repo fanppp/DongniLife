@@ -33,7 +33,7 @@
 | 5 | Q4 降级要用户可见文案 | §8：位置开关下加固定说明文案（精确不可用→围栏失效、城市级仍可用），不暴露坐标 |
 | 6 | Q5 节流改明确产品边界 | §4-D2/§13：写死「到达感知非实时，最大延迟=用户下次打开首页的间隔+节流窗」；节流计时用 lastSuccessProbeAt，失败不阻塞下次重试 |
 | 7 | RecSignals 兼容细节 | §5.2：fileName 只接受两个模块级常量（非自由路径）；ttlDays 校验收敛 [1,60]、非法回落默认 3；TTL 语义统一 = detectedAt + ttlDays×24h；trip 信号 ttlDays 由 save_trip 按 endDate+1 天折算后写入（文档与实现同一口径）；express 零变化 |
-| 8 | SubAgentToolEnv.filesDir 完整迁移 | §9：接口 + Runner 构造（env.filesDir = 宿主 filesDir，非 sandbox.root，理由：信号文件在沙箱外）+ travel/health createTools 签名 + 全部评测构造点，清单列出 |
+| 8 | AgentAdapterToolEnv.filesDir 完整迁移 | §9：接口 + Runner 构造（env.filesDir = 宿主 filesDir，非 sandbox.root，理由：信号文件在沙箱外）+ travel/health createTools 签名 + 全部评测构造点，清单列出 |
 | 9 | ArkTS 验收条件写死 | 新增 §11.5 实施注意清单（命名 interface/逐字段类型检查/闭包收窄/保留字/默认参数与 ?? 以 DevEco 编译为准） |
 | 10 | 隐私不能只靠 llmPrompt null | §5.3/§10：事实核查——现有 RecService.runPipeline **根本不调用 llmPrompt**（llmUsed 恒 false，P1 起 LLM 生成未启用），trip 无新增外发路径；评测加硬断言：SafeContext JSON 不含 destination/arrivedCity/pois 原文（recSafeContextLeaks）+ trip 场景 llmPrompt() 必须返回 null（防未来启用 LLM 生成时误接）；审计侧 title/desc 已有 summarizeText 20/60 字截断（现成），无界写入不存在 |
 
@@ -72,7 +72,7 @@
 | 触发范式现成：P2 = 数据落盘 → AppStorage 信箱 → Index `triggerExpressRecommendation()` 构造 RecTrigger → `recService.onTrigger` | `pages/Index.ets:2650-2664` |
 | `RecScenario.ruleCandidates(ctx)` 是**同步**方法；`assemble` 异步但 `RecScenarioDeps` 全是同步回调 → 场景内不能发网络请求 | `recommend/RecTypes.ets:238-253` |
 | **RecService.runPipeline 不调用 llmPrompt**（llmUsed 恒 false；LLM 文案生成 P1 起就未启用，接口留位） | `recommend/RecService.ets:127-204` |
-| travel 子 Agent `createTools` 返回 `[]`；`SubAgentToolEnv` 现无 filesDir 字段，但 `SubAgentRunner.run(agentId,...,filesDir)` 入参有宿主 filesDir，且 `options.filesDir = sandbox.root`（两者不同值） | `agents/travel/TravelAgentSpec.ets:27`、`agents/SubAgentRunner.ets:78-114`、`agents/SubAgentTypes.ets:52-57` |
+| travel 子 Agent `createTools` 返回 `[]`；`AgentAdapterToolEnv` 现无 filesDir 字段，但 `AgentRuntimeTarget.run(agentId,...,filesDir)` 入参有宿主 filesDir，且 `options.filesDir = sandbox.root`（两者不同值） | `agents/travel/TravelAgentSpec.ets:27`、`agents/AgentRuntimeTarget.ets:78-114`、`services/agent/AgentTypes.ets:52-57` |
 | 分享洞察已有 `structured.travel` 自由文本字段，但无日期解析 | `utils/ShareMemoryWriter.ets:78` |
 | 首页可见时已有节流入口 `refreshMomentRecommendations()`（onPageShow + 切 Home tab） | `pages/Index.ets:2712,2927` |
 | 采集设置页现成（各项独立开关），PRD 要求位置采集可独立关闭 | `pages/settings/SettingsCenterPage.ets`（CollectionForm* 控件族） |
@@ -89,7 +89,7 @@
 5. `TripScenario`（recommend/trip/，第三个场景）：trip_planned / location_fence 两类触发，
    端侧模板候选（行前提醒 / 在途推荐 / 到家联动）；
 6. Index 接线：deps.locationLabel 换真实缓存标签；首页可见时串行探测链 + 触发；
-7. TripEvalCases：node harness 评测（§10 矩阵）。
+7. TripEvalCases：node adapter 评测（§10 矩阵）。
 
 **本轮不做（诚实声明，防范围蔓延）：**
 
@@ -400,19 +400,19 @@ adcode 方案记入 §12 遗留，等产品化阶段有真实误判案例再上�
 
 ## 9. T10：travel 子 Agent `save_trip` 工具
 
-**SubAgentToolEnv.filesDir 迁移清单（上轮清单#8，编译接缝全列出）**：
+**AgentAdapterToolEnv.filesDir 迁移清单（上轮清单#8，编译接缝全列出）**：
 
 | 文件 | 改动 |
 |---|---|
-| `agents/SubAgentTypes.ets` | `SubAgentToolEnv` 增 `filesDir: string`（**宿主 filesDir**，非 sandbox.root——信号文件 `recommend/signals/trip.json` 在沙箱外，sandbox.resolve 九条防逃逸会拒绝越界路径） |
-| `agents/SubAgentRunner.ets` | env 构造处（:100-105）增 `filesDir: filesDir`（run 入参现成） |
+| `services/agent/AgentTypes.ets` | `AgentAdapterToolEnv` 增 `filesDir: string`（**宿主 filesDir**，非 sandbox.root——信号文件 `recommend/signals/trip.json` 在沙箱外，sandbox.resolve 九条防逃逸会拒绝越界路径） |
+| `agents/AgentRuntimeTarget.ets` | env 构造处（:100-105）增 `filesDir: filesDir`（run 入参现成） |
 | `agents/travel/TravelAgentSpec.ets` | createTools 实装 save_trip（用 env.filesDir） |
 | `agents/health/HealthAgentSpec.ets` | createTools 签名不变（`_env` 已忽略），零改动 |
-| `agents/health/HealthEvalCases.ets`、`agents/travel/TravelEvalCases.ets`、`agents/SubAgentEval.ets` | 评测中所有构造 SubAgentToolEnv/mock env 的点补 filesDir 字段（编码时 grep `SubAgentToolEnv` 全量核对） |
+| `agents/health/HealthEvalCases.ets`、`agents/travel/TravelEvalCases.ets`、`agents/RuntimeContractTest.ets` | 评测中所有构造 AgentAdapterToolEnv/mock env 的点补 filesDir 字段（编码时 grep `AgentAdapterToolEnv` 全量核对） |
 
 **save_trip 工具定义**：
 
-- name `save_trip`；parameters（JSON Schema，命名 interface 构造，仿 SubAgentRunner
+- name `save_trip`；parameters（JSON Schema，命名 interface 构造，仿 AgentRuntimeTarget
   saveMemoryParams 现成写法）：`destination`(string,必填,「标准城市名，如：杭州」)、
   `start_date`(string,必填,YYYY-MM-DD)、`end_date`(string,可选,默认=start_date)；
 - execute（异步）：
@@ -438,13 +438,13 @@ adcode 方案记入 §12 遗留，等产品化阶段有真实误判案例再上�
   （无状态工具类，ShareMemoryWriter.save 同款用法，已核 :17），**不给 env 加 storage 字段**
   （最小改动面）。**诚实标注：这是临时兼容方案**（回应上轮清单#4）——绕过依赖注入、
   降低测试替换能力；DataManagerStorage 本身无状态、filesDir 由 env 传入（与宿主同一目录
-  口径），行为无风险。依赖注入化（storage 进 SubAgentToolEnv 或注入 RecSignals 工厂）
+  口径），行为无风险。依赖注入化（storage 进 AgentAdapterToolEnv 或注入 RecSignals 工厂）
   记入 §12 遗留，与 T11（ChatReactAgent 依赖抽象）同批处理。
 
 主 Agent 路由（ask_sub_agent）现成：用户聊天说「帮我记一下周五去杭州」→ 主 Agent 转
 travel → travel 调 save_trip → 信号落盘 → 首页可见时出 R1。
 
-## 10. 评测矩阵（TripEvalCases，node harness 实跑）
+## 10. 评测矩阵（TripEvalCases，node adapter 实跑）
 
 | 用例 | 断言 |
 |---|---|
@@ -465,11 +465,11 @@ travel → travel 调 save_trip → 信号落盘 → 首页可见时出 R1。
 | idempotency | 同 payload 同信号重复触发 → contextHash 相同 → RecService reused=true；fenceChanged 不同 → hash 不同 |
 | desensitize | SafeContext JSON 不含 destination/arrivedCity/pois 原文（recSafeContextLeaks）；TripScenario.llmPrompt(任意 safe) === null |
 | expire | R1 = startDate 23:59；R2 = min(endDate+1d, now+72h)（固定时钟断言） |
-| crash-recovery | 信号 arrived=true+arrivedCity/arrivedPois 非空 → step4 分支B 用持久化字段构造 payload（断言零网络：harness 里 searchAround 桩调用计数为 0）；重复补发 → RecService reused=true；arrived=true 但 arrivedCity 空 → 不补发（第3轮清单#4 防线） |
+| crash-recovery | 信号 arrived=true+arrivedCity/arrivedPois 非空 → step4 分支B 用持久化字段构造 payload（断言零网络：adapter 里 searchAround 桩调用计数为 0）；重复补发 → RecService reused=true；arrived=true 但 arrivedCity 空 → 不补发（第3轮清单#4 防线） |
 | supersede-stale | 旧信号 arrived=true+city=杭州+pois → consumeOverlapping 后 save 新目的地（区间重叠）→ 断言旧信号被删、分支B 不补发旧城市 R2、新信号正常走分支A；区间不重叠的旧信号不受影响 |
 | generation-guard | probe 在途 clearCache（bump generation）→ 写回被丢弃：cachedLabel 保持 ''、基线文件不重建（可注入桩时钟+手动 bump 评测） |
 
-评测环境：沿用 P1/P2 node harness（tsc 编 CJS + fs/crypto 真桩）。geoLocationManager/
+评测环境：沿用 P1/P2 node adapter（tsc 编 CJS + fs/crypto 真桩）。geoLocationManager/
 高德网络不进评测（probe 的定位与网络段真机验证；迁移检测/状态文件/归一化/规则/幂等
 全部是纯函数或 fs 可桩，评测覆盖）。P1/P2 既有评测全量回归。
 
@@ -485,7 +485,7 @@ travel → travel 调 save_trip → 信号落盘 → 首页可见时出 R1。
 | 6 | `recommend/trip/TripScenario.ets` | **新**：场景 + TripFencePayload + normalizeCityName + parseTripTime | 中 |
 | 7 | `recommend/trip/TripEvalCases.ets` | **新**：§10 矩阵 | 中 |
 | 8 | `agents/travel/TravelAgentSpec.ets` | + save_trip 工具 + prompt 一句 | 中 |
-| 9 | `agents/SubAgentTypes.ets` + `SubAgentRunner.ets` + 评测 env 构造点 | SubAgentToolEnv.filesDir（§9 迁移清单） | 小 |
+| 9 | `services/agent/AgentTypes.ets` + `AgentRuntimeTarget.ets` + 评测 env 构造点 | AgentAdapterToolEnv.filesDir（§9 迁移清单） | 小 |
 | 10 | `pages/Index.ets` | initRecService 注册 trip；deps.locationLabel 换 cachedLabel；recTripProbeChain 串行链 + 信箱消费 | 中 |
 | 11 | `pages/settings/SettingsCenterPage.ets` | 「位置服务」开关 + 权限申请 + 降级文案 + 关时 clearCache/删基线 | 小 |
 
@@ -506,7 +506,7 @@ travel → travel 调 save_trip → 信号落盘 → 首页可见时出 R1。
 6. FrostedPage/Scroll、LazyForEach、@Builder 传参等 UI 坑本轮不涉及（无新页面，设置页
    用现成控件族）；
 7. 新文件接线后必须探针实验验证真进编译图（pitfall 31：未接线 = 假绿）；
-8. 评测 harness 里 fs 真桩、时钟固定注入（RecService 构造器 clock 参数现成）；
+8. 评测 adapter 里 fs 真桩、时钟固定注入（RecService 构造器 clock 参数现成）；
 9. 高德 searchAround 仿 search 同构：命名 interface 解析、status!=='1' throw、
    AppRequests.createHttp/destroyHttp try-finally（AmapPoiSearch 现成纪律）；
 10. save_trip 的日期校验用「本地日」口径（与 recBusinessDate 同源），避免 UTC 偏移
@@ -532,7 +532,7 @@ travel → travel 调 save_trip → 信号落盘 → 首页可见时出 R1。
 
 1. `hvigorw assembleHap` BUILD SUCCESSFUL 0 error，signed hap 产出，探针实验确认新文件
    真进编译图；
-2. node harness 实跑 §10 矩阵全过（TOTAL FAILURES: 0），P1/P2/agents 既有评测回归全过；
+2. node adapter 实跑 §10 矩阵全过（TOTAL FAILURES: 0），P1/P2/agents 既有评测回归全过；
 3. 装机实测**留待办**（设备离线，用户已确认），进 T1 走查剧本：权限弹窗（精确/模糊/拒绝
    三分支文案）、真机定位→围栏标签→meal/express ctx 带标签、save_trip→行前提醒、
    到达城市→searchAround→在途推荐、completed→信号消费、关开关→clearCache+基线删除；

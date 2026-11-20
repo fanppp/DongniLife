@@ -27,7 +27,7 @@
 | 1. 幂等键含无关字段会重复生成 | §7.1 contextHash 输入收窄为「本餐段 meal ID 集合 + 被候选引用的 event ID + 参与规则的画像 key/value hash」；排除无关画像行与无关事件；加"同餐段已成功生成则非信号字段变化不重算"门槛 |
 | 2. 跨午夜与键定义矛盾 | §7.1 引入 nightBusinessDate（21:00 起始日）纳入幂等键；断言 23:59→00:01 只保留一条夜宵推荐 |
 | 3. 脱敏抽取规则是黑箱 | §6.1 定义完整抽取协议：固定白名单标签表(NUTRITION_TAGS/PREFERENCE_TAGS)+归一化+否定词处理("不吃辣"→avoid:辣 而非 辣)+未命中丢弃+确定性示例与拒绝示例，全部纯端侧可测试 |
-| 4. RecContextProvider 未定义（编译阻断） | §5.4 match 签名改为 `match(trigger: RecTrigger): RecTrigger \| null`；补 SubAgentMemoryEntry 导入来源(agents/SubAgentMemory)；接口以真实 ArkTS 编译探针验收（P1 验收①） |
+| 4. RecContextProvider 未定义（编译阻断） | §5.4 match 签名改为 `match(trigger: RecTrigger): RecTrigger \| null`；补 AgentMemoryEntry 导入来源(agents/AgentMemory)；接口以真实 ArkTS 编译探针验收（P1 验收①） |
 | 5. 冷却空池契约未闭合 | §7.1 明确策略：冷却 topic 跳过后**允许该餐段空池**，审计记 `cooldown_filtered`；删除"永远有结果"表述，改为"规则候选保底产出候选，冷却可过滤为空" |
 
 ## 修订对照表（v0.1 → v0.2，回应 codex 第 1 轮 9 条清单）
@@ -38,7 +38,7 @@
 | 2. 过期/反馈模型不完整 | §7.1/§8：所有 load/write/feedback 入口先 prune `expiresAt<=now`；反馈累计移到 `feedback.json`（主题/次数/冷却截止），池项只留当前展示状态；明确 useful/completed 解除冷却 + 重复反馈去重 |
 | 3. 证据引用协议前后不一致 | §5/§7.1：统一为 `meal-<memoryId>`/`event-<eventId>`/`profile-<domainKey>`；新写命名解析器 `resolveRecEvidence` + 白名单严格校验；明确「复用 HomeTaskSuggestion 的避重/证据校验思想，但解析器与 ref 协议是新写」；LLM 返回缺失/越界/重复/无证据 → 整批回退模板 |
 | 4. IndexService API 名写错（不存在 queryEvents） | §3.2/§7.1/C3 全部改为 `DataManagerFacade.queryIndexedEvents(QueryOptions)`（已核实 Facade:321 / IndexService.query:981）；构造完整 QueryOptions（domains:['eat']+日期范围+limit）；结果映射为命名 `RecEventSummary[]`，禁隐式转换 |
-| 5. health memory 读取语义不明 | §5/§7.1：写明 `registry.readMemory('health', filesDir): SubAgentMemoryEntry[]`；空数组**不等于**"无新记录"，仍参与 hash；逐条解析，失败丢弃并审计，不让整次触发失败 |
+| 5. health memory 读取语义不明 | §5/§7.1：写明 `registry.readMemory('health', filesDir): AgentMemoryEntry[]`；空数组**不等于**"无新记录"，仍参与 hash；逐条解析，失败丢弃并审计，不让整次触发失败 |
 | 6. ArkTS 决策契约语义不一致 | §5/§6：DecisionQuestion 拆为命名 choice/score/noul 三类（options 仅 choice 有）；score 定义整数 1-5 范围；`available()` 只表配置态，`decide()` 抛错/超时，编排层统一 Jev→Rule 回退；所有模型响应先落命名 response interface |
 | 7. "LocationLabel 唯一脱敏出口"承诺错误 | §6/§8：删除该承诺；新增 `RecSafeContext` 作为**所有外发模型请求前**的唯一脱敏边界（只含餐段/营养标签/匿名偏好标签/哈希引用，无原文无坐标无姓名）；原文仅端侧模板用；审计只存白名单字段+hash+长度+模型状态+证据ref，**不存 state 全文**；加脱敏拒绝测试 |
 | 8. Jev 纳入 P1 验收不可行 | §6/§10：P1 只验收 RuleDecisionClient + 可注入 FakeJevClient；真实 Jev 联调移到"网络可达时"的独立验收项；默认构建不因 key/网络缺失改变行为 |
@@ -92,9 +92,9 @@
   `todo`、`calendar{start,end}`、`image_paths`、`summary`、`normalized_fact`、`event_date`。
 - 用户资料：`UserProfileStore`（字段定义驱动 `USER_PROFILE_FIELDS`），homePlace/workPlace
   带高德经纬度；`UserProfilePrompt.cachedUserProfilePromptBlock()` 可无 Context 取画像块。
-- 子 Agent 记忆：`agents/` 框架已落地（commit fa648b7），`SubAgentRegistry.readMemory(
-  agentId: string, filesDir: string): SubAgentMemoryEntry[]`（未知 agent 返回空数组，已核实）；
-  `SubAgentMemoryEntry{id, text, createdAt, source}`。
+- 子 Agent 记忆：`agents/` 框架已落地（commit fa648b7），`AgentDirectory.readMemory(
+  agentId: string, filesDir: string): AgentMemoryEntry[]`（未知 agent 返回空数组，已核实）；
+  `AgentMemoryEntry{id, text, createdAt, source}`。
 - 高德：`utils/AmapPoiSearch.ets` **只有关键词搜索**（place/text），无周边(around)、无反地理
   编码(regeocode)——P3 扩展。
 - **无实时定位**：全仓无 geoLocationManager/LOCATION 权限——P3 新增。
@@ -273,7 +273,7 @@ export interface IDecisionModelClient {
 
 ```ts
 // 依赖导入（写明来源，回应编译阻断意见）：
-//   SubAgentMemoryEntry ← '../agents/SubAgentMemory'
+//   AgentMemoryEntry ← '../agents/AgentMemory'
 //   RecTrigger/RecContext/... ← './RecTypes'（同文件）
 export interface RecScenario {
   id: string;
@@ -291,7 +291,7 @@ export interface RecScenario {
 // 场景装配所需依赖（由 RecService 注入，场景不直接 new 数据源）
 export interface RecScenarioDeps {
   filesDir: string;
-  readHealthMemory: () => SubAgentMemoryEntry[];
+  readHealthMemory: () => AgentMemoryEntry[];
   queryEatEvents: (days: number, limit: number) => RecEventSummary[];
   profileLines: () => string[];
   locationLabel: () => string;
@@ -452,7 +452,7 @@ HomeRecommendationLayout 风格，反馈按钮三态（有用/不感兴趣/完�
   代码零改动。接口新增可选 `onFeedback` 钩子：completed 反馈时消费对应信号（一次性语义）。
 - 候选：每信号一条「取快递」提醒，desc 含驿站+取件码原文（端侧产物仅展示/落池）；
   证据 ref = `signal-<id>`（RecEvidence 白名单已扩展 signal- 前缀）。P2 不调 LLM。
-- 评测（ExpressEvalCases，node harness 实跑全过）：信号存储 add/更新/consume/TTL；
+- 评测（ExpressEvalCases，node adapter 实跑全过）：信号存储 add/更新/consume/TTL；
   端到端触发→池内推荐含驿站/取件码→证据 ref 正确→SafeContext 无原文泄露→幂等复用；
   completed → 信号被消费。
 
@@ -480,10 +480,10 @@ contextHash、**RecSafeContext 的字段白名单摘要**（各标签数组长�
 最终池、脱敏拒绝测试是否通过。**不存 RecContext 原文、不存决策 state 全文**——只存
 白名单字段、hash、长度、模型状态、证据 ref。可回查"这条推荐为什么出现、用了什么信号"，
 但不留敏感原文。runId 命名 + 存在性探测复用 agents/ 审计方案；写失败置 persisted 标记
-不反杀业务（同 SubAgentAudit 旁路原则）。
+不反杀业务（同 AgentAudit 旁路原则）。
 
 复用 `DataManagerStorage`（join/ensureDir/readJson/writeJsonAtomic）；feedback.json 走
-串行写队列（同 SubAgentMemory）；pool.json 是唯一事实源，呈现层只读。
+串行写队列（同 AgentMemory）；pool.json 是唯一事实源，呈现层只读。
 
 ## 9. 呈现层
 
@@ -522,7 +522,7 @@ contextHash、**RecSafeContext 的字段白名单摘要**（各标签数组长�
 | C5 | `module.json5` + 权限申请流程 | LOCATION 权限 | P3 |
 | C6 | `utils/AmapPoiSearch.ets` | 扩展 regeocode + place/around | P3 |
 | C7 | FormExtensionAbility + form_config | 桌面卡片 | P4 |
-| C8 | `agents/SubAgentRunner.ets`（可选） | run 完成回调 → 事件推送式触发（替代轮询） | P2+ |
+| C8 | `agents/AgentRuntimeTarget.ets`（可选） | run 完成回调 → 事件推送式触发（替代轮询） | P2+ |
 
 **本轮（P1）不可验证能力（显式声明，不冒充闭环）**：真实 Jev 网络调用（本机不可达）、
 实时定位（无权限，P3）、桌面卡片（FormExt 未开工，P4）。P1 验收以 RuleDecisionClient +

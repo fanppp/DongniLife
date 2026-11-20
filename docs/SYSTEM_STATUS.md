@@ -24,7 +24,7 @@
 ├────────────────────────────────────────────────────────────┤
 │  数据层：datamanager/（daily-log→索引→画像→待办推荐）          │
 │          UserProfileStore（手填资料卡，字段定义驱动）           │
-│          SubAgentMemory（各子Agent私有记忆，沙箱内）            │
+│          AgentMemory（各子Agent私有记忆，沙箱内）            │
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -32,8 +32,8 @@
 
 ### 2.1 子 Agent 框架（`entry/src/main/ets/agents/`，13 文件）✅ 已实现已接线
 
-- **架构**：复用主聊天的 ChatReactAgent harness，经 `SubAgentLoop` 端口注入
-  （生产 ReactLoop / 评测 ScriptedLoop）。`SubAgentSpec` 是唯一扩展点：
+- **架构**：复用主聊天的 ChatReactAgent adapter，经 `AgentLoop` 端口注入
+  （生产 ReactLoop / 评测 ScriptedLoop）。`AgentModule` 是唯一扩展点：
   新子 Agent = 一个 spec 文件 + 装配处 register。
 - **隔离**：每 Agent 沙箱 `<filesDir>/agents/<id>/{memory,audit,workspace}`，
   `resolve()` 九条防逃逸校验；记忆串行写队列；子 Agent 间不互通，
@@ -97,15 +97,15 @@
     （place=驿站, order=取件码）。**收编**：ShareMemoryWriter 不再自动落快递信号，
     统一改为意图确认制（行为变化：保存为事实/待办不再顺带触发取件推荐）。
   - food → 写 health 沙箱记忆 `用户用餐记录：… 吃了 …`，含 MEAL_KEYWORDS 关键词，
-    meal 场景推荐零改动接通。诚实边界：SubAgentMemory.createdAt=写入时刻，
+    meal 场景推荐零改动接通。诚实边界：AgentMemory.createdAt=写入时刻，
     餐段猜定可能偏移（晚上确认午餐截图会被猜成宵夜段），根治属 T9 结构化餐食。
 - **UI**：ShareResultPage 每张截图卡下 `IntentCards` 区（title/summary/忽略/确认按钮，
   已执行→"已添加 ✓"禁用），状态一律按 proposal.uid（装配期稳定键）增删，
   敏感内容过既有 showAlertDialog 确认流。
-- **验证**：node harness `devecocli check arkts`（新增）实跑
+- **验证**：node adapter `devecocli check arkts`（新增）实跑
   pure/integration 两套全过（验收矩阵 1-6：门槛/白名单/降序/uid/信号落盘/
   consumeOverlapping/express 字段/food→MealScenario.assemble 公开路径消费/fallback 空）；
-  trip harness 五套回归全过 TOTAL FAILURES:0；assembleHap BUILD SUCCESSFUL+signed hap
+  trip adapter 五套回归全过 TOTAL FAILURES:0；assembleHap BUILD SUCCESSFUL+signed hap
   （编译期 warning 落在 ShareResultPage 新代码行 = 编译图证据）。**装机未测**（设备离线）→ 并入 T1。
 
 ### 2.2c 定位服务（`utils/RecLocationService.ets` + `recommend/LocationLabel.ets`）✅ P3 新增
@@ -140,13 +140,13 @@
   内 P3 新代码的 3 个 ArkTS 错误而 FAIL**（PermissionRequestResult 命名空间/any 联合类型），
   修复后才转绿——错误定位在新文件内即证明编译器真进入了 P3 代码（Index.ets 有 18 处
   TripScenario/RecLocationService 引用，新文件均在可达 import 图内）。
-- **逻辑评测**：node harness（tsc 编 CJS + fs/crypto 真桩）**实跑**（工具 `devecocli build --build-mode debug`）：
+- **逻辑评测**：node adapter（tsc 编 CJS + fs/crypto 真桩）**实跑**（工具 `devecocli build --build-mode debug`）：
   recommend 五套 pure-meal/integration-meal/integration-express/pure-trip/integration-trip
   全过（TOTAL FAILURES: 0，本轮实跑输出）。P3 评测覆盖围栏基线/迁移/过旧/未知版本、
   城市归一化、信号 TTL/到达字段合并/consumeOverlapping、payload 逐字段解析、R1/R2/R3 规则与优先序、
   反馈消费、幂等复用、SafeContext 脱敏（目的地/城市/POI 零泄漏）、过期时间、代际保护。
   meal+express 回归同跑全过（证明 P3 改的共享 RecSignals/RecTypes 未破坏 P1/P2）。
-  注：P3 给 SubAgentToolEnv 加了 filesDir 字段、travel 加 save_trip 工具；agents E1-E4
+  注：P3 给 AgentAdapterToolEnv 加了 filesDir 字段、travel 加 save_trip 工具；agents E1-E4
   评测不直接构造 env（走 Runner），未受签名变更影响，但本轮未重跑 agents 套件（仅 recommend 五套）。
   历史发现并修复的真 bug：时钟源混用（RecService 内部 Date.now 与场景注入时间不一致导致幂等误判）。
 - **装机实测（T1，2026-11-19 真机 4DV0224B07017774 走查）**：已验证 ✅：
@@ -167,7 +167,7 @@
 - **Jev**：本机实测 api.typesafe.ai 不可达（HTTP=000，2026-11-18）；真实联调 =
   独立验收项（需网络可达 + API key，key 走 env→rawfile 注入不入库）。
 - **P3 网络依赖诚实边界**：高德 place/around、regeocode、getCurrentLocation 均需真机+
-  网络+权限，harness 内不打桩这些（纯逻辑段全评测，网络/定位段留真机验收）。
+  网络+权限，adapter 内不打桩这些（纯逻辑段全评测，网络/定位段留真机验收）。
 
 ## 三、待做清单（按优先级）
 
@@ -176,7 +176,7 @@
 | # | 事项 | 依赖 | 说明 |
 |---|---|---|---|
 | T1 | ~~**装机实测**~~ ✅ **主体已走查**（2026-11-19 真机，详见 §2.4）：智能体Tab/此刻推荐反馈落盘/聊天save_trip/trip行前提醒/**截图分享trip意图卡→确认→信号落盘**/express已取件负面用例 均通过。残留待验：LOCATION权限三分支+定位围栏（需开位置服务开关）、到达城市在途推荐（需人在目的地）、express意图卡正面用例（分享未取件截图） | 用户配合开开关/换地点/分享未取件图 | — |
-| T2 | E1-E4 + recommend 评测挂进 `entry/src/test/`（CI 化） | hvigor test 脚手架确认 | 评测代码已就位（agents/health/HealthEvalCases、recommend/*EvalCases、trip/TripEvalCases）；node harness（devecocli build --build-mode debug）已能实跑，差 hvigor test 入口挂载 |
+| T2 | E1-E4 + recommend 评测挂进 `entry/src/test/`（CI 化） | hvigor test 脚手架确认 | 评测代码已就位（agents/health/HealthEvalCases、recommend/*EvalCases、trip/TripEvalCases）；node adapter（devecocli build --build-mode debug）已能实跑，差 hvigor test 入口挂载 |
 | T3 | 完整画像展示页（堵 §2.3 缺口） | 需用户确认做不做 | 把 loadProfileMarkdown 的系统推断画像呈现给用户，与手填资料页并列或合并 |
 
 ### 3.2 推荐管线后续期（设计稿已定，见 RecommendationDesign §10）
