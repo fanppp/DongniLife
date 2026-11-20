@@ -70,7 +70,7 @@ export function buildAgentRoutingPromptBlock(registry: AgentTargetRegistry): str
   for (let i = 0; i < specs.length; i++) {
     lines.push('- ' + specs[i].displayName + '（id=' + specs[i].id + '）：' + specs[i].description);
   }
-  return '# 子智能体路由\nApp 内置了以下专职子智能体，用 ask_sub_agent 工具转交任务：\n' +
+  return '# 领域 Agent 路由\nApp 内置了以下可复用领域 Agent，用 ask_sub_agent 工具转交任务：\n' +
     lines.join('\n') + '\n' +
     '路由规则：用户消息（包括图片内容）落在某个子智能体领域时，优先转交给它执行，不要自己直接回答该领域的问题。' +
     '典型场景：用户发食物/餐食照片或说吃了什么 → 转交健康助手记录并分析；用户讨论旅行计划或行程 → 转交旅游助手。' +

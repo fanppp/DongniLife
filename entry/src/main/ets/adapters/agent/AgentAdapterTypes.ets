@@ -111,7 +111,7 @@ export type AgentEventListener = (event: AgentEvent) => void;
 // —— 运行入参/结果 ——
 
 // 图片附件双形态（§4.4）：uris=本地 URI（UI 边界，adapter 负责 adopt+编码）；
-// dataUrls=已编码 jpeg data URL（仅 ask_sub_agent 转发，零重编码零再归档）。
+// dataUrls=已编码 jpeg data URL（仅跨 Agent 转发，零重编码零再归档）。
 // 显式互斥：同时非空或数组含空串→prompt 直接拒绝。都缺省=纯文本（合法）。
 export interface AgentImageAttachments {
   uris?: string[];

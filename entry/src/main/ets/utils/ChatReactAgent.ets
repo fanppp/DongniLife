@@ -34,7 +34,7 @@ export interface ChatReactAgentRunOptions {
   filesDir?: string;
   sessionId?: string;
   userMessage?: string;
-  // 本轮用户消息的图片 data URL，随 ChatToolExecutionContext 透传给工具（ask_sub_agent 用）。
+  // 本轮用户消息的图片 data URL，随 ChatToolExecutionContext 透传给跨 Agent 工具。
   imageDataUrls?: string[];
   enableThinking?: boolean;
   enableTools?: boolean;
