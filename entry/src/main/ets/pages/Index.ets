@@ -520,7 +520,7 @@ struct Index {
 
   private filesDir: string = '';
   private dataManagerFacade: DataManagerFacade | null = null;
-  private subAgentStorage: DataManagerStorage = new DataManagerStorage();
+  private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentDirectory: AgentDirectory | null = null;
   // 执行层：子 Agent harness 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
   // agentDirectory 仅作只读投影（读沙箱 memory/audit 文件），执行全走 harness。
@@ -1772,7 +1772,7 @@ struct Index {
       return;
     }
     // 只读投影层（读沙箱 memory/audit 文件，供智能体页展示）
-    let registry = new AgentDirectory(this.subAgentStorage);
+    let registry = new AgentDirectory(this.agentStorage);
     registry.register(new HealthAgentModule().manifest);
     registry.register(new TravelAgentModule().manifest);
     this.agentDirectory = registry;
@@ -1785,14 +1785,14 @@ struct Index {
     // 执行层：每个子 Agent 一个常驻 harness 实例（会话/记忆/权限沙箱隔离）。
     let depsBase: AgentDeps = {
       modelPort: this.cloudClient,
-      storage: this.subAgentStorage,
+      storage: this.agentStorage,
       filesDirProvider: (): string => this.filesDir,
       configProvider: (): CloudModelConfig => this.getCloudConfig()
     };
     let healthBundle: AgentHarnessBundle =
-      createAgentModuleHarness(new HealthAgentModule(), this.subAgentStorage, this.filesDir, depsBase);
+      createAgentModuleHarness(new HealthAgentModule(), this.agentStorage, this.filesDir, depsBase);
     let travelBundle: AgentHarnessBundle =
-      createAgentModuleHarness(new TravelAgentModule(), this.subAgentStorage, this.filesDir, depsBase);
+      createAgentModuleHarness(new TravelAgentModule(), this.agentStorage, this.filesDir, depsBase);
     let healthTarget = new RuntimeAgentTarget(healthBundle.spec,
       healthBundle.runtimeSpec, healthBundle.runtime, healthBundle.scopeFactory);
     let travelTarget = new RuntimeAgentTarget(travelBundle.spec,
@@ -1813,11 +1813,11 @@ struct Index {
       dataManagerWarn('initRecService skipped: filesDir is empty');
       return;
     }
-    this.recService = new RecService(this.subAgentStorage, this.filesDir,
+    this.recService = new RecService(this.agentStorage, this.filesDir,
       (scenarioId: string): RecScenarioDeps => this.buildRecScenarioDeps(scenarioId));
-    this.recService.register(new MealScenario(this.subAgentStorage));
-    this.recService.register(new ExpressScenario(this.subAgentStorage, (): string => this.filesDir));
-    this.recService.register(new TripScenario(this.subAgentStorage, (): string => this.filesDir));
+    this.recService.register(new MealScenario(this.agentStorage));
+    this.recService.register(new ExpressScenario(this.agentStorage, (): string => this.filesDir));
+    this.recService.register(new TripScenario(this.agentStorage, (): string => this.filesDir));
     dataManagerInfo('initRecService done: scenarios=meal,express,trip');
   }
 
@@ -1886,7 +1886,7 @@ struct Index {
       readSignals: (): RecSignal[] => {
         // 按场景读各自信号文件（trip → trip.json；meal/express → express.json）
         let fileName = scenarioId === TRIP_SCENARIO_ID ? REC_SIGNALS_FILE_TRIP : REC_SIGNALS_FILE_EXPRESS;
-        return new RecSignals(this.filesDir, this.subAgentStorage, fileName).load(Date.now());
+        return new RecSignals(this.filesDir, this.agentStorage, fileName).load(Date.now());
       },
       profileLines: (): string[] => this.recProfileLines(),
       locationLabel: (): string => RecLocationService.cachedLabel(),
@@ -1940,7 +1940,7 @@ struct Index {
     if (!RecLocationService.isEnabled(this.filesDir)) { return; }
     this.tripProbeInFlight = true;
     try {
-      let tripSignals = new RecSignals(this.filesDir, this.subAgentStorage, REC_SIGNALS_FILE_TRIP)
+      let tripSignals = new RecSignals(this.filesDir, this.agentStorage, REC_SIGNALS_FILE_TRIP)
         .load(Date.now());
       let amapKey = configuredEndpointSecretOrDefault(this.galleryAmapWebKeyForRec, DEFAULT_GALLERY_AMAP_WEB_KEY);
       let probe = await RecLocationService.probe({
@@ -1962,7 +1962,7 @@ struct Index {
         });
       }
       // step4 到达处理（双分支，§7.4）
-      let storage = this.subAgentStorage;
+      let storage = this.agentStorage;
       let signals = new RecSignals(this.filesDir, storage, REC_SIGNALS_FILE_TRIP);
       for (let i = 0; i < tripSignals.length; i++) {
         let signal = tripSignals[i];
@@ -3804,7 +3804,7 @@ struct Index {
         requestText: task,
         scope: scope,
         imageDataUrls: this.pendingChatImageDataUrls,
-        fileStore: new DataManagerFileStoreAdapter(this.subAgentStorage, this.filesDir),
+        fileStore: new DataManagerFileStoreAdapter(this.agentStorage, this.filesDir),
         spec: runtimeSpec,
         onPluginError: (message: string): void => {
           this.appendCloudLog('主 Agent Plugin 错误：' + message);
