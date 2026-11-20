@@ -522,16 +522,16 @@ struct Index {
   private filesDir: string = '';
   private dataManagerFacade: DataManagerFacade | null = null;
   private subAgentStorage: DataManagerStorage = new DataManagerStorage();
-  private subAgentRegistry: AgentDirectory | null = null;
+  private agentDirectory: AgentDirectory | null = null;
   // 执行层：子 Agent harness 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
-  // subAgentRegistry 仅作只读投影（读沙箱 memory/audit 文件），执行全走 harness。
-  private subAgentHarnessRegistry: AgentExecutionRegistry = new AgentExecutionRegistry();
+  // agentDirectory 仅作只读投影（读沙箱 memory/audit 文件），执行全走 harness。
+  private agentTargetRegistry: AgentExecutionRegistry = new AgentExecutionRegistry();
   // 模块注册表是新接入入口；旧 harness registry 暂时保留为执行兼容层。
   private agentModuleRegistry: AgentModuleRegistry = new AgentModuleRegistry();
   // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），
   // 供 runOptions.imageDataUrls 透传给工具（ask_sub_agent 转发给子 Agent）。
   private pendingChatImageDataUrls: string[] = [];
-  @State subAgentOverviews: AgentOverview[] = [];
+  @State agentOverviews: AgentOverview[] = [];
   private recService: RecService | null = null;
   @State momentRecommendations: RecPoolItem[] = [];
   private momentRecRefreshing: boolean = false;
@@ -1776,7 +1776,7 @@ struct Index {
     let registry = new AgentDirectory(this.subAgentStorage);
     registry.register(new HealthAgentModule().manifest);
     registry.register(new TravelAgentModule().manifest);
-    this.subAgentRegistry = registry;
+    this.agentDirectory = registry;
 
     // 统一模块元数据和 UI 能力；Runtime 迁移完成前仍由兼容 harness 执行。
     this.agentModuleRegistry.register(new MainAgentModule());
@@ -1800,13 +1800,13 @@ struct Index {
       travelBundle.runtimeSpec, travelBundle.runtime, travelBundle.scopeFactory);
     healthTarget.subscribe((event): void => { healthBundle.auditSubscriber.onEvent(event); });
     travelTarget.subscribe((event): void => { travelBundle.auditSubscriber.onEvent(event); });
-    this.subAgentHarnessRegistry.register(healthTarget);
-    this.subAgentHarnessRegistry.register(travelTarget);
+    this.agentTargetRegistry.register(healthTarget);
+    this.agentTargetRegistry.register(travelTarget);
 
     // 主→子编排：把「转交子智能体」注册成主 Agent 的工具（转发到 harness 实例）。
-    this.chatToolRegistry.registerTool(createAskAgentTool(this.subAgentHarnessRegistry));
+    this.chatToolRegistry.registerTool(createAskAgentTool(this.agentTargetRegistry));
     this.refreshAgentOverviews();
-    dataManagerInfo('initAgents done: agents=' + this.subAgentHarnessRegistry.list().length);
+    dataManagerInfo('initAgents done: agents=' + this.agentTargetRegistry.list().length);
   }
 
   private initRecService(): void {
@@ -1849,7 +1849,7 @@ struct Index {
     return {
       filesDir: this.filesDir,
       readHealthMemory: (): AgentMemoryEntry[] => {
-        let registry = this.subAgentRegistry;
+        let registry = this.agentDirectory;
         if (registry === null) { return []; }
         return registry.readMemory('health', this.filesDir);
       },
@@ -2037,15 +2037,15 @@ struct Index {
   }
 
   private refreshAgentOverviews(): void {
-    if (this.subAgentRegistry === null || this.filesDir.length === 0) {
-      this.subAgentOverviews = [];
+    if (this.agentDirectory === null || this.filesDir.length === 0) {
+      this.agentOverviews = [];
       return;
     }
-    this.subAgentOverviews = this.subAgentRegistry.overviews(this.filesDir);
+    this.agentOverviews = this.agentDirectory.overviews(this.filesDir);
   }
 
   private loadAgentDetail(agentId: string): AgentDetail {
-    let registry = this.subAgentRegistry;
+    let registry = this.agentDirectory;
     let spec = registry === null ? null : registry.get(agentId);
     if (registry === null || spec === null) {
       return { id: agentId, displayName: '', description: '', memoryEntries: [], audits: [] };
@@ -2086,7 +2086,7 @@ struct Index {
    * imageUris 非空时走图片路径（harness 内 adopt+编码）；循环/沙箱/记忆/审计全走同一套底座。
    */
   private async sendAgentChat(agentId: string, text: string, imageUris: string[]): Promise<string> {
-    let target = this.subAgentHarnessRegistry.get(agentId);
+    let target = this.agentTargetRegistry.get(agentId);
     if (target === null) {
       throw new Error('子智能体未注册：' + agentId);
     }
@@ -2107,7 +2107,7 @@ struct Index {
 
   /** 读回子智能体已持久化的会话（转 AgentChatTurn 供 AgentsPage 展示）。 */
   private loadAgentChatHistory(agentId: string): AgentChatTurn[] {
-    let target = this.subAgentHarnessRegistry.get(agentId);
+    let target = this.agentTargetRegistry.get(agentId);
     if (target === null) {
       return [];
     }
@@ -2134,7 +2134,7 @@ struct Index {
 
   /** 清空子智能体会话（AgentsPage「清空对话」）。 */
   private clearAgentChat(agentId: string): void {
-    let target = this.subAgentHarnessRegistry.get(agentId);
+    let target = this.agentTargetRegistry.get(agentId);
     if (target === null) {
       return;
     }
@@ -2179,7 +2179,7 @@ struct Index {
     let content = roleBlock + '\n\n' + timeBlock +
       '\n\n只传当前任务必要资料，不发送无关个人记忆。' +
       '回答基于已有资料时说明信息来源或不确定性；资料缺失时主动询问用户是否补充。';
-    let routingBlock = buildAgentRoutingPromptBlock(this.subAgentHarnessRegistry);
+    let routingBlock = buildAgentRoutingPromptBlock(this.agentTargetRegistry);
     if (routingBlock.length > 0) {
       content += '\n\n' + routingBlock;
     }
@@ -4404,7 +4404,7 @@ struct Index {
     .tabBar(this.tabBarStyle(MainTabIndex.Chat))
     TabContent() {
       AgentsPage({
-        overviews: this.subAgentOverviews,
+        overviews: this.agentOverviews,
         navigationBottomInset: this.mainTabBottomInset(),
         loadDetail: (agentId: string): AgentDetail => { return this.loadAgentDetail(agentId); },
         loadChatHistory: (agentId: string): AgentChatTurn[] => { return this.loadAgentChatHistory(agentId); },
