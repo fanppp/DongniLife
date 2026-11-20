@@ -12,11 +12,22 @@ const SESSION_FILE = 'sessions/main.json';
 const ASSETS_DIR = 'assets';
 
 interface AgentSessionFile {
+  schemaVersion: number;
+  sequence: number;
   messages: ChatMessage[];
+  entries: AgentSessionPersistedEntry[];
+}
+
+interface AgentSessionPersistedEntry {
+  sequence: number;
+  type: string;
+  createdAt: number;
+  message?: ChatMessage;
+  payload?: Object;
 }
 
 function emptySessionFile(): AgentSessionFile {
-  return { messages: [] };
+  return { schemaVersion: 2, sequence: 0, messages: [], entries: [] };
 }
 
 // 对齐主聊天已验证的 fileIoOpenTarget：只剥 file:/// （三斜杠=真实文件路径），
@@ -51,6 +62,12 @@ export class SandboxSessionStore implements HarnessSessionStore {
   loadHistory(): ChatMessage[] {
     let file = this.sandbox.readJson<AgentSessionFile>(SESSION_FILE, emptySessionFile());
     let messages = file.messages.slice();
+    // v1 files only contained messages. Normalize them into the append-only
+    // envelope on first read so restart/replay keeps a stable sequence.
+    if (file.schemaVersion === undefined || file.entries === undefined) {
+      file = this.migrateLegacyFile(file);
+      this.sandbox.writeJsonAtomic(SESSION_FILE, file as Object);
+    }
     // 崩溃恢复（§4.1a）：加载即清洗尾部空 assistant 占位。
     while (messages.length > 0) {
       let tail = messages[messages.length - 1];
@@ -135,7 +152,30 @@ export class SandboxSessionStore implements HarnessSessionStore {
   }
 
   private persist(messages: ChatMessage[]): void {
-    let file: AgentSessionFile = { messages: messages };
+    let previous = this.sandbox.readJson<AgentSessionFile>(SESSION_FILE, emptySessionFile());
+    let entries: AgentSessionPersistedEntry[] = previous.entries === undefined ? [] : previous.entries.slice();
+    let sequence = previous.sequence === undefined ? entries.length : previous.sequence;
+    let aligned = entries.length === messages.length;
+    if (aligned) {
+      for (let i = 0; i < messages.length; i++) {
+        let persisted = entries[i].message;
+        if (persisted === undefined || persisted.id !== messages[i].id) {
+          aligned = false;
+          break;
+        }
+      }
+    }
+    if (!aligned) {
+      entries = [];
+    }
+    while (entries.length < messages.length) {
+      let message = messages[entries.length];
+      sequence += 1;
+      entries.push({ sequence: sequence, type: 'message',
+        createdAt: message.createdAt, message: message });
+    }
+    let file: AgentSessionFile = { schemaVersion: 2, sequence: sequence,
+      messages: messages, entries: entries };
     this.sandbox.writeJsonAtomic(SESSION_FILE, file as Object);
   }
 
@@ -178,5 +218,15 @@ export class SandboxSessionStore implements HarnessSessionStore {
   private loadRaw(): ChatMessage[] {
     let file = this.sandbox.readJson<AgentSessionFile>(SESSION_FILE, emptySessionFile());
     return file.messages.slice();
+  }
+
+  private migrateLegacyFile(file: AgentSessionFile): AgentSessionFile {
+    let messages = file.messages === undefined ? [] : file.messages.slice();
+    let entries: AgentSessionPersistedEntry[] = [];
+    for (let i = 0; i < messages.length; i++) {
+      entries.push({ sequence: i + 1, type: 'message', createdAt: messages[i].createdAt,
+        message: messages[i] });
+    }
+    return { schemaVersion: 2, sequence: entries.length, messages: messages, entries: entries };
   }
 }
