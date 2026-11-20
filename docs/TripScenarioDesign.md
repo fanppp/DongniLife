@@ -1,6 +1,6 @@
 # P3 行程位置推荐（trip 场景）设计稿 v0.4
 
-> 状态：设计稿（未实现）。codex 审核「可以开工」后才编码。
+> 状态：已实现并接入推荐管线；本文保留为实现与验收规格。
 > 母设计 `docs/RecommendationDesign.md` §7.3 的详设展开；系统现状见 `docs/SYSTEM_STATUS.md`。
 > 本文所有「现状」断言均已 grep 源码核实（2026-11-18，commit f060c66）。
 
@@ -62,7 +62,7 @@
 |---|---|
 | `RecSignal{id,kind,place,order,time,detectedAt}`，kind 目前只有 'express' | `recommend/RecTypes.ets:32-39` |
 | `RecSignals` 硬编码文件 `recommend/signals/express.json` + 常量 TTL 3 天（判定 = nowMs - detectedAt > TTL） | `recommend/RecSignals.ets:9-10,41` |
-| 围栏数学已写好未接线：`recHaversineMeters`/`recFenceLabel`（半径 300m，返回 在家/在公司/离家Xkm，绝不返回坐标）；Index 接的是占位 `recLocationLabelP1()` 恒 '' | `recommend/LocationLabel.ets:15-53`、`pages/Index.ets:188,1827` |
+| 围栏数学与定位探测已接线：`recHaversineMeters`/`recFenceLabel` + `RecLocationService`（半径 300m，返回语义标签，绝不返回坐标） | `recommend/LocationLabel.ets`、`utils/RecLocationService.ets`、`pages/Index.ets` |
 | 家/工作地已带高德坐标：`UserProfileValue{text,latitude,longitude}`，`userProfileValueHasCoordinate` 现成 | `utils/UserProfileStore.ets:9-13,54-56` |
 | 高德 regeocode（含 city）**已有实现**：`GalleryReverseGeocoder.reverse` = WGS84→高德坐标 convert + `geocode/regeo` extensions=all，返回记录含城市 | `utils/gallery/GalleryReverseGeocoder.ets:13-26` |
 | 高德 place/text 已有；**place/around 没有** | `utils/AmapPoiSearch.ets:5` |
