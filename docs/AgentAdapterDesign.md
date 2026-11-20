@@ -418,7 +418,7 @@ export interface CloudModelPort {
 - 最小编译样例：3 个具名事件 interface + kind switch + as 窄化，进
   assembleHap 验证 ArkTS 严格模式可编译（O1 实证关闭）。样例并入 P1 正式代码。
 
-**P1 adapter 核心 + 子 Agent 接入（兼容层，不删任何现有文件）**
+**P1 adapter 核心 + 扩展 Agent 接入（统一 Agent 模块，不引入旧入口）**
 - 新建 adapters/agent/ 7 文件（§4 清单，含 AuditWriter 接口）+ ChatReactAgent
   结构化回调（并存）+ AgentSessionStore + AgentsPage 聊天改走 adapter
   实例（多轮持久化+图片输入）。
@@ -611,7 +611,7 @@ P5：补齐 replay、checkpoint、retry、限流、migration、CI contract tests
 
 ### 9.7 当前实现状态（2026-11-19）
 
-已完成：TS Runtime/Loop/Context/PluginHost、不可变 AgentScope、Memory/MCP/Checkpoint/Retry/Concurrency 端口、模型 timeout 与 CircuitBreaker、可隔离的多事件 sink、主 Agent 与 health/travel 子 Agent 的 Runtime 接入、旧 LegacyRunner/LegacyLoop/AgentTarget 执行器删除，以及 `devecocli build --build-mode debug` 构建验证。
+已完成：TS Runtime/Loop/Context/PluginHost、不可变 AgentScope、Memory/MCP/Checkpoint/Retry/Concurrency 端口、模型 timeout 与 CircuitBreaker、可隔离的多事件 sink、主 Agent 与 health/travel 扩展 Agent 的 Runtime 接入、旧 LegacyRunner/LegacyLoop/AgentTarget 执行器删除，以及 `devecocli build --build-mode debug` 构建验证。
 
 当前工作树静态扫描确认 `entry/src/main/ets/agent-core` 不依赖 `.ets`、页面、utils 或 adapter 适配层；设备测试因当前环境无连接设备，尚未执行 Hypium 真机用例。
 
@@ -619,11 +619,11 @@ P5：补齐 replay、checkpoint、retry、限流、migration、CI contract tests
 
 已补齐：`FileRunRecorder` 通过 `FileStorePort` 按 audit namespace 持久化 run，并支持 SecretRedactor；`RuntimeMetricsSink` 提供事件和工具计数，均可作为 Runtime event sink 注入。
 
-已补齐：`RuntimeObservability` 已接入主聊天、子 Agent、个人记忆 Agent 的 Runtime，
+已补齐：`RuntimeObservability` 已接入主聊天、扩展 Agent、个人记忆 Agent 的 Runtime，
 统一装配 Metrics、Trace、Alert，并通过注入的
 `FileStorePort` 按 audit namespace 持久化 JSONL trace；写入前统一调用
 `SecretRedactor`，底层 sink 和持久化异常不会反向影响 agent run。新增 contract
-测试验证脱敏、trace 文件路径、告警和指标同时生效。主 Agent/子 Agent 的正式装配
+测试验证脱敏、trace 文件路径、告警和指标同时生效。主 Agent/扩展 Agent 的正式装配
 入口仍由各平台启动代码注入该对象，核心层不依赖平台 API；主聊天已使用
 `DataManagerFileStoreAdapter` 按会话目录持久化 trace，子 Agent 使用
 `SandboxFileStoreAdapter` 持久化到隔离沙箱。
