@@ -165,6 +165,7 @@ import {
 import { AgentMemoryEntry } from '../services/agent/AgentMemory';
 import { AgentsPage } from './agents/AgentsPage';
 import { RecService } from '../recommend/RecService';
+import { RecommendationCompositionService } from '../services/recommend/RecommendationCompositionService';
 import { MealScenario, MEAL_SCENARIO_ID, mapEatEventToSummary } from '../recommend/meal/MealScenario';
 import { ExpressScenario, EXPRESS_SCENARIO_ID } from '../recommend/express/ExpressScenario';
 import {
@@ -1670,11 +1671,8 @@ struct Index {
       dataManagerWarn('initRecService skipped: filesDir is empty');
       return;
     }
-    this.recService = new RecService(this.agentStorage, this.filesDir,
+    this.recService = RecommendationCompositionService.create(this.agentStorage, this.filesDir,
       (scenarioId: string): RecScenarioDeps => this.buildRecScenarioDeps(scenarioId));
-    this.recService.register(new MealScenario(this.agentStorage));
-    this.recService.register(new ExpressScenario(this.agentStorage, (): string => this.filesDir));
-    this.recService.register(new TripScenario(this.agentStorage, (): string => this.filesDir));
     dataManagerInfo('initRecService done: scenarios=meal,express,trip');
   }
 
