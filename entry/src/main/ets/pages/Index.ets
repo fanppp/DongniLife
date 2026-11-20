@@ -158,6 +158,7 @@ import {
 import { createQueryEventsTool } from '../datamanager/DataManagerQueryEventsTool';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { AgentCompositionService } from '../services/agent/AgentCompositionService';
+import { AgentWorkspaceService } from '../services/agent/AgentWorkspaceService';
 import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
@@ -519,6 +520,7 @@ struct Index {
   private dataManagerFacade: DataManagerFacade | null = null;
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentDirectory: AgentDirectory | null = null;
+  private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：子 Agent adapter 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
   // agentDirectory 仅作只读投影（读沙箱 memory/audit 文件），执行全走 adapter。
   private agentTargetRegistry: AgentTargetRegistry = new AgentTargetRegistry();
@@ -1773,6 +1775,9 @@ struct Index {
     this.agentDirectory = composition.directory;
     this.agentModuleRegistry = composition.modules;
     this.agentTargetRegistry = composition.targets;
+    this.agentWorkspace = new AgentWorkspaceService(composition.directory, composition.targets, {
+      filesDir: this.filesDir, cloudReady: (): boolean => this.isCloudConfigReady()
+    });
 
     // Main-to-domain routing is exposed as a tool over the target registry.
     this.chatToolRegistry.registerTool(createAskAgentTool(this.agentTargetRegistry));
@@ -2008,11 +2013,11 @@ struct Index {
   }
 
   private refreshAgentOverviews(): void {
-    if (this.agentDirectory === null || this.filesDir.length === 0) {
+    if (this.agentWorkspace === null || this.filesDir.length === 0) {
       this.agentOverviews = [];
       return;
     }
-    this.agentOverviews = this.agentDirectory.overviews(this.filesDir);
+    this.agentOverviews = this.agentWorkspace.overviews();
   }
 
   private loadAgentDetail(agentId: string): AgentDetail {
@@ -4365,12 +4370,20 @@ struct Index {
       AgentsPage({
         overviews: this.agentOverviews,
         navigationBottomInset: this.mainTabBottomInset(),
-        loadDetail: (agentId: string): AgentDetail => { return this.loadAgentDetail(agentId); },
-        loadChatHistory: (agentId: string): AgentChatTurn[] => { return this.loadAgentChatHistory(agentId); },
-        clearChat: (agentId: string): void => { this.clearAgentChat(agentId); },
-        pickImages: (maxCount: number): Promise<string[]> => { return this.pickAgentImages(maxCount); },
+        loadDetail: (agentId: string): AgentDetail => {
+          return this.agentWorkspace === null ? { id: agentId, displayName: '', description: '', memoryEntries: [], audits: [] } :
+            this.agentWorkspace.detail(agentId);
+        },
+        loadChatHistory: (agentId: string): AgentChatTurn[] => {
+          return this.agentWorkspace === null ? [] : this.agentWorkspace.history(agentId);
+        },
+        clearChat: (agentId: string): void => { if (this.agentWorkspace !== null) this.agentWorkspace.clear(agentId); },
+        pickImages: (maxCount: number): Promise<string[]> => {
+          return this.agentWorkspace === null ? Promise.resolve([]) : this.agentWorkspace.pickImages(maxCount);
+        },
         sendChat: (agentId: string, text: string, imageUris: string[]): Promise<string> => {
-          return this.sendAgentChat(agentId, text, imageUris);
+          return this.agentWorkspace === null ? Promise.reject(new Error('Agent workspace is not initialized.')) :
+            this.agentWorkspace.send(agentId, text, imageUris);
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
