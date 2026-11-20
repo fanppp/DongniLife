@@ -224,7 +224,6 @@ import { ChatPageViewModel } from './chat/ChatPageViewModel';
 import { ChatContextComposer } from './chat/ChatContextComposer';
 import { DataManagerFileStoreAdapter } from '../adapters/agent/DataManagerFileStoreAdapter';
 import { initializeChatCloudConfigStorage, readChatCloudConfig } from '../utils/ChatCloudConfig';
-import { ChatSessionStorage } from '../utils/ChatSessionStorage';
 import { ChatToolExecutionContext, ChatToolRegistry, createDefaultChatToolRegistry } from '../utils/ChatToolRegistry';
 import { GalleryPhotoPicker } from '../utils/gallery/GalleryPhotoPicker';
 import { normalizeVoiceTtsPreset } from '../utils/voice/VoiceTtsPresets';
@@ -1635,7 +1634,7 @@ struct Index {
     let normalized = normalizeChatImageAttachments(imageUris);
     let adopted: string[] = [];
     for (let i = 0; i < normalized.length; i++) {
-      adopted.push(ChatSessionStorage.adoptImageForSession(this.filesDir, sessionId, normalized[i]));
+      adopted.push(this.mainChatSessionViewModel.adoptImages(sessionId, [normalized[i]])[0]);
     }
     return adopted;
   }
@@ -3575,7 +3574,7 @@ struct Index {
     let currentStreamRenderContent = (): string => streamViewModel.renderContent();
     this.resetCloudStreamMessageUpdate();
     try {
-      let sessionWithUser = ChatSessionStorage.loadSession(this.filesDir, chatSessionId);
+      let sessionWithUser = this.mainChatSessionViewModel.loadSession(chatSessionId);
       if (sessionWithUser === null) {
         throw new Error('发起会话已不存在，无法继续云端聊天。');
       }

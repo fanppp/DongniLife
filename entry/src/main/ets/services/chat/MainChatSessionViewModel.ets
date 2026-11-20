@@ -1,5 +1,7 @@
 import { ChatSessionController, ChatSessionViewState } from '../../pages/chat/ChatSessionController';
 import { ChatMessage } from '../../pages/chat/ChatSessionTypes';
+import { ChatSessionRecord } from '../../pages/chat/ChatSessionTypes';
+import { ChatSessionStorage } from '../../utils/ChatSessionStorage';
 
 /** Stateful session facade for the main chat UI. Persistence remains in ChatSessionController. */
 export class MainChatSessionViewModel {
@@ -76,4 +78,12 @@ export class MainChatSessionViewModel {
   togglePinned(sessionId: string): ChatSessionViewState { this.state = ChatSessionController.toggleSessionPinned(this.filesDir, this.state, sessionId); return this.snapshot(); }
   toggleTrace(messageId: string): ChatSessionViewState { this.state = ChatSessionController.toggleTaskTrace(this.filesDir, this.state, messageId); return this.snapshot(); }
   toggleThinking(messageId: string): ChatSessionViewState { this.state = ChatSessionController.toggleThinking(this.filesDir, this.state, messageId); return this.snapshot(); }
+
+  loadSession(sessionId: string): ChatSessionRecord | null {
+    return ChatSessionStorage.loadSession(this.filesDir, sessionId);
+  }
+
+  adoptImages(sessionId: string, paths: string[]): string[] {
+    return paths.map((path: string): string => ChatSessionStorage.adoptImageForSession(this.filesDir, sessionId, path));
+  }
 }
