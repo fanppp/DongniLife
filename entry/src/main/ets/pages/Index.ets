@@ -164,10 +164,7 @@ import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/Agen
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
 import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
-import { AgentImageAttachments } from '../adapters/agent/AgentAdapterTypes';
 import {
-  AgentAuditRecord,
-  AgentAuditSummary,
   AgentChatTurn,
   AgentDetail,
   AgentOverview
@@ -2018,119 +2015,6 @@ struct Index {
       return;
     }
     this.agentOverviews = this.agentWorkspace.overviews();
-  }
-
-  private loadAgentDetail(agentId: string): AgentDetail {
-    let registry = this.agentDirectory;
-    let spec = registry === null ? null : registry.get(agentId);
-    if (registry === null || spec === null) {
-      return { id: agentId, displayName: '', description: '', memoryEntries: [], audits: [] };
-    }
-    let memoryEntries: AgentMemoryEntry[] = registry.readMemory(agentId, this.filesDir);
-    let auditFiles: string[] = registry.listAuditFiles(agentId, this.filesDir)
-      .filter((name: string): boolean => name.endsWith('.json') && !name.startsWith('eval-'))
-      .sort()
-      .reverse();
-    let audits: AgentAuditSummary[] = [];
-    for (let i = 0; i < auditFiles.length && audits.length < 50; i++) {
-      let runId = auditFiles[i].substring(0, auditFiles[i].length - 5);
-      let record: AgentAuditRecord | null = registry.readAuditRecord(agentId, this.filesDir, runId);
-      // 孤儿 running 记录（崩溃 run）跳过，只展示已完成的任务。
-      if (record === null || record.finishReason === 'running') { continue; }
-      audits.push({
-        runId: record.runId,
-        startedAt: record.startedAt,
-        finishReason: record.finishReason,
-        userMessage: record.userMessage,
-        content: record.content,
-        toolCalls: record.toolCalls
-      });
-    }
-    return {
-      id: spec.id,
-      displayName: spec.displayName,
-      description: spec.description,
-      memoryEntries: memoryEntries,
-      audits: audits
-    };
-  }
-
-  /**
-   * 子智能体聊天（AgentsPage sendChat 回调）：转发到该 agent 的常驻 adapter 实例。
-   * 多轮历史由 adapter 的 sessionStore 持久化（沙箱 sessions/），本方法只发本轮——
-   * 杀 App 重进、切页再回来都能续上（loadAgentChatHistory 读回展示）。
-   * imageUris 非空时走图片路径（adapter 内 adopt+编码）；循环/沙箱/记忆/审计全走同一套底座。
-   */
-  private async sendAgentChat(agentId: string, text: string, imageUris: string[]): Promise<string> {
-    let target = this.agentTargetRegistry.get(agentId);
-    if (target === null) {
-      throw new Error('子智能体未注册：' + agentId);
-    }
-    if (this.filesDir.length === 0) {
-      throw new Error('存储目录未就绪。');
-    }
-    if (!this.isCloudConfigReady()) {
-      throw new Error('请先在设置中配置模型服务。');
-    }
-    if (imageUris.length === 0) {
-      let result = await target.prompt(text);
-      return result.content;
-    }
-    let attachments: AgentImageAttachments = { uris: imageUris };
-    let result = await target.prompt(text, attachments);
-    return result.content;
-  }
-
-  /** 读回子智能体已持久化的会话（转 AgentChatTurn 供 AgentsPage 展示）。 */
-  private loadAgentChatHistory(agentId: string): AgentChatTurn[] {
-    let target = this.agentTargetRegistry.get(agentId);
-    if (target === null) {
-      return [];
-    }
-    let messages = target.getSessionStore().loadHistory();
-    let turns: AgentChatTurn[] = [];
-    for (let i = 0; i < messages.length; i++) {
-      let message = messages[i];
-      if (message.kind !== CHAT_MESSAGE_KIND_CHAT || message.content.trim().length === 0) {
-        continue;
-      }
-      if (message.role === 'user' || message.role === 'assistant') {
-        let turn: AgentChatTurn = { role: message.role, text: message.content };
-        if (message.role === 'user') {
-          let paths = message.imagePaths === undefined ? [] : message.imagePaths;
-          if (paths.length > 0) {
-            turn.imagePaths = paths.slice();
-          }
-        }
-        turns.push(turn);
-      }
-    }
-    return turns;
-  }
-
-  /** 清空子智能体会话（AgentsPage「清空对话」）。 */
-  private clearAgentChat(agentId: string): void {
-    let target = this.agentTargetRegistry.get(agentId);
-    if (target === null) {
-      return;
-    }
-    let store = target.getSessionStore();
-    if (store.clear !== undefined) {
-      store.clear();
-    }
-  }
-
-  /** 子智能体聊天选图（AgentsPage pickImages 回调）：复用主聊天的相册取图通道。 */
-  private async pickAgentImages(maxCount: number): Promise<string[]> {
-    try {
-      let picker = new GalleryPhotoPicker();
-      return await picker.selectImageUris(maxCount);
-    } catch (e) {
-      let err = e as Error;
-      AppLogger.warnCause('Agent.Attachment', 'pick image failed', err);
-      showToastSafely('选择图片失败：' + err.message, 1800);
-      return [];
-    }
   }
 
   private reloadDataManagerViewModels(): void {
