@@ -159,13 +159,11 @@ import { createQueryEventsTool } from '../datamanager/DataManagerQueryEventsTool
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskSubAgentTool, buildSubAgentRoutingPromptBlock } from '../agents/SubAgentHostTool';
-import { createHealthAgentSpec } from '../agents/health/HealthAgentSpec';
-import { createTravelAgentSpec } from '../agents/travel/TravelAgentSpec';
 import { HealthAgentModule } from '../agents/health/HealthAgentModule';
 import { TravelAgentModule } from '../agents/travel/TravelAgentModule';
 import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
 import { AgentExecutionRegistry } from '../harness/AgentExecutionRegistry';
-import { createSubAgentHarness, SubAgentHarnessBundle } from '../harness/SubAgentHarnessFactory';
+import { createAgentModuleHarness, SubAgentHarnessBundle } from '../harness/SubAgentHarnessFactory';
 import { RuntimeAgentTarget } from '../harness/RuntimeAgentTarget';
 import { AgentDeps, AgentImageAttachments, AgentSpec } from '../harness/AgentHarnessTypes';
 import {
@@ -1791,9 +1789,9 @@ struct Index {
       configProvider: (): CloudModelConfig => this.getCloudConfig()
     };
     let healthBundle: SubAgentHarnessBundle =
-      createSubAgentHarness(createHealthAgentSpec(), this.subAgentStorage, this.filesDir, depsBase);
+      createAgentModuleHarness(new HealthAgentModule(), this.subAgentStorage, this.filesDir, depsBase);
     let travelBundle: SubAgentHarnessBundle =
-      createSubAgentHarness(createTravelAgentSpec(), this.subAgentStorage, this.filesDir, depsBase);
+      createAgentModuleHarness(new TravelAgentModule(), this.subAgentStorage, this.filesDir, depsBase);
     let healthTarget = new RuntimeAgentTarget(healthBundle.spec,
       healthBundle.runtimeSpec, healthBundle.runtime, healthBundle.scopeFactory);
     let travelTarget = new RuntimeAgentTarget(travelBundle.spec,

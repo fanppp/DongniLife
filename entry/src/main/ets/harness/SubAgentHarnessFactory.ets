@@ -18,6 +18,7 @@ import { AgentRuntimeSpec, RuntimeTool } from '../agent-core/runtime/AgentRuntim
 import { PluginHost } from '../agent-core/runtime/AgentPlugin';
 import { MemoryPlugin } from '../agent-core/plugins/memory/MemoryPlugin';
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
+import { AgentModule } from '../agent-core/module/AgentModule';
 import { CloudModelPortAdapter, ChatToolRuntimeAdapter, AgentSessionRuntimeAdapter } from './AgentRuntimeAdapters';
 import { SubAgentMemoryPluginAdapter } from './SubAgentMemoryPluginAdapter';
 import { SandboxCheckpointStore } from './SandboxCheckpointStore';
@@ -50,6 +51,55 @@ export interface SubAgentHarnessBundle {
 export interface SubAgentHarnessOptions {
   // 评测注入 FailingAuditWriter 用（§4.6）；缺省=沙箱文件写。
   auditWriter?: AuditWriter;
+}
+
+/**
+ * Production module entry point. Domain modules own their runtime spec and
+ * tools; this adapter only supplies the per-agent session, memory, sandbox,
+ * audit and model ports shared by every agent.
+ */
+export function createAgentModuleHarness(module: AgentModule, storage: DataManagerStorage,
+  filesDir: string, depsBase: AgentDeps, options?: SubAgentHarnessOptions): SubAgentHarnessBundle {
+  let moduleScopeFactory = new AgentScopeFactory();
+  let moduleScope = moduleScopeFactory.create({
+    agentId: module.manifest.id,
+    userId: 'local-user',
+    sessionId: 'main',
+    runId: 'module-bootstrap-' + new Date().getTime().toString()
+  });
+  let moduleSpec = module.createSpec(moduleScope);
+  let legacySpec: SubAgentSpec = {
+    id: module.manifest.id,
+    displayName: module.manifest.displayName,
+    description: module.manifest.description,
+    systemPrompt: moduleSpec.systemPrompt,
+    maxIterations: moduleSpec.maxIterations,
+    maxTokens: moduleSpec.maxTokens,
+    enableThinking: false,
+    createTools: (_env: SubAgentToolEnv): ChatTool[] => []
+  };
+  let bundle = createSubAgentHarness(legacySpec, storage, filesDir, depsBase, options);
+  // The runtime target consumes the module-owned canonical spec. Memory tools
+  // remain supplied by the shared harness and are appended to module tools.
+  let moduleRuntimeTools: RuntimeTool[] = moduleSpec.tools.slice();
+  for (let i = 0; i < bundle.runtimeSpec.tools.length; i++) {
+    let candidate = bundle.runtimeSpec.tools[i];
+    let duplicate = moduleRuntimeTools.some((item: RuntimeTool): boolean =>
+      item.definition.name === candidate.definition.name);
+    if (!duplicate) moduleRuntimeTools.push(candidate);
+  }
+  bundle.runtimeSpec = {
+    systemPrompt: buildSubAgentSystemPrompt(legacySpec, bundle.memory, false),
+    model: moduleSpec.model,
+    maxTokens: moduleSpec.maxTokens,
+    temperature: moduleSpec.temperature,
+    maxIterations: moduleSpec.maxIterations,
+    stream: moduleSpec.stream,
+    tools: moduleRuntimeTools,
+    plugins: moduleSpec.plugins.slice()
+  };
+  bundle.spec.systemPromptProvider = (): string => buildSubAgentSystemPrompt(legacySpec, bundle.memory);
+  return bundle;
 }
 
 export function createSubAgentHarness(subSpec: SubAgentSpec, storage: DataManagerStorage,
