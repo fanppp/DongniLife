@@ -163,6 +163,7 @@ import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnaly
 import { ProfileShareTextService } from '../services/share/ProfileShareTextService';
 import { ProfileShareContextService } from '../services/share/ProfileShareContextService';
 import { ProfileShareStreamService } from '../services/share/ProfileShareStreamService';
+import { AGENT_ROUTE_REQUEST_KEY, agentRouteTargetForDomain } from '../services/agent/AgentRouteIntent';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import {
   AgentChatTurn,
@@ -404,7 +405,7 @@ PersistentStorage.persistProp('endpointDefault.avatarImageOutputFormat', '');
 @Entry
 @Component
 struct Index {
-  @StorageProp('agentRouteRequest') @Watch('onAgentRouteRequestChanged')
+  @StorageProp(AGENT_ROUTE_REQUEST_KEY) @Watch('onAgentRouteRequestChanged')
   private agentRouteRequest: string = '';
   @State autoConfirm: boolean = true;
   @StorageLink(FIRST_LAUNCH_ONBOARDING_STORAGE_KEY) firstLaunchOnboardingVersion: string = '';
@@ -2612,9 +2613,8 @@ struct Index {
   private onAgentRouteRequestChanged(): void {
     let requested = this.agentRouteRequest.trim().toLowerCase();
     if (requested.length === 0) return;
-    AppStorage.setOrCreate('agentRouteRequest', '');
-    this.agentRouteTargetId = requested.indexOf('travel') >= 0 || requested.indexOf('行程') >= 0 ? 'travel' :
-      requested.indexOf('health') >= 0 || requested.indexOf('饮食') >= 0 ? 'health' : requested;
+    AppStorage.setOrCreate(AGENT_ROUTE_REQUEST_KEY, '');
+    this.agentRouteTargetId = agentRouteTargetForDomain(requested);
     this.currentTab = MainTabIndex.Agents;
   }
 

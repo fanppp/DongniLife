@@ -9,6 +9,7 @@ import { AiGeneratedBadge } from '../../components/AiGeneratedBadge';
 import { applyPageStatusBar } from '../../utils/PageStatusBar';
 import { showToastSafely } from '../../utils/PromptSafe';
 import { AppLogger } from '../../utils/AppLogger';
+import { publishAgentRouteIntent } from '../../services/agent/AgentRouteIntent';
 import { CloudModelClient, CloudModelConfig } from '../../utils/CloudModelClient';
 import { configuredEndpointSecretOrDefault } from '../../config/DefaultEndpointConfig';
 import { GalleryAnalyzer } from '../../utils/gallery/GalleryAnalyzer';
@@ -311,7 +312,7 @@ struct ShareResultPage {
   }
 
   private agentPlaceholder(domain: string): void {
-    AppStorage.setOrCreate('agentRouteRequest', domain);
+    publishAgentRouteIntent(domain);
     showToastSafely('已转到 ' + domain + ' Agent', 1500);
     router.back();
   }
