@@ -10,3 +10,9 @@ export function agentRouteTargetForDomain(domain: string): string {
 export function publishAgentRouteIntent(domain: string): void {
   AppStorage.setOrCreate(AGENT_ROUTE_REQUEST_KEY, domain);
 }
+
+export function consumeAgentRouteIntent(): string {
+  let value = AppStorage.get<string>(AGENT_ROUTE_REQUEST_KEY);
+  AppStorage.setOrCreate(AGENT_ROUTE_REQUEST_KEY, '');
+  return value === undefined ? '' : value;
+}

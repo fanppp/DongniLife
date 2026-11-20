@@ -163,7 +163,7 @@ import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnaly
 import { ProfileShareTextService } from '../services/share/ProfileShareTextService';
 import { ProfileShareContextService } from '../services/share/ProfileShareContextService';
 import { ProfileShareStreamService } from '../services/share/ProfileShareStreamService';
-import { AGENT_ROUTE_REQUEST_KEY, agentRouteTargetForDomain } from '../services/agent/AgentRouteIntent';
+import { AGENT_ROUTE_REQUEST_KEY, agentRouteTargetForDomain, consumeAgentRouteIntent } from '../services/agent/AgentRouteIntent';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import {
   AgentChatTurn,
@@ -2611,9 +2611,8 @@ struct Index {
   }
 
   private onAgentRouteRequestChanged(): void {
-    let requested = this.agentRouteRequest.trim().toLowerCase();
+    let requested = consumeAgentRouteIntent().trim().toLowerCase();
     if (requested.length === 0) return;
-    AppStorage.setOrCreate(AGENT_ROUTE_REQUEST_KEY, '');
     this.agentRouteTargetId = agentRouteTargetForDomain(requested);
     this.currentTab = MainTabIndex.Agents;
   }
