@@ -3,6 +3,7 @@ import { agentRouteTargetForDomain } from '../main/ets/services/agent/AgentRoute
 import { DataSyncOperationCoordinator } from '../main/ets/services/data/DataSyncOperationCoordinator';
 import { DataSyncProgressProjector } from '../main/ets/services/data/DataSyncProgressProjector';
 import { DataSyncOutcomePolicy } from '../main/ets/services/data/DataSyncOutcomePolicy';
+import { DataSyncRetryPolicy } from '../main/ets/services/data/DataSyncRetryPolicy';
 import { DataManagerProgress } from '../main/ets/datamanager/DataManagerTypes';
 
 export default function localUnitTest() {
@@ -67,6 +68,14 @@ export default function localUnitTest() {
       expect(policy.sourceError('calendar failed', 'mail failed')).assertEqual('日历：calendar failed；邮件：mail failed');
       expect(policy.sourceError('', '')).assertEqual('');
       expect(policy.hasErrors(policy.sourceError('calendar failed', ''))).assertEqual(true);
+    });
+
+    it('data sync retry policy maps operation kinds', 0, () => {
+      let policy = new DataSyncRetryPolicy();
+      expect(policy.plan('mail').readCalendar).assertEqual(false);
+      expect(policy.plan('calendar').readCalendar).assertEqual(true);
+      expect(policy.plan('collection').collectionOnly).assertEqual(true);
+      expect(policy.plan('manual').collectionOnly).assertEqual(false);
     });
   });
 }
