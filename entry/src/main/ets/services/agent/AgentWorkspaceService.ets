@@ -1,5 +1,6 @@
 import { AgentDirectory } from './AgentDirectory';
-import { AgentAuditRecord, AgentAuditSummary, AgentChatTurn, AgentDetail, AgentMemoryEntry, AgentOverview } from './AgentTypes';
+import { AgentAuditRecord, AgentAuditSummary, AgentChatTurn, AgentDetail, AgentOverview } from './AgentTypes';
+import { AgentMemoryEntry } from './AgentMemory';
 import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
 import { AgentImageAttachments } from '../../adapters/agent/AgentAdapterTypes';
 import { CHAT_MESSAGE_KIND_CHAT } from '../../pages/chat/ChatSessionTypes';
