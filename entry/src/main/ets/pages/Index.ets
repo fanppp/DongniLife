@@ -159,7 +159,7 @@ import { MainSourceSyncService } from '../services/data/MainSourceSyncService';
 import { DataSyncOperationCoordinator, DataSyncOperationKind } from '../services/data/DataSyncOperationCoordinator';
 import { DataSyncProgressProjector, DataSyncProgressSnapshot } from '../services/data/DataSyncProgressProjector';
 import { DataSyncOutcomePolicy } from '../services/data/DataSyncOutcomePolicy';
-import { DataSyncRetryPolicy } from '../services/data/DataSyncRetryPolicy';
+import { DataSyncCommandService } from '../services/data/DataSyncCommandService';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
@@ -488,7 +488,7 @@ struct Index {
     new DataSyncOperationCoordinator();
   private readonly dataSyncProgressProjector: DataSyncProgressProjector = new DataSyncProgressProjector();
   private readonly dataSyncOutcomePolicy: DataSyncOutcomePolicy = new DataSyncOutcomePolicy();
-  private readonly dataSyncRetryPolicy: DataSyncRetryPolicy = new DataSyncRetryPolicy();
+  private readonly dataSyncCommandService: DataSyncCommandService = new DataSyncCommandService();
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
@@ -2321,12 +2321,15 @@ struct Index {
 
   private async retryMemoryOperation(): Promise<void> {
     let kind = this.memoryOperationKind;
-    let plan = this.dataSyncRetryPolicy.plan(kind);
     this.dataManagerSyncFailed = false;
-    if (kind === 'mail') { await this.syncMailReminders(); }
-    else if (kind === 'calendar') { await this.syncCalendarMemory(true); }
-    else if (kind === 'startup' || kind === 'startup-retry') { await this.syncDailyStartupSources(true); }
-    else { await this.refreshDataManager(plan.readCalendar, plan.collectionOnly); }
+    await this.dataSyncCommandService.retry(kind, {
+      mail: async (): Promise<void> => { await this.syncMailReminders(); },
+      calendar: async (): Promise<void> => { await this.syncCalendarMemory(true); },
+      startup: async (): Promise<void> => { await this.syncDailyStartupSources(true); },
+      refresh: async (plan): Promise<void> => {
+        await this.refreshDataManager(plan.readCalendar, plan.collectionOnly);
+      }
+    });
   }
 
   private async refreshDataManager(readCalendar: boolean = true, collectionOnly: boolean = false,
