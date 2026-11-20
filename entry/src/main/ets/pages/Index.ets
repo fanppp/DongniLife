@@ -166,6 +166,7 @@ import { AgentMemoryEntry } from '../services/agent/AgentMemory';
 import { AgentsPage } from './agents/AgentsPage';
 import { RecService } from '../recommend/RecService';
 import { RecommendationCompositionService } from '../services/recommend/RecommendationCompositionService';
+import { RecommendationCoordinatorBindings, RecommendationCoordinatorService } from '../services/recommend/RecommendationCoordinatorService';
 import { MealScenario, MEAL_SCENARIO_ID, mapEatEventToSummary } from '../recommend/meal/MealScenario';
 import { ExpressScenario, EXPRESS_SCENARIO_ID } from '../recommend/express/ExpressScenario';
 import {
@@ -510,6 +511,7 @@ struct Index {
   private pendingChatImageDataUrls: string[] = [];
   @State agentOverviews: AgentOverview[] = [];
   private recService: RecService | null = null;
+  private recommendationCoordinator: RecommendationCoordinatorService | null = null;
   @State momentRecommendations: RecPoolItem[] = [];
   private momentRecRefreshing: boolean = false;
   private tripProbeInFlight: boolean = false;
@@ -1673,6 +1675,13 @@ struct Index {
     }
     this.recService = RecommendationCompositionService.create(this.agentStorage, this.filesDir,
       (scenarioId: string): RecScenarioDeps => this.buildRecScenarioDeps(scenarioId));
+    this.recommendationCoordinator = new RecommendationCoordinatorService(this.recService,
+      new RecommendationCoordinatorBindings(
+        (value: boolean): void => { this.momentRecRefreshing = value; },
+        (value: RecPoolItem[]): void => { this.momentRecommendations = value; },
+        (now: Date): RecTrigger[] => this.buildRecommendationTriggers(now),
+        (service: RecService): Promise<void> => this.runTripProbeChain(service),
+        (scope: string, error: Error): void => AppLogger.warnCause('RecService', scope, error)));
     dataManagerInfo('initRecService done: scenarios=meal,express,trip');
   }
 
@@ -1766,6 +1775,10 @@ struct Index {
    * meal_logged 同链路触发（RecService 幂等键去重，多触发无副作用）。
    */
   private async refreshMomentRecommendations(): Promise<void> {
+    if (this.recommendationCoordinator !== null) {
+      await this.recommendationCoordinator.refresh();
+      return;
+    }
     let service = this.recService;
     if (service === null || this.momentRecRefreshing) { return; }
     this.momentRecRefreshing = true;
@@ -1891,6 +1904,10 @@ struct Index {
   }
 
   private onMomentRecommendationFeedback(poolItemId: string, kind: string): void {
+    if (this.recommendationCoordinator !== null) {
+      this.recommendationCoordinator.recordFeedback(poolItemId, kind);
+      return;
+    }
     let service = this.recService;
     if (service === null) { return; }
     // ArkTS 闭包内不收窄 let 联合类型，显式赋一个非空类型局部常量供回调使用。
