@@ -158,6 +158,7 @@ import { MainDataManagerService } from '../services/data/MainDataManagerService'
 import { MainSourceSyncService } from '../services/data/MainSourceSyncService';
 import { DataSyncOperationCoordinator } from '../services/data/DataSyncOperationCoordinator';
 import { DataSyncProgressProjector, DataSyncProgressSnapshot } from '../services/data/DataSyncProgressProjector';
+import { DataSyncOutcomePolicy } from '../services/data/DataSyncOutcomePolicy';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
@@ -519,6 +520,7 @@ struct Index {
   private readonly dataSyncOperationCoordinator: DataSyncOperationCoordinator =
     new DataSyncOperationCoordinator();
   private readonly dataSyncProgressProjector: DataSyncProgressProjector = new DataSyncProgressProjector();
+  private readonly dataSyncOutcomePolicy: DataSyncOutcomePolicy = new DataSyncOutcomePolicy();
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
@@ -2414,8 +2416,7 @@ struct Index {
         let readAt = Date.parse(new CalendarMemoryStore(this.filesDir).snapshot().syncedAt);
         if (Number.isFinite(readAt)) { new StartupSourceSync(this.filesDir).markSynced('calendar', readAt); }
       }
-      let sourceError = [calendarError ? '日历：' + calendarError : '', mailError ? '邮件：' + mailError : '']
-        .filter((value: string): boolean => value.length > 0).join('；');
+      let sourceError = this.dataSyncOutcomePolicy.sourceError(calendarError, mailError);
       if (!this.ensureAiServiceLogin()) {
         this.dataManagerProgressStage = sourceError ? '部分来源未更新' : '等待登录';
         this.dataManagerProgressMessage = sourceError || ((calendarEnabled || mailEnabled) ?
