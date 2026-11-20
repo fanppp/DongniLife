@@ -543,7 +543,7 @@ struct Index {
   private chatVoiceOrchestrator: ChatVoiceOrchestrator | null = null;
   private readonly mainVoiceService: MainVoiceService = new MainVoiceService();
   private avatarService(): MainAvatarService | null {
-    return this.dataManagerFacade === null ? null : new MainAvatarService(this.dataManagerFacade);
+    return this.dataManagerFacade === null ? null : new MainAvatarService(this.mainDataManagerService);
   }
   @State cloudStreamDisplaySnapshot: ChatStreamDisplaySnapshot = createEmptyChatStreamDisplaySnapshot();
   private cloudStreamDisplayVersion: number = 0;

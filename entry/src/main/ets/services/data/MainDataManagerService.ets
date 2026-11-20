@@ -1,7 +1,8 @@
 import { DataManagerFacade, DataManagerPresentation } from '../../datamanager/DataManagerFacade';
 import { DataManagerModelConfig, DataManagerProgress, HomeProfileViewModel,
   QueryOptions, QueryResult, RefreshSummary } from '../../datamanager/DataManagerTypes';
-import { AvatarVersionViewModel } from '../../datamanager/avatar/AvatarTypes';
+import { AvatarGenerateRequest, AvatarGenerationMode, AvatarHomeViewModel, AvatarProviderConfig,
+  AvatarVersionViewModel } from '../../datamanager/avatar/AvatarTypes';
 import { ModelStreamActivity } from '../../datamanager/ModelStreamActivity';
 import { createQueryEventsTool } from '../../datamanager/DataManagerQueryEventsTool';
 import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
@@ -69,5 +70,19 @@ export class MainDataManagerService {
   setHomeRecommendationCompleted(id: string, completed: boolean): boolean {
     if (this.facade === null) return false;
     return this.facade.setHomeRecommendationCompleted(id, completed);
+  }
+
+  saveAvatarReferencePhoto(sourceImage: string): Promise<AvatarHomeViewModel> {
+    if (this.facade === null) throw new Error('DataManager is not initialized.');
+    return this.facade.saveAvatarReferencePhoto(sourceImage);
+  }
+  buildAvatarGenerateRequest(mode: AvatarGenerationMode, providerSourceImage: string,
+    generatedAt: string, sourceImage: string): AvatarGenerateRequest {
+    if (this.facade === null) throw new Error('DataManager is not initialized.');
+    return this.facade.buildAvatarGenerateRequest(mode, providerSourceImage, generatedAt, sourceImage);
+  }
+  generateAvatar(config: AvatarProviderConfig, request: AvatarGenerateRequest): Promise<AvatarHomeViewModel> {
+    if (this.facade === null) throw new Error('DataManager is not initialized.');
+    return this.facade.generateAvatar(config, request);
   }
 }

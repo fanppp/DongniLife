@@ -1,16 +1,16 @@
-import { DataManagerFacade } from '../../datamanager/DataManagerFacade';
+import { MainDataManagerService } from '../data/MainDataManagerService';
 import { AvatarGenerationMode, AvatarGenerateRequest, AvatarHomeViewModel, AvatarProviderConfig } from '../../datamanager/avatar/AvatarTypes';
 
 export class MainAvatarService {
-  private readonly facade: DataManagerFacade;
-  constructor(facade: DataManagerFacade) { this.facade = facade; }
+  private readonly dataManager: MainDataManagerService;
+  constructor(dataManager: MainDataManagerService) { this.dataManager = dataManager; }
   saveReferencePhoto(sourceImage: string): Promise<AvatarHomeViewModel> {
-    return this.facade.saveAvatarReferencePhoto(sourceImage);
+    return this.dataManager.saveAvatarReferencePhoto(sourceImage);
   }
   async generate(mode: AvatarGenerationMode, sourceImage: string, providerSourceImage: string,
     config: AvatarProviderConfig): Promise<AvatarHomeViewModel> {
-    let request: AvatarGenerateRequest = this.facade.buildAvatarGenerateRequest(
+    let request: AvatarGenerateRequest = this.dataManager.buildAvatarGenerateRequest(
       mode, providerSourceImage, new Date().toISOString(), sourceImage);
-    return await this.facade.generateAvatar(config, request);
+    return await this.dataManager.generateAvatar(config, request);
   }
 }
