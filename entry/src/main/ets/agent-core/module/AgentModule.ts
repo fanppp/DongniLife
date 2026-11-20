@@ -1,7 +1,6 @@
 import { AgentPlugin } from '../runtime/AgentPlugin';
 import { AgentScope } from '../runtime/AgentScope';
-import { AgentRuntime } from '../runtime/AgentRuntime';
-import { AgentRuntimeDeps, AgentRuntimeSpec } from '../runtime/AgentRuntimeTypes';
+import { AgentRuntimeSpec } from '../runtime/AgentRuntimeTypes';
 
 export interface AgentModuleManifest {
   id: string;
@@ -30,9 +29,6 @@ export interface AgentModule {
   createPlugins(scope: AgentScope): AgentPlugin[];
   createService(scope: AgentScope): AgentService;
   createUiDescriptor(): AgentUiDescriptor;
-  // Transitional compatibility: legacy ETS harnesses may supply the runtime
-  // until their model/session/tool adapters move behind agent-core ports.
-  createRuntime?(scope: AgentScope, deps: AgentRuntimeDeps): AgentRuntime;
 }
 
 export class AgentModuleRegistry {
