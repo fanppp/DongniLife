@@ -24,7 +24,6 @@ export class MainDataManagerService {
     return this.facade;
   }
 
-  current(): DataManagerFacade | null { return this.facade; }
   isReady(): boolean { return this.facade !== null; }
 
   async refresh(config: DataManagerModelConfig, onProgress: (progress: DataManagerProgress) => void,
