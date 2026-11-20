@@ -129,7 +129,7 @@ export class HttpMcpProvider implements McpProvider {
     } finally {
       AppRequests.destroyHttp(request);
     }
-    let session = response.header['mcp-session-id'] as string;
+    let session = this.headerValue(response.header, 'mcp-session-id');
     if (session !== undefined && session.length > 0) this.sessionId = session;
     if (response.responseCode < 200 || response.responseCode >= 300) throw new Error('MCP HTTP ' + response.responseCode.toString());
     let raw = response.result as string;
@@ -141,6 +141,15 @@ export class HttpMcpProvider implements McpProvider {
     let parsed = parseMcpResponse(raw);
     if (parsed.error !== undefined) throw new Error('MCP ' + method + ' failed: ' + JSON.stringify(parsed.error));
     return parsed;
+  }
+
+  private headerValue(headers: Record<string, string>, name: string): string {
+    let expected = name.toLowerCase();
+    let keys = Object.keys(headers);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === expected) return headers[keys[i]];
+    }
+    return '';
   }
 
 }
