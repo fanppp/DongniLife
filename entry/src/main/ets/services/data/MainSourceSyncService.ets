@@ -20,11 +20,11 @@ export class MainSourceSyncService {
     await CalendarMemoryService.requestAccess(context);
   }
 
-  async refreshCalendar(context: common.Context, onProgress: (progress: DataManagerProgress) => void): Promise<void> {
+  private async refreshCalendar(context: common.Context, onProgress: (progress: DataManagerProgress) => void): Promise<void> {
     await CalendarMemoryService.refresh(context, onProgress);
   }
 
-  async refreshMail(filesDir: string, config: DataManagerModelConfig,
+  private async refreshMail(filesDir: string, config: DataManagerModelConfig,
     onMessage: (message: string) => void, onProgress: (progress: DataManagerProgress) => void): Promise<void> {
     await MailService.refresh(filesDir, config, onMessage, onProgress);
   }
