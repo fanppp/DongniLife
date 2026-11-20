@@ -159,7 +159,6 @@ import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewMo
 import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
-import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
 import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
 import {
   AgentChatTurn,
@@ -515,7 +514,6 @@ struct Index {
   // agentDirectory 仅作只读投影（读沙箱 memory/audit 文件），执行全走 adapter。
   private agentTargetRegistry: AgentTargetRegistry = new AgentTargetRegistry();
   // 模块注册表是新接入入口；旧 adapter registry 暂时保留为执行兼容层。
-  private agentModuleRegistry: AgentModuleRegistry = new AgentModuleRegistry();
   // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），
   // 供 runOptions.imageDataUrls 透传给工具（ask_sub_agent 转发给子 Agent）。
   private pendingChatImageDataUrls: string[] = [];
@@ -1668,7 +1666,6 @@ struct Index {
     let composition = AgentCompositionService.initialize(this.filesDir, this.agentStorage,
       this.cloudClient, (): CloudModelConfig => this.getCloudConfig());
     this.agentDirectory = composition.directory;
-    this.agentModuleRegistry = composition.modules;
     this.agentTargetRegistry = composition.targets;
     this.agentWorkspace = new AgentWorkspaceService(composition.directory, composition.targets, {
       filesDir: this.filesDir, cloudReady: (): boolean => this.isCloudConfigReady()

@@ -13,7 +13,6 @@ import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
 
 export interface AgentCompositionResult {
   directory: AgentDirectory;
-  modules: AgentModuleRegistry;
   targets: AgentTargetRegistry;
   bundles: AgentAdapterBundle[];
 }
@@ -54,7 +53,7 @@ export class AgentCompositionService {
     let targets = new AgentTargetRegistry();
     targets.register(healthTarget);
     targets.register(travelTarget);
-    return { directory: directory, modules: modules, targets: targets,
+    return { directory: directory, targets: targets,
       bundles: [healthBundle, travelBundle] };
   }
 }
