@@ -683,15 +683,13 @@ struct Index {
   }
 
   private updateActiveChatMessageContent(messageId: string, content: string, trace: string[] = []): void {
-    let state = ChatSessionController.updateMessageContent(this.filesDir, this.currentChatSessionViewState(), messageId,
-      content, trace);
+    let state = this.mainChatSessionViewModel.updateMessage(messageId, content, trace);
     this.applyChatSessionViewState(state);
   }
 
   private updateChatMessageContentForSession(sessionId: string, messageId: string, content: string,
     trace: string[] = []): void {
-    let state = ChatSessionController.updateMessageContentInSession(this.filesDir, this.currentChatSessionViewState(),
-      sessionId, messageId, content, trace);
+    let state = this.mainChatSessionViewModel.updateMessageInSession(sessionId, messageId, content, trace);
     this.applyChatSessionViewState(state);
   }
 
@@ -858,20 +856,17 @@ struct Index {
 
   private updateChatContextSummaryForSession(sessionId: string, summary: string, updatedAt: number,
     untilMessageId: string, messageCount: number): void {
-    let state = ChatSessionController.updateContextSummaryInSession(this.filesDir, this.currentChatSessionViewState(),
-      sessionId, summary, updatedAt, untilMessageId, messageCount);
+    let state = this.mainChatSessionViewModel.updateContextSummary(sessionId, summary, updatedAt, untilMessageId, messageCount);
     this.applyChatSessionViewState(state);
   }
 
   private appendChatMessageForSession(sessionId: string, message: ChatMessage): void {
-    let state = ChatSessionController.appendMessageToSession(this.filesDir, this.currentChatSessionViewState(),
-      this.taskSessionId(sessionId), message);
+    let state = this.mainChatSessionViewModel.appendToSession(this.taskSessionId(sessionId), message);
     this.applyChatSessionViewState(state);
   }
 
   private appendChatMessageToExactSession(sessionId: string, message: ChatMessage): void {
-    let state = ChatSessionController.appendMessageToSession(this.filesDir, this.currentChatSessionViewState(),
-      sessionId, message);
+    let state = this.mainChatSessionViewModel.appendToSession(sessionId, message);
     this.applyChatSessionViewState(state);
   }
 

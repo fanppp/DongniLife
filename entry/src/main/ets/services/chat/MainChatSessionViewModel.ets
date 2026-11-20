@@ -33,4 +33,28 @@ export class MainChatSessionViewModel {
     this.state = ChatSessionController.appendMessage(this.filesDir, this.state, this.mode, message);
     return this.snapshot();
   }
+
+  updateMessage(messageId: string, content: string, trace: string[] = []): ChatSessionViewState {
+    this.state = ChatSessionController.updateMessageContent(this.filesDir, this.state, messageId, content, trace);
+    return this.snapshot();
+  }
+
+  updateMessageInSession(sessionId: string, messageId: string, content: string,
+    trace: string[] = []): ChatSessionViewState {
+    this.state = ChatSessionController.updateMessageContentInSession(this.filesDir, this.state,
+      sessionId, messageId, content, trace);
+    return this.snapshot();
+  }
+
+  updateContextSummary(sessionId: string, summary: string, updatedAt: number,
+    untilMessageId: string, count: number): ChatSessionViewState {
+    this.state = ChatSessionController.updateContextSummaryInSession(this.filesDir, this.state,
+      sessionId, summary, updatedAt, untilMessageId, count);
+    return this.snapshot();
+  }
+
+  appendToSession(sessionId: string, message: ChatMessage): ChatSessionViewState {
+    this.state = ChatSessionController.appendMessageToSession(this.filesDir, this.state, sessionId, message);
+    return this.snapshot();
+  }
 }
