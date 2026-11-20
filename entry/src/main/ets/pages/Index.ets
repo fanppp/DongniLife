@@ -161,6 +161,7 @@ import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
 import { ProfileShareTextService } from '../services/share/ProfileShareTextService';
+import { ProfileShareContextService } from '../services/share/ProfileShareContextService';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import {
   AgentChatTurn,
@@ -553,6 +554,7 @@ struct Index {
   private readonly profileShareAnalysisService: ProfileShareAnalysisService =
     new ProfileShareAnalysisService(this.profileShareCloudClient);
   private readonly profileShareTextService: ProfileShareTextService = new ProfileShareTextService();
+  private readonly profileShareContextService: ProfileShareContextService = new ProfileShareContextService();
   private profileKnockShareService: ProfileKnockShareService = new ProfileKnockShareService();
   private profileKnockShareInitToken: number = 0;
   private chatToolRegistry: ChatToolRegistry = createDefaultChatToolRegistry();
@@ -3089,25 +3091,12 @@ struct Index {
   }
 
   private activeChatTitleForProfileShare(): string {
-    for (let i = 0; i < this.chatSessions.length; i++) {
-      if (this.chatSessions[i].id === this.activeChatSessionId) {
-        return this.chatSessions[i].title;
-      }
-    }
-    return '当前聊天';
+    return this.profileShareContextService.activeTitle(this.chatSessions, this.activeChatSessionId);
   }
 
   private recentChatLinesForProfileShare(): string[] {
-    let lines: string[] = [];
-    let start = Math.max(0, this.activeChatMessages.length - 8);
-    for (let i = start; i < this.activeChatMessages.length; i++) {
-      let message = this.activeChatMessages[i];
-      if (message.kind !== CHAT_MESSAGE_KIND_CHAT || message.content.trim().length === 0) {
-        continue;
-      }
-      lines.push(message.role + '：' + this.compactProfileShareText(message.content, 180));
-    }
-    return lines;
+    return this.profileShareContextService.recentLines(this.activeChatMessages,
+      (text: string, maxLength: number): string => this.compactProfileShareText(text, maxLength));
   }
 
   private compactProfileShareText(text: string, maxLength: number): string {
