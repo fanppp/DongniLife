@@ -49,8 +49,8 @@
 
 - **定位能力**：申请系统定位权限，拿到当前经纬度，端侧算出「在家/在公司/离家3km」这种
   语义标签（围栏数学 P1 已写好，见 `recommend/LocationLabel.ets` 的 `recFenceLabel`，恒未被调用）；
-- **行程数据**：旅游子 Agent 现在只会把行程记成自由文本 memory（`save_memory`），
-  机器读不出「目的地+日期」。要给旅游子 Agent 加一个 `save_trip` 工具，把行程落成
+- **行程数据**：旅游 Agent 通过 `save_trip` 把行程落成结构化信号，
+  推荐管线可直接读取「目的地+日期」。
   **结构化信号**（和 P2 快递信号同一套 `RecSignals` 存储），推荐管线才有数据源（= 待办 T10）。
 
 然后 trip 成为推荐管线的第三个场景（`RecScenario` 实现），meal/express 框架零改动——
@@ -72,7 +72,7 @@
 | 触发范式现成：P2 = 数据落盘 → AppStorage 信箱 → Index `triggerExpressRecommendation()` 构造 RecTrigger → `recService.onTrigger` | `pages/Index.ets:2650-2664` |
 | `RecScenario.ruleCandidates(ctx)` 是**同步**方法；`assemble` 异步但 `RecScenarioDeps` 全是同步回调 → 场景内不能发网络请求 | `recommend/RecTypes.ets:238-253` |
 | **RecService.runPipeline 不调用 llmPrompt**（llmUsed 恒 false；LLM 文案生成 P1 起就未启用，接口留位） | `recommend/RecService.ets:127-204` |
-| travel 子 Agent `createTools` 返回 `[]`；`AgentAdapterToolEnv` 现无 filesDir 字段，但 `AgentRuntimeTarget.run(agentId,...,filesDir)` 入参有宿主 filesDir，且 `options.filesDir = sandbox.root`（两者不同值） | `agents/travel/TravelAgentSpec.ets:27`、`agents/AgentRuntimeTarget.ets:78-114`、`services/agent/AgentTypes.ets:52-57` |
+| travel Agent `createTools` 已注册 `save_trip`；运行时同时传入宿主 filesDir 与 Agent 沙箱目录 | `agents/travel/TravelAgentSpec.ets`、`agents/AgentRuntimeTarget.ets` |
 | 分享洞察已有 `structured.travel` 自由文本字段，但无日期解析 | `utils/ShareMemoryWriter.ets:78` |
 | 首页可见时已有节流入口 `refreshMomentRecommendations()`（onPageShow + 切 Home tab） | `pages/Index.ets:2712,2927` |
 | 采集设置页现成（各项独立开关），PRD 要求位置采集可独立关闭 | `pages/settings/SettingsCenterPage.ets`（CollectionForm* 控件族） |
@@ -85,7 +85,7 @@
 2. `RecLocationService`（新）：单次定位 → 端侧围栏标签（接活 `recFenceLabel`）→ 城市反查
    （复用 GalleryReverseGeocoder）→ 围栏迁移检测（**基线持久化**，见 §6）；
 3. C6：`AmapPoiSearch.searchAround`（place/around，目的地城市在途 POI 用）；
-4. T10：travel 子 Agent `save_trip` 工具 → 行程落结构化 trip 信号（RecSignals 泛化）；
+4. T10：travel Agent `save_trip` 工具 → 行程落结构化 trip 信号（RecSignals 泛化）；
 5. `TripScenario`（recommend/trip/，第三个场景）：trip_planned / location_fence 两类触发，
    端侧模板候选（行前提醒 / 在途推荐 / 到家联动）；
 6. Index 接线：deps.locationLabel 换真实缓存标签；首页可见时串行探测链 + 触发；

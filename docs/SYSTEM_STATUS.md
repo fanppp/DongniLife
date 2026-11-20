@@ -19,7 +19,7 @@
 ├────────────────────────────────────────────────────────────┤
 │  智能层                                                     │
 │   ├─ 主 Agent（ChatReactAgent ReAct 循环，聊天页）            │
-│   ├─ 子 Agent 框架 agents/（health/travel，沙箱隔离）         │
+│   ├─ 扩展 Agent 框架 agents/（health/travel，沙箱隔离）         │
 │   └─ 推荐管线 recommend/（触发式推荐，meal+express 场景）      │
 ├────────────────────────────────────────────────────────────┤
 │  数据层：datamanager/（daily-log→索引→画像→待办推荐）          │
@@ -30,7 +30,7 @@
 
 ## 二、各模块现状
 
-### 2.1 子 Agent 框架（`entry/src/main/ets/agents/`，13 文件）✅ 已实现已接线
+### 2.1 扩展 Agent 框架（`entry/src/main/ets/agents/`，13 文件）✅ 已实现已接线
 
 - **架构**：复用主聊天的 ChatReactAgent adapter，经 `AgentLoop` 端口注入
   （生产 ReactLoop / 评测 ScriptedLoop）。`AgentModule` 是唯一扩展点：
