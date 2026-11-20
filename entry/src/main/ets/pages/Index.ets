@@ -208,12 +208,8 @@ import { AppLogger } from '../utils/AppLogger';
 import { DEBUG_ENABLED_STORAGE_KEY, DebugSettings } from '../utils/DebugSettings';
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
 import { AgentRunService } from '../services/agent/AgentRunService';
-import { ChatToolRuntimeAdapter,
-  cloudMessagesToRuntime } from '../adapters/agent/AgentRuntimeAdapters';
-import { ChatOrchestrator } from './chat/ChatOrchestrator';
 import { ChatPageViewModel } from './chat/ChatPageViewModel';
 import { ChatContextComposer } from './chat/ChatContextComposer';
-import { DataManagerFileStoreAdapter } from '../adapters/agent/DataManagerFileStoreAdapter';
 import { initializeChatCloudConfigStorage, readChatCloudConfig } from '../utils/ChatCloudConfig';
 import { ChatToolExecutionContext, ChatToolRegistry, createDefaultChatToolRegistry } from '../utils/ChatToolRegistry';
 import { GalleryPhotoPicker } from '../utils/gallery/GalleryPhotoPicker';
@@ -3489,7 +3485,7 @@ struct Index {
       });
       let result = await this.mainChatRunService.run({
         client: this.cloudClient, config: this.getCloudConfig(), storage: this.agentStorage,
-        filesDir: this.filesDir, scope: scope, messages: cloudMessagesToRuntime(contextMessages),
+        filesDir: this.filesDir, scope: scope, messages: contextMessages,
         requestText: task, imageDataUrls: this.pendingChatImageDataUrls,
         tools: registeredTools, toolContext: toolContext,
         onPluginError: (message: string): void => {

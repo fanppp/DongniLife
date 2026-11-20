@@ -1,6 +1,6 @@
 import { AgentRuntimeSpec, AgentRunResult } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { AgentScope } from '../../agent-core/runtime/AgentScope';
-import { CloudModelClient, CloudModelConfig } from '../../utils/CloudModelClient';
+import { CloudChatMessage, CloudModelClient, CloudModelConfig } from '../../utils/CloudModelClient';
 import { ChatTool, ChatToolExecutionContext } from '../../utils/ChatToolRegistry';
 import { ChatOrchestrator, ChatOrchestratorEvent } from '../../pages/chat/ChatOrchestrator';
 import { AgentRunService } from '../agent/AgentRunService';
@@ -8,7 +8,7 @@ import { MainAgentModule } from '../../agents/main/MainAgentModule';
 import { ChatToolRuntimeAdapter } from '../../adapters/agent/AgentRuntimeAdapters';
 import { DataManagerFileStoreAdapter } from '../../adapters/agent/DataManagerFileStoreAdapter';
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
-import { RuntimeMessage } from '../../agent-core/runtime/AgentRuntimeTypes';
+import { cloudMessagesToRuntime } from '../../adapters/agent/AgentRuntimeAdapters';
 import { FileStorePort } from '../../agent-core/ports/AgentPorts';
 
 export interface MainChatRunOptions {
@@ -17,7 +17,7 @@ export interface MainChatRunOptions {
   storage: DataManagerStorage;
   filesDir: string;
   scope: AgentScope;
-  messages: RuntimeMessage[];
+  messages: CloudChatMessage[];
   requestText: string;
   imageDataUrls: string[];
   tools: ChatTool[];
@@ -43,7 +43,7 @@ export class MainChatRunService {
     let fileStore: FileStorePort = new DataManagerFileStoreAdapter(options.storage, options.filesDir);
     if (options.fileStore !== undefined) fileStore = options.fileStore;
     return this.orchestrator.run({ modelClient: options.client, config: options.config,
-      messages: options.messages, requestText: options.requestText, scope: options.scope,
+      messages: cloudMessagesToRuntime(options.messages), requestText: options.requestText, scope: options.scope,
       imageDataUrls: options.imageDataUrls, fileStore: fileStore, spec: spec,
       onPluginError: options.onPluginError, onEvent: options.onEvent });
   }
