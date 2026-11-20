@@ -57,7 +57,7 @@ export async function saveTripSignal(filesDir: string, destination: string,
   if (start < yesterdayKey) {
     throw new Error('start_date 早于昨天，无法用于行前/在途提醒');
   }
-  let storage = new DataManagerStorage(); // 临时兼容方案（TripScenarioDesign §9/§12：后续依赖注入化）
+  let storage = new DataManagerStorage();
   let signalId = buildTripSignalId(dest, start, end, storage);
   let signal: RecSignal = {
     id: signalId,

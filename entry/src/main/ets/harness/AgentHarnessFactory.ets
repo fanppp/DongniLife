@@ -135,17 +135,16 @@ function createModuleHarness(subSpec: ModuleHarnessDefinition, moduleTools: Runt
     persistErrorAsMessage: false
   };
 
-  // TS Runtime 兼容轨：复用同一个 model/session/tool 定义。生产入口切换前，
-  // 旧 Harness 仍保留，便于逐项对比结果和回滚。
+  // Adapt the shared memory tools to the canonical Runtime tool port.
   let runtimeTools: RuntimeTool[] = [];
   let runtimeToolContext: ChatToolExecutionContext = {
     filesDir: filesDir,
     sessionId: 'main',
     userMessage: ''
   };
-  let legacyTools = spec.createTools({ log: AppLogger.forModule('AgentRuntime:' + subSpec.id), filesDir: filesDir });
-  for (let i = 0; i < legacyTools.length; i++) {
-    runtimeTools.push(new ChatToolRuntimeAdapter(legacyTools[i], runtimeToolContext));
+  let memoryTools = spec.createTools({ log: AppLogger.forModule('AgentRuntime:' + subSpec.id), filesDir: filesDir });
+  for (let i = 0; i < memoryTools.length; i++) {
+    runtimeTools.push(new ChatToolRuntimeAdapter(memoryTools[i], runtimeToolContext));
   }
   let runtimeSpec: AgentRuntimeSpec = {
     systemPrompt: buildAgentSystemPrompt(subSpec.systemPrompt, memory, false),
