@@ -269,7 +269,7 @@ export interface AgentSessionStore {
   绑定到 store 实例）；子实现 = SubAgentSessionStore（沙箱 sessions/main.json，
   滚动单会话，轮数上限 40 轮超出丢最旧（O4 关闭：UI 提供"清空对话"）。
 - 现有 SubAgentSpec 的 sandbox/memory/audit 装配变成"子 Agent spec 工厂"
-  （createHealthAgentSpec 返回 AgentSpec + 沙箱 env；memory 工具仍由工厂
+  （领域模块自身返回 RuntimeSpec；共享 memory 工具由通用装配层
   createTools 注入，harness 不感知沙箱细节）。
 
 ### 4.4 图片（adopt + data URL 契约，闭环版）
@@ -353,7 +353,7 @@ execute: async (argsText, ctx) => {
     Runner 内联审计留调用点**——adapter 是"薄壳"：直接调 `instance.prompt()`，
     不经过 Runner.run（Runner 的内联审计代码只在 Runner.run 里执行，不被
     adapter 触达即不双写）；
-  - Runner 路径（P1 期间仅评测 SubAgentEval/EvalCases 使用）：Runner 内联
+  - 评测通过 Runtime contract tests 覆盖，不再保留旧 Runner 评测路径
     审计照常，且评测 runId 用 `eval-` 前缀（现状机制），与生产 run 天然隔离；
   - 结构性保证：`SubAgentRunnerAdapter` 不 import SubAgentRunner（它只依赖
     AgentHarness），Runner 也不 import harness——两条路径无共享审计写入代码，

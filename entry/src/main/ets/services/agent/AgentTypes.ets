@@ -112,35 +112,3 @@ export interface AgentChatTurn {
   text: string;
   imagePaths?: string[];
 }
-
-// —— 评测 ——
-export interface AgentScriptToolCall {
-  name: string;
-  argumentsText: string;
-}
-
-export interface AgentScriptStep {
-  content: string;
-  toolCalls: AgentScriptToolCall[]; // 空数组 = 终止循环
-}
-
-export interface AgentEvalCase {
-  name: string;
-  userMessage: string;
-  script: AgentScriptStep[];
-  expectContentContains: string[];
-  expectToolsUsed: string[];
-  forbidToolsUsed: string[];
-}
-
-export interface AgentEvalFailure {
-  caseName: string;
-  reason: string;
-}
-
-export interface AgentEvalReport {
-  agentId: string;
-  passed: number;
-  failed: number;
-  failures: AgentEvalFailure[];
-}
