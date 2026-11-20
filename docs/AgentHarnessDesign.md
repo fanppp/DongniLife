@@ -634,20 +634,19 @@ session header，仍通过 `McpToolCatalog` 做 provider/tool 唯一性校验；
 `AgentRuntime.pause()` 在迭代边界
 请求暂停，复用已保存 checkpoint，`resume()` 从 checkpoint 继续；`ChunkPlan` 和
 `BackpressureGate` 提供有界 chunk/backpressure 原语。页面侧已有
-`ChatSessionController` 承担 session/service 边界，本轮暂不把 4300 行 Index 的
-模型编排整体搬迁；本轮已抽出 `pages/chat/ChatOrchestrator`，主聊天的 Runtime
-创建、事件桥接和执行已不再由 Index 直接负责，剩余上下文压缩和 UI 状态映射仍在
-Index 内。
+`ChatSessionController` 承担 session/service 边界；`ChatOrchestrator` 负责主聊天
+Runtime 创建、事件桥接和执行，`MainAgentModule` 负责主 Agent 规格，
+`ChatContextComposer` 负责上下文裁剪、摘要游标和超预算计算。Index 仅保留页面状态
+映射、工具收集和流式渲染。
 
 当前仅保留需要外部系统验证的运行态检查：
 
 - MCP 真实握手：`HttpMcpProvider` 已实现；`CloudModelConfig` 已增加独立的
   `mcpBaseUrl/mcpApiKey` 持久化配置入口，设置页已提供 MCP Endpoint/API Key 编辑项。
   MCP provider 已由主聊天和领域 Agent 按 `mcpBaseUrl` 配置实际装配；真实握手仍需配置可访问的 MCP server。
-- 主页面 ViewModel/Service 完全抽离：`AgentRunService` 已承接 Runtime 调用，
-  `ChatSessionController` 已承接会话状态和持久化；Index 仍保留 UI 状态映射和
-  流式渲染，`ChatOrchestrator` 已承接主 Agent 执行；`ChatContextComposer` 已承接
-  实际历史裁剪、摘要游标和超预算计算，Index 中旧兼容方法仅保留供迁移期回滚。
+- 主页面 ViewModel/Service 边界已闭环：`AgentRunService`、`ChatSessionController`、
+  `ChatOrchestrator`、`ChatContextComposer` 和 `MainAgentModule` 分别承接运行、会话、
+  编排、上下文和主 Agent 规格；Index 只保留 UI 状态映射、工具收集和流式渲染。
 - `VersionedDocumentStore` 已接入通用旧文档读取迁移：读取时按 `schemaVersion`
   运行 `MigrationChain`，迁移后回写目标版本；真实生产数据批量迁移仍需实际数据清单。
 - （已闭环）replay schema 校验：`ReplaySnapshot` 与 `ReplayModelPort.fromSnapshot`
