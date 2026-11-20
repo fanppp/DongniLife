@@ -1911,7 +1911,7 @@ struct Index {
 
   private reloadDataManagerViewModels(): void {
     this.reloadCollectionSourceSyncReadiness();
-    if (this.dataManagerFacade === null) {
+    if (!this.mainDataManagerService.isReady()) {
       dataManagerWarn('reloadDataManagerViewModels skipped: facade is null');
       return;
     }
@@ -1926,7 +1926,7 @@ struct Index {
 
   private cloudChatSystemMessage(): CloudChatMessage {
     let indexedProfile = '';
-    if (this.dataManagerFacade !== null) {
+    if (this.mainDataManagerService.isReady()) {
       try { indexedProfile = this.mainDataManagerService.loadProfileMarkdown().trim(); }
       catch (error) { AppLogger.warnCause('CloudAgent', 'load profile markdown failed', error as Error); }
     }
@@ -2256,7 +2256,7 @@ struct Index {
       !new CalendarMemoryStore(this.filesDir).settings().enabled) {
       return;
     }
-    if (this.dataManagerFacade === null) {
+    if (!this.mainDataManagerService.isReady()) {
       dataManagerWarn('reloadHomeViewModelIfDateChanged skipped: facade is null');
       return;
     }
@@ -2341,8 +2341,8 @@ struct Index {
 
   private async refreshDataManager(readCalendar: boolean = true, collectionOnly: boolean = false,
     fullCheck: boolean = false): Promise<boolean> {
-    dataManagerInfo(`refreshDataManager invoked: hasFacade=${this.dataManagerFacade !== null}, refreshing=${this.dataManagerRefreshing}`);
-    if (this.dataManagerFacade === null) {
+    dataManagerInfo(`refreshDataManager invoked: dataManagerReady=${this.mainDataManagerService.isReady()}, refreshing=${this.dataManagerRefreshing}`);
+    if (!this.mainDataManagerService.isReady()) {
       dataManagerWarn('refreshDataManager skipped: facade is null');
       return false;
     }
@@ -2481,7 +2481,7 @@ struct Index {
   }
 
   private async syncCalendarMemory(readCalendar: boolean = false): Promise<void> {
-    if (this.dataManagerFacade === null) { throw new Error('日历服务正在初始化，请稍后重试'); }
+    if (!this.mainDataManagerService.isReady()) { throw new Error('日历服务正在初始化，请稍后重试'); }
     if (!this.beginMemoryOperation('calendar', readCalendar ? '读取日历' : '分析日历',
       readCalendar ? '正在读取已授权的日历安排' : '正在检查日历记忆变化')) { throw new Error('正在处理其他数据，请稍候'); }
     try {
@@ -3418,7 +3418,7 @@ struct Index {
   }
 
   private recentHomeTaskSuggestionEvents(): IndexedEvent[] {
-    if (this.dataManagerFacade === null) {
+    if (!this.mainDataManagerService.isReady()) {
       return [];
     }
     let options: QueryOptions = {
@@ -3441,7 +3441,7 @@ struct Index {
   }
 
   private recentHomeComfortChatEvents(): IndexedEvent[] {
-    if (this.dataManagerFacade === null) {
+    if (!this.mainDataManagerService.isReady()) {
       let error = new HomeComfortReadError();
       showToastSafely(error.message, 2500);
       throw error;
@@ -3584,7 +3584,7 @@ struct Index {
   }
 
   private setHomeRecommendationCompleted(id: string, completed: boolean): void {
-    if (this.dataManagerFacade === null) {
+    if (!this.mainDataManagerService.isReady()) {
       dataManagerWarn('setHomeRecommendationCompleted skipped: facade is null');
       return;
     }
