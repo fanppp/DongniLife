@@ -163,6 +163,7 @@ import { DataSyncCommandService } from '../services/data/DataSyncCommandService'
 import { DataSyncLifecycleCallbacks, DataSyncLifecycleService } from '../services/data/DataSyncLifecycleService';
 import { DataSyncStartupOutcomePolicy } from '../services/data/DataSyncStartupOutcomePolicy';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
+import { VoiceHostPort } from '../services/voice/VoiceHostPort';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
 import { ProfileShareSnapshotService, ProfileShareSnapshotInput } from '../services/share/ProfileShareSnapshotService';
@@ -797,7 +798,7 @@ struct Index {
   }
 
   private voiceOrchestrator(): ChatVoiceOrchestrator {
-    this.chatVoiceOrchestrator = this.mainVoiceService.getOrCreate({
+    this.chatVoiceOrchestrator = this.mainVoiceService.getOrCreateFromPort(new VoiceHostPort({
       filesDir: () => this.filesDir,
       abilityContext: () => this.getUIContext().getHostContext() as common.UIAbilityContext,
       activeSessionId: () => this.activeChatSessionId,
@@ -817,7 +818,7 @@ struct Index {
       applyChatSessionViewState: (state: ChatSessionViewState) => { this.applyChatSessionViewState(state); },
       ttsConfig: () => this.voiceTtsConfig(),
       onSnapshot: () => { this.applyVoiceSnapshotFromOrchestrator(); }
-    });
+    }));
     return this.chatVoiceOrchestrator;
   }
 
