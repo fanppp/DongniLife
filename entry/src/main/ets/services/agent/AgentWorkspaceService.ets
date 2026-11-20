@@ -3,6 +3,8 @@ import { AgentAuditRecord, AgentAuditSummary, AgentChatTurn, AgentDetail, AgentO
 import { AgentMemoryEntry } from './AgentMemory';
 import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
 import { AgentImageAttachments } from '../../adapters/agent/AgentAdapterTypes';
+import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
+import { buildAgentRoutingPromptBlock, createAskAgentTool } from '../../agents/AgentHostTool';
 import { CHAT_MESSAGE_KIND_CHAT } from '../../pages/chat/ChatSessionTypes';
 import { GalleryPhotoPicker } from '../../utils/gallery/GalleryPhotoPicker';
 import { AppLogger } from '../../utils/AppLogger';
@@ -28,6 +30,13 @@ export class AgentWorkspaceService {
 
   memoryEntries(agentId: string): AgentMemoryEntry[] {
     return this.directory.readMemory(agentId, this.config.filesDir);
+  }
+
+  routingPromptBlock(): string { return buildAgentRoutingPromptBlock(this.targets); }
+  targetCount(): number { return this.targets.list().length; }
+
+  registerRoutingTool(registry: ChatToolRegistry): void {
+    registry.registerTool(createAskAgentTool(this.targets));
   }
 
   detail(agentId: string): AgentDetail {

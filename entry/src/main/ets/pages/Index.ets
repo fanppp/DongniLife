@@ -156,9 +156,7 @@ import { MainChatRunService } from '../services/chat/MainChatRunService';
 import { MainChatRunStateService } from '../services/chat/MainChatRunStateService';
 import { MainChatStreamPersistenceService } from '../services/chat/MainChatStreamPersistenceService';
 import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
-import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
-import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
 import {
   AgentChatTurn,
   AgentDetail,
@@ -509,7 +507,6 @@ struct Index {
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：子 Agent adapter 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
-  private agentTargetRegistry: AgentTargetRegistry = new AgentTargetRegistry();
   // 模块注册表是新接入入口；旧 adapter registry 暂时保留为执行兼容层。
   // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），
   // 供 runOptions.imageDataUrls 透传给工具（ask_sub_agent 转发给子 Agent）。
@@ -1662,15 +1659,14 @@ struct Index {
     }
     let composition = AgentCompositionService.initialize(this.filesDir, this.agentStorage,
       this.cloudClient, (): CloudModelConfig => this.getCloudConfig());
-    this.agentTargetRegistry = composition.targets;
     this.agentWorkspace = new AgentWorkspaceService(composition.directory, composition.targets, {
       filesDir: this.filesDir, cloudReady: (): boolean => this.isCloudConfigReady()
     });
 
     // Main-to-domain routing is exposed as a tool over the target registry.
-    this.chatToolRegistry.registerTool(createAskAgentTool(this.agentTargetRegistry));
+    if (this.agentWorkspace !== null) this.agentWorkspace.registerRoutingTool(this.chatToolRegistry);
     this.refreshAgentOverviews();
-    dataManagerInfo('initAgents done: agents=' + this.agentTargetRegistry.list().length);
+    dataManagerInfo('initAgents done: agents=' + (this.agentWorkspace === null ? 0 : this.agentWorkspace.targetCount()));
   }
 
   private initRecService(): void {
@@ -1931,7 +1927,7 @@ struct Index {
     return MainChatPromptService.systemMessage({
       userProfileBlock: this.userProfileSystemPromptBlock(),
       indexedProfileMarkdown: indexedProfile,
-      routingBlock: buildAgentRoutingPromptBlock(this.agentTargetRegistry)
+      routingBlock: this.agentWorkspace === null ? '' : this.agentWorkspace.routingPromptBlock()
     });
   }
 
