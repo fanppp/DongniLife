@@ -123,8 +123,12 @@ export class HttpMcpProvider implements McpProvider {
     let requestOptions: http.HttpRequestOptions = { method: http.RequestMethod.POST, header: headers,
       extraData: ArkJSON.stringify(body), connectTimeout: 10000, readTimeout: 120000, expectDataType: http.HttpDataType.STRING };
     let request = AppRequests.createHttp();
-    let response = await request.request(this.endpoint, requestOptions);
-    request.destroy();
+    let response: http.HttpResponse;
+    try {
+      response = await request.request(this.endpoint, requestOptions);
+    } finally {
+      AppRequests.destroyHttp(request);
+    }
     let session = response.header['mcp-session-id'] as string;
     if (session !== undefined && session.length > 0) this.sessionId = session;
     if (response.responseCode < 200 || response.responseCode >= 300) throw new Error('MCP HTTP ' + response.responseCode.toString());
