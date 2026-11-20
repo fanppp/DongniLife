@@ -157,6 +157,7 @@ import { MainChatRunStateService } from '../services/chat/MainChatRunStateServic
 import { MainChatStreamPersistenceService } from '../services/chat/MainChatStreamPersistenceService';
 import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
 import { MainDataManagerService } from '../services/data/MainDataManagerService';
+import { MainSourceSyncService } from '../services/data/MainSourceSyncService';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
@@ -514,6 +515,7 @@ struct Index {
   private filesDir: string = '';
   private dataManagerFacade: DataManagerFacade | null = null;
   private readonly mainDataManagerService: MainDataManagerService = new MainDataManagerService();
+  private readonly mainSourceSyncService: MainSourceSyncService = new MainSourceSyncService();
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
@@ -2374,7 +2376,8 @@ struct Index {
         syncMetrics.mark('更新日历');
         try {
           scheduler.markAttempted('calendar');
-          await CalendarMemoryService.refresh(getContext(this) as common.Context); calendarError = '';
+          await this.mainSourceSyncService.refreshCalendar(getContext(this) as common.Context,
+            (_progress: DataManagerProgress): void => {}); calendarError = '';
           new StartupSourceSync(this.filesDir).markSynced('calendar');
         }
         catch (e) {
@@ -2390,9 +2393,9 @@ struct Index {
         syncMetrics.mark('更新邮件');
         try {
           scheduler.markAttempted('mail');
-          await MailService.refresh(this.filesDir, this.getDataManagerModelConfig(), (message: string): void => {
+          await this.mainSourceSyncService.refreshMail(this.filesDir, this.getDataManagerModelConfig(), (message: string): void => {
             this.dataManagerProgressMessage = message;
-          });
+          }, (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
           new StartupSourceSync(this.filesDir).markSynced('mail');
         } catch (e) { scheduler.markFailed('mail'); mailError = (e as Error).message; }
         this.reloadDataManagerViewModels();
@@ -2498,8 +2501,10 @@ struct Index {
     let scheduler = new StartupSourceSync(this.filesDir);
     try {
       scheduler.markAttempted('mail');
-      await MailService.refresh(this.filesDir, this.getDataManagerModelConfig(), (_message: string): void => {},
-        (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
+      await this.mainSourceSyncService.refreshMail(this.filesDir, this.getDataManagerModelConfig(),
+        (_message: string): void => {}, (progress: DataManagerProgress): void => {
+          this.updateDataManagerProgress(progress);
+        });
       new StartupSourceSync(this.filesDir).markSynced('mail');
       this.dataManagerProgressStage = '邮件读取完成'; this.dataManagerProgressPercent = 100;
     } catch (e) {
@@ -2520,7 +2525,7 @@ struct Index {
     try {
       if (readCalendar) { scheduler.markAttempted('calendar'); }
       if (readCalendar) {
-        await CalendarMemoryService.refresh(getContext(this) as common.Context,
+        await this.mainSourceSyncService.refreshCalendar(getContext(this) as common.Context,
           (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
       }
       await this.dataManagerFacade.refreshSourceMemory(this.getDataManagerModelConfig(), false, true,
