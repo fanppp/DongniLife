@@ -160,6 +160,7 @@ import { MainChatPromptService } from '../services/chat/MainChatPromptService';
 import { MainChatStreamViewModel } from '../services/chat/MainChatStreamViewModel';
 import { MainChatRunService } from '../services/chat/MainChatRunService';
 import { MainChatRunStateService } from '../services/chat/MainChatRunStateService';
+import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
 import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
@@ -546,6 +547,7 @@ struct Index {
   private agentRunService: AgentRunService = new AgentRunService();
   private mainChatRunService: MainChatRunService = new MainChatRunService(this.agentRunService);
   private mainChatRunState: MainChatRunStateService = new MainChatRunStateService();
+  private mainChatSessionViewModel: MainChatSessionViewModel = new MainChatSessionViewModel('', CHAT_MODE_CLOUD_AGENT);
 
   @StorageProp('appForegroundEpoch') @Watch('maybeShowCalendarConsent')
   private appForegroundEpoch: number = 0;
@@ -665,18 +667,18 @@ struct Index {
   }
 
   private initChatSessions(): void {
-    this.applyChatSessionViewState(ChatSessionController.init(this.filesDir, this.chatMode));
+    this.mainChatSessionViewModel = new MainChatSessionViewModel(this.filesDir, this.chatMode);
+    this.applyChatSessionViewState(this.mainChatSessionViewModel.initialize());
   }
 
   private ensureActiveChatSession(): ChatSessionRecord | null {
-    let state = ChatSessionController.ensureActive(this.filesDir, this.currentChatSessionViewState(), this.chatMode);
+    let state = this.mainChatSessionViewModel.ensureActive();
     this.applyChatSessionViewState(state);
     return state.activeSession;
   }
 
   private appendActiveChatMessage(message: ChatMessage): void {
-    let state = ChatSessionController.appendMessage(this.filesDir, this.currentChatSessionViewState(), this.chatMode,
-      message);
+    let state = this.mainChatSessionViewModel.append(message);
     this.applyChatSessionViewState(state);
   }
 
