@@ -157,6 +157,7 @@ import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewMo
 import { MainDataManagerService } from '../services/data/MainDataManagerService';
 import { MainSourceSyncService } from '../services/data/MainSourceSyncService';
 import { DataSyncOperationCoordinator } from '../services/data/DataSyncOperationCoordinator';
+import { DataSyncProgressProjector, DataSyncProgressSnapshot } from '../services/data/DataSyncProgressProjector';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
@@ -517,6 +518,7 @@ struct Index {
   private readonly mainSourceSyncService: MainSourceSyncService = new MainSourceSyncService();
   private readonly dataSyncOperationCoordinator: DataSyncOperationCoordinator =
     new DataSyncOperationCoordinator();
+  private readonly dataSyncProgressProjector: DataSyncProgressProjector = new DataSyncProgressProjector();
   private agentStorage: DataManagerStorage = new DataManagerStorage();
   private agentWorkspace: AgentWorkspaceService | null = null;
   // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
@@ -2311,11 +2313,16 @@ struct Index {
   }
 
   private updateDataManagerProgress(progress: DataManagerProgress): void {
-    this.dataManagerProgressStage = progress.stage;
-    this.dataManagerProgressMessage = progress.message;
-    this.dataManagerProgressPercent = Math.max(0, Math.min(100, progress.percent));
-    this.dataManagerProgressCurrent = progress.current;
-    this.dataManagerProgressTotal = progress.total;
+    let snapshot = this.dataSyncProgressProjector.project(progress);
+    this.applyDataSyncProgress(snapshot);
+  }
+
+  private applyDataSyncProgress(snapshot: DataSyncProgressSnapshot): void {
+    this.dataManagerProgressStage = snapshot.stage;
+    this.dataManagerProgressMessage = snapshot.message;
+    this.dataManagerProgressPercent = snapshot.percent;
+    this.dataManagerProgressCurrent = snapshot.current;
+    this.dataManagerProgressTotal = snapshot.total;
   }
 
   // One owner and one lifecycle for every entry point. A new operation never
