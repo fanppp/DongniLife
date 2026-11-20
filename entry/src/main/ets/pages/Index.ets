@@ -159,6 +159,7 @@ import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewMo
 import { MainDataManagerService } from '../services/data/MainDataManagerService';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
+import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import {
   AgentChatTurn,
@@ -548,6 +549,8 @@ struct Index {
   private collectionReminderRequest: string = '';
   private cloudClient: CloudModelClient = new CloudModelClient();
   private profileShareCloudClient: CloudModelClient = new CloudModelClient();
+  private readonly profileShareAnalysisService: ProfileShareAnalysisService =
+    new ProfileShareAnalysisService(this.profileShareCloudClient);
   private profileKnockShareService: ProfileKnockShareService = new ProfileKnockShareService();
   private profileKnockShareInitToken: number = 0;
   private chatToolRegistry: ChatToolRegistry = createDefaultChatToolRegistry();
@@ -3211,22 +3214,11 @@ struct Index {
       throw new Error(AI_LOGIN_REQUIRED_MESSAGE);
     }
     let config = this.getCloudConfig();
-    let options: CloudChatCompletionOptions = {
+    return await this.profileShareAnalysisService.analyze(localProfile, remoteProfile, {
       baseUrl: config.plannerBaseUrl,
       apiKey: cloudPlannerApiKey(config),
-      messages: this.buildProfileAffinityMessages(localProfile, remoteProfile),
-      temperature: 0.2,
-      model: config.plannerModel,
-      maxTokens: 2048,
-      readTimeout: 120000,
-      chatTemplateKwargs: {
-        enable_thinking: false
-      }
-    };
-    let result = await this.profileShareCloudClient.chatCompletionStream(options, {
-      onContentDelta: onContentDelta
-    });
-    return result.content;
+      model: config.plannerModel
+    }, onContentDelta);
   }
 
   private buildProfileAffinityMessages(localProfile: string, remoteProfile: string): CloudChatMessage[] {
