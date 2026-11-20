@@ -1779,13 +1779,13 @@ struct Index {
     registry.register(new PersonalMemoryAgentModule().manifest);
     this.agentDirectory = registry;
 
-    // 统一模块元数据和 UI 能力；Runtime 迁移完成前仍由兼容 harness 执行。
+    // Register one canonical module descriptor per Agent.
     this.agentModuleRegistry.register(new MainAgentModule());
     this.agentModuleRegistry.register(new HealthAgentModule());
     this.agentModuleRegistry.register(new TravelAgentModule());
     this.agentModuleRegistry.register(new PersonalMemoryAgentModule());
 
-    // 执行层：每个子 Agent 一个常驻 harness 实例（会话/记忆/权限沙箱隔离）。
+    // Execution layer: each domain Agent gets one resident isolated target.
     let depsBase: AgentDeps = {
       modelPort: this.cloudClient,
       storage: this.agentStorage,
@@ -1805,7 +1805,7 @@ struct Index {
     this.agentTargetRegistry.register(healthTarget);
     this.agentTargetRegistry.register(travelTarget);
 
-    // 主→子编排：把「转交子智能体」注册成主 Agent 的工具（转发到 harness 实例）。
+    // Main-to-domain routing is exposed as a tool over the target registry.
     this.chatToolRegistry.registerTool(createAskAgentTool(this.agentTargetRegistry));
     this.refreshAgentOverviews();
     dataManagerInfo('initAgents done: agents=' + this.agentTargetRegistry.list().length);
