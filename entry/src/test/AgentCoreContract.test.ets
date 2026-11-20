@@ -13,6 +13,7 @@ import { BackpressureGate, splitIntoChunks } from '../main/ets/agent-core/orches
 import { McpToolCatalog, StaticMcpProvider } from '../main/ets/agent-core/plugins/mcp/McpProvider';
 import { RuntimeTool, RuntimeToolResult } from '../main/ets/agent-core/runtime/AgentRuntimeTypes';
 import { CancellationToken } from '../main/ets/agent-core/runtime/CancellationToken';
+import { parseMcpResponse } from '../main/ets/adapters/mcp/HttpMcpProvider';
 import { AgentSession } from '../main/ets/agent-core/session/AgentSession';
 import { AgentSessionMessage, AgentSessionStore } from '../main/ets/agent-core/session/AgentSessionTypes';
 
@@ -111,6 +112,11 @@ export default function agentCoreContractTest() {
       let tools = await catalog.listTools(scope);
       expect(tools.length).assertEqual(1);
       expect(tools[0].definition.name).assertEqual('local_lookup');
+    });
+
+    it('parses MCP streamable HTTP SSE data frames', 0, () => {
+      let response = parseMcpResponse('event: message\ndata: {"jsonrpc":"2.0","result":{"ok":true}}\n\n');
+      expect((response.result as Record<string, Object>)['ok']).assertEqual(true);
     });
 
     it('closes an in-memory recording by run scope', 0, async () => {

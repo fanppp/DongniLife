@@ -32,6 +32,22 @@ interface McpInitializeParams { protocolVersion: string; capabilities: Object; c
 interface McpRpcRequest { jsonrpc: string; id: number; method: string; params: Object; }
 interface McpEmptyParams {}
 
+export function parseMcpResponse(raw: string): McpJsonRpcResponse {
+  let trimmed = raw.trim();
+  if (trimmed.startsWith('data:')) {
+    let lines = trimmed.split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      let line = lines[i].trim();
+      if (line.startsWith('data:')) {
+        let data = line.substring('data:'.length).trim();
+        if (data.length > 0 && data !== '[DONE]') return JSON.parse(data) as McpJsonRpcResponse;
+      }
+    }
+    throw new Error('MCP SSE response contained no data frame.');
+  }
+  return JSON.parse(trimmed) as McpJsonRpcResponse;
+}
+
 export class HttpMcpProvider implements McpProvider {
   readonly descriptor: McpServerDescriptor;
   private endpoint: string;
@@ -112,8 +128,15 @@ export class HttpMcpProvider implements McpProvider {
     let session = response.header['mcp-session-id'] as string;
     if (session !== undefined && session.length > 0) this.sessionId = session;
     if (response.responseCode < 200 || response.responseCode >= 300) throw new Error('MCP HTTP ' + response.responseCode.toString());
-    let parsed = JSON.parse(response.result as string) as McpJsonRpcResponse;
+    let raw = response.result as string;
+    if (raw === undefined || raw.trim().length === 0) {
+      // Streamable HTTP notifications commonly acknowledge with 202 and no body.
+      if (method.indexOf('notifications/') === 0) return {};
+      throw new Error('MCP ' + method + ' returned an empty response.');
+    }
+    let parsed = parseMcpResponse(raw);
     if (parsed.error !== undefined) throw new Error('MCP ' + method + ' failed: ' + JSON.stringify(parsed.error));
     return parsed;
   }
+
 }
