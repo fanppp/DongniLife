@@ -1,4 +1,5 @@
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
+import { agentRouteTargetForDomain } from '../main/ets/services/agent/AgentRouteIntent';
 
 export default function localUnitTest() {
   describe('localUnitTest', () => {
@@ -28,6 +29,12 @@ export default function localUnitTest() {
       // Defines a variety of assertion methods, which are used to declare expected boolean conditions.
       expect(a).assertContain(b);
       expect(a).assertEqual(a);
+    });
+
+    it('agentRouteTargetForDomain strips marker and maps domains', 0, () => {
+      expect(agentRouteTargetForDomain('行程#123')).assertEqual('travel');
+      expect(agentRouteTargetForDomain('health#456')).assertEqual('health');
+      expect(agentRouteTargetForDomain('custom#789')).assertEqual('custom');
     });
   });
 }
