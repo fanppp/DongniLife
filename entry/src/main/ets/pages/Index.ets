@@ -160,6 +160,7 @@ import { MainDataManagerService } from '../services/data/MainDataManagerService'
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
+import { ProfileShareTextService } from '../services/share/ProfileShareTextService';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import {
   AgentChatTurn,
@@ -551,6 +552,7 @@ struct Index {
   private profileShareCloudClient: CloudModelClient = new CloudModelClient();
   private readonly profileShareAnalysisService: ProfileShareAnalysisService =
     new ProfileShareAnalysisService(this.profileShareCloudClient);
+  private readonly profileShareTextService: ProfileShareTextService = new ProfileShareTextService();
   private profileKnockShareService: ProfileKnockShareService = new ProfileKnockShareService();
   private profileKnockShareInitToken: number = 0;
   private chatToolRegistry: ChatToolRegistry = createDefaultChatToolRegistry();
@@ -3109,16 +3111,11 @@ struct Index {
   }
 
   private compactProfileShareText(text: string, maxLength: number): string {
-    let compact = text.trim().replace(/\s+/g, ' ');
-    return this.limitProfileShareText(compact, maxLength);
+    return this.profileShareTextService.compact(text, maxLength);
   }
 
   private limitProfileShareText(text: string, maxLength: number): string {
-    let value = text.trim();
-    if (value.length <= maxLength) {
-      return value;
-    }
-    return value.substring(0, Math.max(0, maxLength - 3)) + '...';
+    return this.profileShareTextService.limit(text, maxLength);
   }
 
   private createProfileShareCloudSession(event: ProfileShareReceivedEvent): ChatSessionRecord | null {
