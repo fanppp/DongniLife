@@ -1,5 +1,5 @@
-import { DataManagerFacade } from '../../datamanager/DataManagerFacade';
-import { DataManagerModelConfig, DataManagerPresentation, DataManagerProgress, HomeProfileViewModel,
+import { DataManagerFacade, DataManagerPresentation } from '../../datamanager/DataManagerFacade';
+import { DataManagerModelConfig, DataManagerProgress, HomeProfileViewModel,
   QueryOptions, QueryResult, RefreshSummary } from '../../datamanager/DataManagerTypes';
 import { AvatarVersionViewModel } from '../../datamanager/avatar/AvatarTypes';
 import { ModelStreamActivity } from '../../datamanager/ModelStreamActivity';
