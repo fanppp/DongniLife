@@ -2329,7 +2329,7 @@ struct Index {
   // One owner and one lifecycle for every entry point. A new operation never
   // inherits another operation's title, failure state, counters or retry action.
   private beginMemoryOperation(kind: DataSyncOperationKind, title: string, message: string = ''): boolean {
-    let operationEpoch = this.dataSyncOperationCoordinator.begin();
+    let operationEpoch = this.dataSyncOperationCoordinator.begin(kind);
     if (operationEpoch === null) { return false; }
     this.memoryOperationEpoch = operationEpoch;
     this.memoryModelActivities = [];

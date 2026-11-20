@@ -43,11 +43,11 @@ export default function localUnitTest() {
 
     it('data sync coordinator gates concurrent operations', 0, () => {
       let coordinator = new DataSyncOperationCoordinator();
-      let first = coordinator.begin();
+      let first = coordinator.begin('mail');
       expect(first === 1).assertEqual(true);
-      expect(coordinator.begin() === null).assertEqual(true);
+      expect(coordinator.begin('calendar') === null).assertEqual(true);
       coordinator.end();
-      let second = coordinator.begin();
+      let second = coordinator.begin('startup');
       expect(second === 2).assertEqual(true);
     });
 
