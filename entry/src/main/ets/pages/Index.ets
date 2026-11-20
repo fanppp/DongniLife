@@ -93,7 +93,7 @@ import {
   chatStreamUpdateStateAfterFlush,
   shouldFlushChatStreamUpdate
 } from './chat/ChatStreamUpdatePolicy';
-import { ChatSessionController, ChatSessionViewState } from './chat/ChatSessionController';
+import { ChatSessionViewState } from './chat/ChatSessionController';
 import { HomePage } from './home/HomePage';
 import {
   HOME_TASK_SOURCE_EVENT_LIMIT,
@@ -872,14 +872,12 @@ struct Index {
 
   private appendActiveTaskTraceLine(line: string, messageId: string = ''): void {
     if (!DebugSettings.isEnabled()) { return; }
-    let state = ChatSessionController.appendTaskTraceLine(this.filesDir, this.currentChatSessionViewState(),
-      this.chatMode, line, messageId);
+    let state = this.mainChatSessionViewModel.applyTaskTrace(this.activeChatSessionId, line, messageId);
     this.applyChatSessionViewState(state);
   }
 
   private attachTaskResultImage(sessionId: string, imagePath: string): void {
-    let state = ChatSessionController.attachTaskResultImage(this.filesDir, this.currentChatSessionViewState(),
-      sessionId, imagePath);
+    let state = this.mainChatSessionViewModel.attachTaskImage(sessionId, imagePath);
     this.applyChatSessionViewState(state);
   }
 
@@ -1110,8 +1108,7 @@ struct Index {
 
   private appendTaskTraceLineForSession(sessionId: string, line: string, messageId: string = ''): void {
     if (!DebugSettings.isEnabled()) { return; }
-    let state = ChatSessionController.appendTaskTraceLineToSession(this.filesDir, this.currentChatSessionViewState(),
-      this.taskSessionId(sessionId), line, messageId);
+    let state = this.mainChatSessionViewModel.applyTaskTrace(this.taskSessionId(sessionId), line, messageId);
     this.applyChatSessionViewState(state);
   }
 
@@ -1127,7 +1124,7 @@ struct Index {
     if (this.blockChatSessionMutationIfBusy('新建会话')) {
       return;
     }
-    let state = ChatSessionController.createSession(this.filesDir, this.currentChatSessionViewState(), mode);
+    let state = this.mainChatSessionViewModel.create(mode);
     this.applyChatSessionViewState(state);
     this.chatSessionDrawerOpen = false;
   }
@@ -1140,7 +1137,7 @@ struct Index {
       showToastSafely('当前会话处理中，稍后再切换', 1500);
       return;
     }
-    let state = ChatSessionController.selectSession(this.filesDir, this.currentChatSessionViewState(), sessionId);
+    let state = this.mainChatSessionViewModel.select(sessionId);
     this.applyChatSessionViewState(state);
     if (state.activeSession === null || state.activeSession.id !== sessionId) {
       showToastSafely('会话文件不存在，已从列表移除', 1500);
@@ -1156,7 +1153,7 @@ struct Index {
     if (this.blockChatSessionMutationIfBusy('切换模式')) {
       return;
     }
-    let state = ChatSessionController.switchMode(this.filesDir, this.currentChatSessionViewState(), mode);
+    let state = this.mainChatSessionViewModel.switchMode(mode);
     this.applyChatSessionViewState(state);
     this.chatSessionDrawerOpen = false;
   }
@@ -1204,8 +1201,7 @@ struct Index {
         return;
       }
     }
-    let state = ChatSessionController.deleteSession(this.filesDir, this.currentChatSessionViewState(), sessionId,
-      this.chatMode);
+    let state = this.mainChatSessionViewModel.delete(sessionId, this.chatMode);
     this.applyChatSessionViewState(state);
     if (this.chatSessionExistsInState(state, sessionId)) {
       showToastSafely('删除会话失败', 1500);
@@ -1228,8 +1224,7 @@ struct Index {
       showToastSafely('名称不能为空', 1400);
       return false;
     }
-    let state = ChatSessionController.renameSession(this.filesDir, this.currentChatSessionViewState(), sessionId,
-      normalizedTitle);
+    let state = this.mainChatSessionViewModel.rename(sessionId, normalizedTitle);
     this.applyChatSessionViewState(state);
     if (!this.chatSessionExistsInState(state, sessionId)) {
       showToastSafely('重命名会话失败', 1500);
@@ -1261,7 +1256,7 @@ struct Index {
         break;
       }
     }
-    let state = ChatSessionController.toggleSessionPinned(this.filesDir, this.currentChatSessionViewState(), sessionId);
+    let state = this.mainChatSessionViewModel.togglePinned(sessionId);
     this.applyChatSessionViewState(state);
     if (!this.chatSessionExistsInState(state, sessionId)) {
       showToastSafely('会话置顶状态更新失败', 1500);
@@ -1271,12 +1266,12 @@ struct Index {
   }
 
   private toggleActiveTaskTrace(messageId: string): void {
-    let state = ChatSessionController.toggleTaskTrace(this.filesDir, this.currentChatSessionViewState(), messageId);
+    let state = this.mainChatSessionViewModel.toggleTrace(messageId);
     this.applyChatSessionViewState(state);
   }
 
   private toggleActiveThinking(messageId: string): void {
-    let state = ChatSessionController.toggleThinking(this.filesDir, this.currentChatSessionViewState(), messageId);
+    let state = this.mainChatSessionViewModel.toggleThinking(messageId);
     this.applyChatSessionViewState(state);
   }
 
@@ -3245,15 +3240,13 @@ struct Index {
   }
 
   private createProfileShareCloudSession(event: ProfileShareReceivedEvent): ChatSessionRecord | null {
-    let state = ChatSessionController.createSession(this.filesDir, this.currentChatSessionViewState(),
-      CHAT_MODE_CLOUD_AGENT);
+    let state = this.mainChatSessionViewModel.create(CHAT_MODE_CLOUD_AGENT);
     this.applyChatSessionViewState(state);
     if (state.activeSession === null) {
       return null;
     }
     let title = this.profileShareSessionTitle(event);
-    let renamed = ChatSessionController.renameSession(this.filesDir, this.currentChatSessionViewState(),
-      state.activeSession.id, title);
+    let renamed = this.mainChatSessionViewModel.rename(state.activeSession.id, title);
     this.applyChatSessionViewState(renamed);
     if (renamed.activeSession !== null && renamed.activeSession.id === state.activeSession.id) {
       return renamed.activeSession;

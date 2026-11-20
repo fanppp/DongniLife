@@ -57,4 +57,23 @@ export class MainChatSessionViewModel {
     this.state = ChatSessionController.appendMessageToSession(this.filesDir, this.state, sessionId, message);
     return this.snapshot();
   }
+
+  applyTaskTrace(sessionId: string, line: string, messageId: string): ChatSessionViewState {
+    this.state = ChatSessionController.appendTaskTraceLineToSession(this.filesDir, this.state, sessionId, line, messageId);
+    return this.snapshot();
+  }
+
+  attachTaskImage(sessionId: string, imagePath: string): ChatSessionViewState {
+    this.state = ChatSessionController.attachTaskResultImage(this.filesDir, this.state, sessionId, imagePath);
+    return this.snapshot();
+  }
+
+  create(mode: string): ChatSessionViewState { this.state = ChatSessionController.createSession(this.filesDir, this.state, mode); return this.snapshot(); }
+  select(sessionId: string): ChatSessionViewState { this.state = ChatSessionController.selectSession(this.filesDir, this.state, sessionId); return this.snapshot(); }
+  switchMode(mode: string): ChatSessionViewState { this.state = ChatSessionController.switchMode(this.filesDir, this.state, mode); return this.snapshot(); }
+  delete(sessionId: string, mode: string): ChatSessionViewState { this.state = ChatSessionController.deleteSession(this.filesDir, this.state, sessionId, mode); return this.snapshot(); }
+  rename(sessionId: string, title: string): ChatSessionViewState { this.state = ChatSessionController.renameSession(this.filesDir, this.state, sessionId, title); return this.snapshot(); }
+  togglePinned(sessionId: string): ChatSessionViewState { this.state = ChatSessionController.toggleSessionPinned(this.filesDir, this.state, sessionId); return this.snapshot(); }
+  toggleTrace(messageId: string): ChatSessionViewState { this.state = ChatSessionController.toggleTaskTrace(this.filesDir, this.state, messageId); return this.snapshot(); }
+  toggleThinking(messageId: string): ChatSessionViewState { this.state = ChatSessionController.toggleThinking(this.filesDir, this.state, messageId); return this.snapshot(); }
 }
