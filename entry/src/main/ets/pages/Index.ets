@@ -161,6 +161,7 @@ import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { HealthAgentModule } from '../agents/health/HealthAgentModule';
 import { TravelAgentModule } from '../agents/travel/TravelAgentModule';
+import { MainAgentModule } from '../agents/main/MainAgentModule';
 import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
 import { AgentExecutionRegistry } from '../harness/AgentExecutionRegistry';
 import { createAgentModuleHarness, AgentHarnessBundle } from '../harness/AgentHarnessFactory';
@@ -1778,6 +1779,7 @@ struct Index {
     this.subAgentRegistry = registry;
 
     // 统一模块元数据和 UI 能力；Runtime 迁移完成前仍由兼容 harness 执行。
+    this.agentModuleRegistry.register(new MainAgentModule());
     this.agentModuleRegistry.register(new HealthAgentModule());
     this.agentModuleRegistry.register(new TravelAgentModule());
 
@@ -3797,11 +3799,17 @@ struct Index {
         tools: runtimeTools,
         plugins: []
       };
-      let orchestrator = new ChatOrchestrator(this.agentRunService);
       let scope = this.mainAgentScopeFactory.create({
         agentId: 'main', userId: 'local-user', sessionId: chatSessionId,
         runId: 'main-' + new Date().getTime().toString()
       });
+      // Main chat uses the same module contract as every domain Agent. The
+      // page supplies request-scoped tools and model settings at the boundary.
+      let mainModule = new MainAgentModule();
+      let moduleSpec = mainModule.createSpec(scope);
+      runtimeSpec.systemPrompt = moduleSpec.systemPrompt;
+      runtimeSpec.maxIterations = moduleSpec.maxIterations;
+      let orchestrator = new ChatOrchestrator(this.agentRunService);
       let result = await orchestrator.run({
         modelClient: this.cloudClient,
         config: this.getCloudConfig(),
