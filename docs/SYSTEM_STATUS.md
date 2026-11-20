@@ -34,7 +34,7 @@
 
 - **架构**：复用主聊天的 ChatReactAgent adapter，经 `AgentLoop` 端口注入
   （生产 ReactLoop / 评测 ScriptedLoop）。`AgentModule` 是唯一扩展点：
-  新子 Agent = 一个 spec 文件 + 装配处 register。
+  新扩展 Agent = 一个 AgentModule 文件 + 装配处 register。
 - **隔离**：每 Agent 沙箱 `<filesDir>/agents/<id>/{memory,audit,workspace}`，
   `resolve()` 九条防逃逸校验；记忆串行写队列；子 Agent 间不互通，
   主 Agent 经 Registry 只读访问（readMemory/listAuditFiles/readAuditRecord）。
@@ -61,7 +61,7 @@
 - **P2 快递取件（express）**：分享截图保存时识别 pickup/order → RecSignals 文件
   持久化（TTL 3天）→ 触发「取快递」推荐（desc 含驿站+取件码，证据 ref=signal-<id>）；
   completed 反馈消费信号（一次性语义，onFeedback 钩子）。
-- **P3 行程位置（trip，2026-11-19 落地）**：travel 子 Agent `save_trip` 工具落结构化
+- **P3 行程位置（trip，2026-11-19 落地）**：travel 扩展 Agent `save_trip` 工具落结构化
   行程信号（`recommend/signals/trip.json`，含 ttlDays/arrived/arrivedCity/arrivedPois）；
   三触发（trip_planned 首页恒发 / location_fence 围栏迁移 / location_fence 到达城市）；
   三条端侧规则 R1 行前提醒 / R2 在途推荐（高德 place/around top3 POI）/ R3 到家联动，
@@ -197,7 +197,7 @@
 | T9 | health 领域工具（饮食照片分析→结构化餐食） | 现在餐食靠关键词解析 memory 文本，照片分析可提升信号质量 |
 | ~~T10~~ | ✅ **travel 行程结构化已落地**（P3，save_trip 工具→结构化 trip 信号） | 已作为 P3 trip 场景的数据源接通 |
 | T11 | ChatReactAgent/ChatToolRegistry 依赖抽象（C5/C6）+ save_trip 的 storage 注入化（T13 同批） | 根治 mock 注入与 trace 文本解析，非紧急 |
-| T12 | 子 Agent run 完成事件推送（替代首页轮询检查 meal_logged） | 非紧急 |
+| T12 | 扩展 Agent run 完成事件推送（替代首页轮询检查 meal_logged） | 非紧急 |
 
 ### 3.4 工程债备忘
 
@@ -215,8 +215,8 @@
 f060c66 新增系统现状文档：模块全景/验证边界/待做清单
 b25b49d 推荐模块 P2：快递取件场景（express）
 12e637b 推荐模块 P1：多餐饮食场景 + 首页「此刻推荐」
-1b18432 接入子 Agent：智能体 Tab + 主 Agent 自动路由（功能1/2）
-fa648b7 新增子 Agent 框架（agents/）
+1b18432 接入扩展 Agent：智能体 Tab + 主 Agent 自动路由（功能1/2）
+fa648b7 新增扩展 Agent 框架（agents/）
 6c7c05d 补齐资料卡改版+截图分享洞察层
 e02606c 用户资料抽成公共可变区，全模型入口注入
 ```
