@@ -163,7 +163,7 @@ import { HealthAgentModule } from '../agents/health/HealthAgentModule';
 import { TravelAgentModule } from '../agents/travel/TravelAgentModule';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
 import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
-import { AgentExecutionRegistry } from '../harness/AgentExecutionRegistry';
+import { AgentTargetRegistry } from '../harness/AgentTargetRegistry';
 import { createAgentModuleHarness, AgentHarnessBundle } from '../harness/AgentHarnessFactory';
 import { RuntimeAgentTarget } from '../harness/RuntimeAgentTarget';
 import { AgentDeps, AgentImageAttachments, AgentSpec } from '../harness/AgentHarnessTypes';
@@ -525,7 +525,7 @@ struct Index {
   private agentDirectory: AgentDirectory | null = null;
   // 执行层：子 Agent harness 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
   // agentDirectory 仅作只读投影（读沙箱 memory/audit 文件），执行全走 harness。
-  private agentTargetRegistry: AgentExecutionRegistry = new AgentExecutionRegistry();
+  private agentTargetRegistry: AgentTargetRegistry = new AgentTargetRegistry();
   // 模块注册表是新接入入口；旧 harness registry 暂时保留为执行兼容层。
   private agentModuleRegistry: AgentModuleRegistry = new AgentModuleRegistry();
   // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），

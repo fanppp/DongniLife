@@ -1,6 +1,6 @@
 import { parseJsonCompat, stringifyJsonCompat } from '../utils/JsonCompat';
 import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
-import { AgentHarnessRegistry } from '../harness/AgentHarnessRegistry';
+import { AgentTargetRegistry } from '../harness/AgentTargetRegistry';
 import { AgentImageAttachments, AgentSpec } from '../harness/AgentHarnessTypes';
 
 // 主→子编排（设计稿 §4.5）：把「转交给子 Agent」注册成主 Agent 的一个 ChatTool。
@@ -41,11 +41,11 @@ interface AskAgentStringProp {
   enum?: string[];
 }
 
-function listSpecs(registry: AgentHarnessRegistry): AgentSpec[] {
+function listSpecs(registry: AgentTargetRegistry): AgentSpec[] {
   return registry.list().map((h): AgentSpec => h.getSpec());
 }
 
-export function buildAskAgentToolDescription(registry: AgentHarnessRegistry): string {
+export function buildAskAgentToolDescription(registry: AgentTargetRegistry): string {
   let specs = listSpecs(registry);
   let lines: string[] = [];
   for (let i = 0; i < specs.length; i++) {
@@ -61,7 +61,7 @@ export function buildAskAgentToolDescription(registry: AgentHarnessRegistry): st
  * 主聊天 system prompt 的路由指引块（registry 驱动，新增子 Agent 自动生效）。
  * 没有子 Agent 注册时返回空串。
  */
-export function buildAgentRoutingPromptBlock(registry: AgentHarnessRegistry): string {
+export function buildAgentRoutingPromptBlock(registry: AgentTargetRegistry): string {
   let specs = listSpecs(registry);
   if (specs.length === 0) {
     return '';
@@ -78,7 +78,7 @@ export function buildAgentRoutingPromptBlock(registry: AgentHarnessRegistry): st
     '转交后把子智能体的回答整理后呈现给用户；子智能体失败时如实告知并给出你能提供的帮助。';
 }
 
-export function createAskAgentTool(registry: AgentHarnessRegistry): ChatTool {
+export function createAskAgentTool(registry: AgentTargetRegistry): ChatTool {
   let properties: Record<string, Object> = {};
   let agentIdProp: AskAgentStringProp = {
     type: 'string',

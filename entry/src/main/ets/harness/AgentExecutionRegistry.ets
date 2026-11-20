@@ -1,5 +1,5 @@
-import { AgentHarnessRegistry } from './AgentHarnessRegistry';
+import { AgentTargetRegistry } from './AgentTargetRegistry';
 
-// New semantic name. AgentHarnessRegistry remains as a compatibility export for existing UI wiring.
-export class AgentExecutionRegistry extends AgentHarnessRegistry {
+// New semantic name. AgentTargetRegistry remains as a compatibility export for existing UI wiring.
+export class AgentExecutionRegistry extends AgentTargetRegistry {
 }
