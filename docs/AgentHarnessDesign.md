@@ -605,7 +605,7 @@ P2：主聊天切换到 `MainAgentModule`，`Index.ets` 只保留 UI 和 ViewMod
 
 P3：Memory/Audit/Permission/MCP 插件化，健康和旅行 Agent 完成 Service/UI 分离。
 
-P4：删除 `SubAgentRunner`、`SubAgentLoop` 和 `PersonalMemoryChatAgent` 独立 loop。
+P4：删除旧 Runner/Loop；个人记忆已统一为 `PersonalMemoryAgentService`，通过 agent-core Runtime 执行。
 
 P5：补齐 replay、checkpoint、retry、限流、migration、CI contract tests，全部验收标准通过后才移除兼容层。
 
@@ -639,11 +639,11 @@ session header，仍通过 `McpToolCatalog` 做 provider/tool 唯一性校验；
 创建、事件桥接和执行已不再由 Index 直接负责，剩余上下文压缩和 UI 状态映射仍在
 Index 内。
 
-当前明确跳过（本仓库现阶段无法独立闭环）：
+当前仅保留需要外部系统验证的运行态检查：
 
 - MCP 真实握手：`HttpMcpProvider` 已实现；`CloudModelConfig` 已增加独立的
   `mcpBaseUrl/mcpApiKey` 持久化配置入口，设置页已提供 MCP Endpoint/API Key 编辑项。
-  实际握手会在配置真实 MCP server 后执行，不把 chat completion URL 冒充 MCP endpoint。
+  MCP provider 已由主聊天和领域 Agent 按 `mcpBaseUrl` 配置实际装配；真实握手仍需配置可访问的 MCP server。
 - 主页面 ViewModel/Service 完全抽离：`AgentRunService` 已承接 Runtime 调用，
   `ChatSessionController` 已承接会话状态和持久化；Index 仍保留 UI 状态映射和
   流式渲染，`ChatOrchestrator` 已承接主 Agent 执行；`ChatContextComposer` 已承接

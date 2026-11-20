@@ -12,7 +12,7 @@ import {
   PERSONAL_MEMORY_AGENT_TIMEOUT,
   PERSONAL_MEMORY_AGENT_REVOKED,
   PERSONAL_MEMORY_AGENT_CANCELLED,
-  PersonalMemoryChatAgent,
+  PersonalMemoryAgentService,
   PersonalMemoryChatContext
 } from './PersonalMemoryChatAgent';
 import { DataManagerFacade } from '../datamanager/DataManagerFacade';
@@ -31,7 +31,7 @@ interface AuthorizationReply {
 
 interface ActiveMemoryQuery {
   proxy: common.AgentHostProxy;
-  agent: PersonalMemoryChatAgent;
+  agent: PersonalMemoryAgentService;
 }
 
 function safeParseFailureReason(error: Error): string {
@@ -202,7 +202,7 @@ export default class PersonalMemoryAgentAbility extends AgentExtensionAbility {
         return true;
       }
     };
-    let agent = new PersonalMemoryChatAgent();
+    let agent = new PersonalMemoryAgentService();
     let active: ActiveMemoryQuery = { proxy: proxy, agent: agent };
     this.activeQueries.push(active);
     AppLogger.info('XiaoyiA2A', 'memory agent started');

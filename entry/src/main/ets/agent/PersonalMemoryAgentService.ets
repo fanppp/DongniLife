@@ -65,7 +65,7 @@ function userProfileXiaoyiBlock(): string {
 }
 
 // One instance per request: cancellation never interrupts the app's other chat requests.
-export class PersonalMemoryChatAgent {
+export class PersonalMemoryAgentService {
   private client: CloudModelClient;
   private timeoutMs: number;
   private stopReason: string = '';
