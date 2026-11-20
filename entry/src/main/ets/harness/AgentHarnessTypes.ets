@@ -29,6 +29,15 @@ export interface AgentEventBase {
   agentId: string;
   runId: string;
   at: number;
+  // Canonical RuntimeEvent envelope fields. Harness projections preserve
+  // these identifiers so audit/telemetry consumers do not need a second key.
+  eventId?: string;
+  seq?: number;
+  schemaVersion?: number;
+  payloadVersion?: number;
+  traceId?: string;
+  spanId?: string;
+  parentRunId?: string;
 }
 
 export interface AgentStartEvent extends AgentEventBase {

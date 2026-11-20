@@ -133,20 +133,38 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
       this.lastToolCallCount += 1;
     }
     if (event.kind === 'turn_start') {
-      this.emit(makeTurnStart(this.spec.id, event.scope.runId, this.now()));
+      let projected = makeTurnStart(this.spec.id, event.scope.runId, this.now());
+      this.copyEnvelope(projected, event);
+      this.emit(projected);
     } else if (event.kind === 'turn_end') {
-      this.emit(makeTurnEnd(this.spec.id, event.scope.runId, this.now(), event.content === undefined ? '' : event.content));
+      let projected = makeTurnEnd(this.spec.id, event.scope.runId, this.now(), event.content === undefined ? '' : event.content);
+      this.copyEnvelope(projected, event);
+      this.emit(projected);
     } else if (event.kind === 'tool_start') {
-      this.emit(makeToolStart(this.spec.id, event.scope.runId, this.now(),
+      let projected = makeToolStart(this.spec.id, event.scope.runId, this.now(),
         event.toolCallId === undefined ? '' : event.toolCallId, event.toolName === undefined ? '' : event.toolName,
-        event.argumentsText === undefined ? '' : event.argumentsText));
+        event.argumentsText === undefined ? '' : event.argumentsText);
+      this.copyEnvelope(projected, event);
+      this.emit(projected);
     } else if (event.kind === 'tool_end') {
-      this.emit(makeToolEnd(this.spec.id, event.scope.runId, this.now(),
+      let projected = makeToolEnd(this.spec.id, event.scope.runId, this.now(),
         event.toolCallId === undefined ? '' : event.toolCallId, event.toolName === undefined ? '' : event.toolName,
         event.argumentsText === undefined ? '' : event.argumentsText, event.success === true,
         event.terminal === true, event.content === undefined ? '' : event.content,
-        event.durationMs === undefined ? 0 : event.durationMs));
+        event.durationMs === undefined ? 0 : event.durationMs);
+      this.copyEnvelope(projected, event);
+      this.emit(projected);
     }
+  }
+
+  private copyEnvelope(target: AgentEvent, source: RuntimeEvent): void {
+    target.eventId = source.eventId;
+    target.seq = source.seq;
+    target.schemaVersion = source.schemaVersion;
+    target.payloadVersion = source.payloadVersion;
+    target.traceId = source.traceId;
+    target.spanId = source.spanId;
+    target.parentRunId = source.parentRunId;
   }
 
   private emit(event: AgentEvent): void {
