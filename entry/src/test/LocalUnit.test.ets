@@ -1,6 +1,8 @@
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
 import { agentRouteTargetForDomain } from '../main/ets/services/agent/AgentRouteIntent';
 import { DataSyncOperationCoordinator } from '../main/ets/services/data/DataSyncOperationCoordinator';
+import { DataSyncProgressProjector } from '../main/ets/services/data/DataSyncProgressProjector';
+import { DataManagerProgress } from '../main/ets/datamanager/DataManagerTypes';
 
 export default function localUnitTest() {
   describe('localUnitTest', () => {
@@ -46,6 +48,15 @@ export default function localUnitTest() {
       coordinator.end();
       let second = coordinator.begin();
       expect(second === 2).assertEqual(true);
+    });
+
+    it('data sync progress projector maps and clamps ranges', 0, () => {
+      let projector = new DataSyncProgressProjector();
+      let progress: DataManagerProgress = { stage: 'mail', message: 'reading', percent: 80, current: 4, total: 5 };
+      let snapshot = projector.project(progress, 25, 50);
+      expect(snapshot.percent === 65).assertEqual(true);
+      expect(snapshot.current === 4 && snapshot.total === 5).assertEqual(true);
+      expect(projector.project({ stage: '', message: '', percent: 200, current: 0, total: 0 }).percent === 100).assertEqual(true);
     });
   });
 }
