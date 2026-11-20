@@ -159,6 +159,7 @@ import { createQueryEventsTool } from '../datamanager/DataManagerQueryEventsTool
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { AgentCompositionService } from '../services/agent/AgentCompositionService';
 import { AgentWorkspaceService } from '../services/agent/AgentWorkspaceService';
+import { MainChatPromptService } from '../services/chat/MainChatPromptService';
 import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
@@ -2033,23 +2034,16 @@ struct Index {
   }
 
   private cloudChatSystemMessage(): CloudChatMessage {
-    let roleBlock = '你是懂你 Life 的智能体助手，该 App 会按用户授权收集、整理并展示个人记忆和生活数据。你能够回答用户问题、调用 App 内部工具、完成用户要求的任务。';
-    let timeBlock = this.cloudChatTimeSystemPromptBlock();
-    let profileBlock = this.cloudChatProfileSystemPromptBlock();
-    let content = roleBlock + '\n\n' + timeBlock +
-      '\n\n只传当前任务必要资料，不发送无关个人记忆。' +
-      '回答基于已有资料时说明信息来源或不确定性；资料缺失时主动询问用户是否补充。';
-    let routingBlock = buildAgentRoutingPromptBlock(this.agentTargetRegistry);
-    if (routingBlock.length > 0) {
-      content += '\n\n' + routingBlock;
+    let indexedProfile = '';
+    if (this.dataManagerFacade !== null) {
+      try { indexedProfile = this.dataManagerFacade.loadProfileMarkdown().trim(); }
+      catch (error) { AppLogger.warnCause('CloudAgent', 'load profile markdown failed', error as Error); }
     }
-    if (profileBlock.length > 0) {
-      content += '\n\n' + profileBlock;
-    }
-    return {
-      role: 'system',
-      content: content
-    };
+    return MainChatPromptService.systemMessage({
+      userProfileBlock: this.userProfileSystemPromptBlock(),
+      indexedProfileMarkdown: indexedProfile,
+      routingBlock: buildAgentRoutingPromptBlock(this.agentTargetRegistry)
+    });
   }
 
   private cloudChatTimeSystemPromptBlock(): string {
