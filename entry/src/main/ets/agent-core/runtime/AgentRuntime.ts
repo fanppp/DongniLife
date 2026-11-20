@@ -1,6 +1,7 @@
 import { AgentScope } from './AgentScope';
 import { AgentPluginContext, PluginHost } from './AgentPlugin';
 import { RunCancellationToken } from './CancellationToken';
+import { RunController } from './RunController';
 import { AgentContextComposer } from '../context/AgentContextComposer';
 import { AgentLoop, AgentPausedError } from './AgentLoop';
 import {
@@ -19,9 +20,7 @@ export class AgentRuntime {
   private deps: AgentRuntimeDeps;
   private loop: AgentLoop;
   private contextComposer: AgentContextComposer;
-  private activeToken: RunCancellationToken | null = null;
-  private activePermit: (() => void) | null = null;
-  private running: boolean = false;
+  private controller: RunController = new RunController();
   private eventSeq: number = 0;
   private pauseRequested: boolean = false;
 
@@ -30,12 +29,12 @@ export class AgentRuntime {
     this.loop = new AgentLoop({ model: deps.model, emit: (event: RuntimeEvent): void => this.dispatchEvent(event), pluginHost: deps.pluginHost,
       checkpointStore: deps.checkpointStore, retryPolicy: deps.retryPolicy, recorder: deps.recorder,
       circuitBreaker: deps.circuitBreaker, modelTimeoutMs: deps.modelTimeoutMs,
-      pauseRequested: (): boolean => this.pauseRequested });
+      pauseRequested: (): boolean => this.controller.pauseRequested });
     this.contextComposer = new AgentContextComposer({ maxMessages: maxMessages });
   }
 
   get isRunning(): boolean {
-    return this.running;
+    return this.controller.isRunning;
   }
 
   setEventSink(sink: (event: RuntimeEvent) => void): void {
@@ -44,25 +43,22 @@ export class AgentRuntime {
       checkpointStore: this.deps.checkpointStore, retryPolicy: this.deps.retryPolicy,
       recorder: this.deps.recorder, circuitBreaker: this.deps.circuitBreaker,
       modelTimeoutMs: this.deps.modelTimeoutMs,
-      pauseRequested: (): boolean => this.pauseRequested });
+      pauseRequested: (): boolean => this.controller.pauseRequested });
   }
 
   async prompt(request: AgentRunRequest, spec: AgentRuntimeSpec): Promise<AgentRunResult> {
-    if (this.running) {
-      throw new Error('Agent runtime is already running.');
-    }
-    this.running = true;
-    this.pauseRequested = false;
+    this.controller.begin();
     this.eventSeq = 0;
     try {
-      this.activePermit = this.deps.concurrency === undefined ? null :
+      let permit = this.deps.concurrency === undefined ? null :
         await this.deps.concurrency.acquire(request.scope.userId, request.scope.agentId);
+      this.controller.attachPermit(permit);
     } catch (error) {
-      this.running = false;
+      this.controller.finish();
       throw error as Error;
     }
     let token = new RunCancellationToken();
-    this.activeToken = token;
+    this.controller.attachToken(token);
     let context: AgentPluginContext = { scope: request.scope, cancellation: token };
     try {
       let effectiveSpec = await this.prepareSpec(spec, request.scope);
@@ -103,10 +99,7 @@ export class AgentRuntime {
       await this.deps.pluginHost.dispose(context);
       await this.disposeMcp(request.scope);
       await request.scope.resources.dispose();
-    this.activeToken = null;
-      this.activePermit?.();
-      this.activePermit = null;
-      this.running = false;
+      this.controller.finish();
     }
   }
 
@@ -114,21 +107,18 @@ export class AgentRuntime {
   // (the current main chat path). It still uses the same loop, plugins and resource scope.
   async runPrepared(messages: RuntimeMessage[], request: AgentRunRequest,
     spec: AgentRuntimeSpec): Promise<AgentRunResult> {
-    if (this.running) {
-      throw new Error('Agent runtime is already running.');
-    }
-    this.running = true;
-    this.pauseRequested = false;
+    this.controller.begin();
     this.eventSeq = 0;
     try {
-      this.activePermit = this.deps.concurrency === undefined ? null :
+      let permit = this.deps.concurrency === undefined ? null :
         await this.deps.concurrency.acquire(request.scope.userId, request.scope.agentId);
+      this.controller.attachPermit(permit);
     } catch (error) {
-      this.running = false;
+      this.controller.finish();
       throw error as Error;
     }
     let token = new RunCancellationToken();
-    this.activeToken = token;
+    this.controller.attachToken(token);
     let context: AgentPluginContext = { scope: request.scope, cancellation: token };
     try {
       let effectiveSpec = await this.prepareSpec(spec, request.scope);
@@ -157,10 +147,7 @@ export class AgentRuntime {
       await this.deps.pluginHost.dispose(context);
       await this.disposeMcp(request.scope);
       await request.scope.resources.dispose();
-      this.activeToken = null;
-      this.activePermit?.();
-      this.activePermit = null;
-      this.running = false;
+      this.controller.finish();
     }
   }
 
@@ -180,14 +167,14 @@ export class AgentRuntime {
   }
 
   pause(): void {
-    if (this.running) this.pauseRequested = true;
+    this.controller.requestPause();
   }
 
   cancel(): void {
-    if (this.activeToken === null) {
+    if (this.controller.token === null) {
       return;
     }
-    this.activeToken.cancel();
+    this.controller.cancel();
     this.deps.model.cancel();
   }
 
