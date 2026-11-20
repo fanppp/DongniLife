@@ -1,12 +1,13 @@
-import { ChatVoiceOrchestrator, ChatVoiceOrchestratorHost } from '../../pages/chat/ChatVoiceOrchestrator';
+import { ChatVoiceOrchestrator } from '../../pages/chat/ChatVoiceOrchestrator';
 import { VoiceInteractionStatus, VoiceSessionSnapshot } from '../../pages/chat/VoiceInteractionTypes';
+import { VoiceHostPort } from './VoiceHostPort';
 
 export interface VoiceViewSnapshot { status: VoiceInteractionStatus; transcript: string; activeMessageId: string; }
 
 export class MainVoiceService {
   private orchestrator: ChatVoiceOrchestrator | null = null;
 
-  getOrCreate(host: ChatVoiceOrchestratorHost): ChatVoiceOrchestrator {
+  getOrCreate(host: VoiceHostPort): ChatVoiceOrchestrator {
     if (this.orchestrator === null) this.orchestrator = new ChatVoiceOrchestrator(host);
     return this.orchestrator;
   }
