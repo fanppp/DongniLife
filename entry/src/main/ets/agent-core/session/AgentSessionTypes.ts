@@ -12,11 +12,25 @@ export interface AgentSessionMessage {
   metadata?: Object;
 }
 
+export interface AgentSessionEntry {
+  sequence: number;
+  type: 'message' | 'compaction' | 'custom';
+  createdAt: number;
+  message?: AgentSessionMessage;
+  payload?: Object;
+}
+
 /** Persistence boundary; implementations may be JSONL, ChatSessionStorage, or sandbox-backed. */
 export interface AgentSessionStore {
   load(): Promise<AgentSessionMessage[]>;
   append(message: AgentSessionMessage): Promise<void>;
   replace(messages: AgentSessionMessage[]): Promise<void>;
+}
+
+export interface AgentSessionEvent {
+  type: 'loaded' | 'entry_appended' | 'replaced' | 'compacted';
+  sessionId: string;
+  sequence: number;
 }
 
 export interface AgentSessionDescriptor {
