@@ -660,3 +660,7 @@ Runtime 创建、事件桥接和执行，`MainAgentModule` 负责主 Agent 规�
 通过。已安装到 `Mate 90 Pro (127.0.0.1:5555)` 并启动，`Smoke: PASS`；
 截图证据为 `artifacts/screenshots/mcp-runtime.png`。任何发布验收仍必须以 9.5 的
 运行证据为准，不以接口或文档存在替代测试。
+
+2026-11-20 追加运行证据：`devecocli device list` 发现 `Mate 90 Pro
+(127.0.0.1:5555)`，`devecocli run --device 127.0.0.1:5555 --skip-build`
+安装并启动 `com.dongni.life/EntryAbility` 成功，Smoke: PASS。
