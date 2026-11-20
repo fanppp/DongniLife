@@ -4,7 +4,7 @@ import { CloudModelConfig, CloudModelPort } from '../utils/CloudModelClient';
 import { AppModuleLogger } from '../utils/AppLogger';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 
-// Agent Harness 统一底座全部命名类型（docs/AgentHarnessDesign.md v0.4 §4）。
+// Harness adapter contracts shared by the Agent targets.
 // 铁律：全 App 只有这一套 harness，主/子 Agent 都是实例；会话/记忆/权限相互隔离
 // （隔离由各自的 AgentSessionStore/沙箱实现承担，harness 本体无差别）。
 // ArkTS 严格模式：不用索引签名、不用匿名对象字面量；事件=具名 interface +
@@ -136,7 +136,7 @@ export interface AgentTargetDescriptor {
   description: string;
 }
 
-// 执行目标抽象：旧 AgentHarness 与 TS Runtime Facade 共用同一调用面。
+// Execution target abstraction shared by UI routing and the Runtime adapter.
 export interface AgentExecutionTarget {
   getDescriptor(): AgentTargetDescriptor;
   getSessionStore(): AgentSessionStore;

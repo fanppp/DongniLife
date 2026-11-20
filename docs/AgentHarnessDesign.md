@@ -268,7 +268,7 @@ export interface AgentSessionStore {
 - 主实现 = ChatSessionStorage 委托（多会话由 UI 层选择 activeSessionId 后
   绑定到 store 实例）；子实现 = AgentSessionStore（沙箱 sessions/main.json，
   滚动单会话，轮数上限 40 轮超出丢最旧（O4 关闭：UI 提供"清空对话"）。
-- 现有 DomainAgentSpec 的 sandbox/memory/audit 装配变成"子 Agent spec 工厂"
+- 现有 AgentModule 的 RuntimeSpec/tools 与共享设施由 Agent module adapter 装配
   （领域模块自身返回 RuntimeSpec；共享 memory 工具由通用装配层
   createTools 注入，harness 不感知沙箱细节）。
 
@@ -322,11 +322,11 @@ execute: async (argsText, ctx) => {
   独立审计文件**（audit 粒度=run，不是 session，与现状一致）。
 - 并发互斥：同一实例 isBusy 时转发直接返回错误载荷（不排队——现状也是
   单飞；主 Agent 循环会把错误呈现给用户）。
-- P1 期间本工具经 **adapter** 调现有 LegacyRunner（§5），P3 才切直连。
+- 工具直接调用 Agent target，统一进入 agent-core Runtime。
 
 ### 4.6 实例生命周期 / 并发 / 审计一致性
 
-- **Registry**：`AgentTargetRegistry` 在 Index.initSubAgents 创建并持有
+- **Registry**：`AgentTargetRegistry` 在 Agent initialization 创建并持有
   （生命周期=App 进程）；main 实例在 P2 由 ChatOrchestrator 创建后注册。
   registry 只做 id→实例映射 + list，无跨实例写入口（与现 AgentRegistry
   只读纪律一致）。
@@ -605,7 +605,7 @@ P2：主聊天切换到 `MainAgentModule`，`Index.ets` 只保留 UI 和 ViewMod
 
 P3：Memory/Audit/Permission/MCP 插件化，健康和旅行 Agent 完成 Service/UI 分离。
 
-P4：删除旧 Runner/Loop；个人记忆已统一为 `PersonalMemoryAgentService`，通过 agent-core Runtime 执行。
+P4：删除旧执行器；个人记忆已统一为 `PersonalMemoryAgentService`，通过 agent-core Runtime 执行。
 
 P5：补齐 replay、checkpoint、retry、限流、migration、CI contract tests，全部验收标准通过后才移除兼容层。
 

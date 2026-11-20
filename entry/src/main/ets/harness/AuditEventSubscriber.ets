@@ -17,7 +17,7 @@ import { AgentAuditRecord, AgentToolCallRecord } from '../services/agent/AgentTy
 import { AgentMemory } from '../services/agent/AgentMemory';
 
 // 审计事件订阅者（设计稿 §4.2/§4.6）：把 harness 类型化事件落成三段式审计，
-// 替代旧 Runner 对 trace 字符串的反解析（parseTraceLine）。
+// Structured Runtime events are consumed directly; no trace-string parsing is needed.
 // 不变量：终态只由 agent_end 提交一次（finishReason='error'→writeFail，其余→writeFinish）；
 // agent_error/run_cancelled 不写终态（只供日志/UI）。写失败只记 error+置 persisted=false，
 // 绝不影响 run（§8）。每个 run 一个订阅者实例（owner 唯一）。

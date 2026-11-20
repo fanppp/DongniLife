@@ -36,8 +36,8 @@ interface ModuleHarnessDefinition {
   systemPrompt: string;
 }
 
-// 子 Agent harness 工厂（设计稿 §4.3）：把现有 DomainAgentSpec（systemPrompt 与领域
-// 工具的单一来源，HealthAgentSpec/TravelAgentSpec 不动）装配成 AgentRuntime 实例。
+// Agent module adapter: combines module-owned RuntimeSpec/tools with shared
+// session, memory, audit, checkpoint and platform ports.
 // 隔离在此实现（用户铁律：harness 一套，会话/记忆/权限隔离）：
 // - 会话：AgentSessionStore → 沙箱 sessions/main.json（与主聊天会话互不可见）
 // - 记忆：AgentMemory → 沙箱 memory/memory.json（每 agent 独立）
