@@ -5,7 +5,6 @@ import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
 import { AppLogger } from '../utils/AppLogger';
 import { AgentSandbox } from '../services/agent/AgentSandbox';
 import { AgentMemory } from '../services/agent/AgentMemory';
-import { DomainAgentSpec, DomainAgentToolEnv } from '../services/agent/AgentTypes';
 import { createMemoryTools } from '../services/agent/AgentMemoryTools';
 import { SandboxSessionStore } from './AgentSessionStore';
 import { AuditEventSubscriber } from './AuditEventSubscriber';
@@ -29,6 +28,13 @@ import {
   AgentSpec,
   AgentToolEnv
 } from './AgentHarnessTypes';
+
+interface ModuleHarnessDefinition {
+  id: string;
+  displayName: string;
+  description: string;
+  systemPrompt: string;
+}
 
 // 子 Agent harness 工厂（设计稿 §4.3）：把现有 DomainAgentSpec（systemPrompt 与领域
 // 工具的单一来源，HealthAgentSpec/TravelAgentSpec 不动）装配成 AgentRuntime 实例。
@@ -70,17 +76,13 @@ export function createAgentModuleHarness(module: AgentModule, storage: DataManag
     runId: 'module-bootstrap-' + new Date().getTime().toString()
   });
   let moduleSpec = module.createSpec(moduleScope);
-  let legacySpec: DomainAgentSpec = {
+  let moduleDefinition: ModuleHarnessDefinition = {
     id: module.manifest.id,
     displayName: module.manifest.displayName,
     description: module.manifest.description,
-    systemPrompt: moduleSpec.systemPrompt,
-    maxIterations: moduleSpec.maxIterations,
-    maxTokens: moduleSpec.maxTokens,
-    enableThinking: false,
-    createTools: (_env: DomainAgentToolEnv): ChatTool[] => []
+    systemPrompt: moduleSpec.systemPrompt
   };
-  let bundle = createAgentHarness(legacySpec, storage, filesDir, depsBase, options);
+  let bundle = createModuleHarness(moduleDefinition, moduleSpec.tools, moduleSpec, storage, filesDir, depsBase, options);
   // The runtime target consumes the module-owned canonical spec. Memory tools
   // remain supplied by the shared harness and are appended to module tools.
   let moduleRuntimeTools: RuntimeTool[] = moduleSpec.tools.slice();
@@ -91,7 +93,7 @@ export function createAgentModuleHarness(module: AgentModule, storage: DataManag
     if (!duplicate) moduleRuntimeTools.push(candidate);
   }
   bundle.runtimeSpec = {
-    systemPrompt: buildAgentSystemPrompt(legacySpec, bundle.memory, false),
+    systemPrompt: buildAgentSystemPrompt(moduleDefinition.systemPrompt, bundle.memory, false),
     model: moduleSpec.model,
     maxTokens: moduleSpec.maxTokens,
     temperature: moduleSpec.temperature,
@@ -100,11 +102,12 @@ export function createAgentModuleHarness(module: AgentModule, storage: DataManag
     tools: moduleRuntimeTools,
     plugins: moduleSpec.plugins.slice()
   };
-  bundle.spec.systemPromptProvider = (): string => buildAgentSystemPrompt(legacySpec, bundle.memory);
+  bundle.spec.systemPromptProvider = (): string => buildAgentSystemPrompt(moduleDefinition.systemPrompt, bundle.memory);
   return bundle;
 }
 
-export function createAgentHarness(subSpec: DomainAgentSpec, storage: DataManagerStorage,
+function createModuleHarness(subSpec: ModuleHarnessDefinition, moduleTools: RuntimeTool[], moduleSpec: AgentRuntimeSpec,
+  storage: DataManagerStorage,
   filesDir: string, depsBase: AgentDeps, options?: AgentHarnessOptions): AgentHarnessBundle {
   let sandbox = new AgentSandbox(filesDir, subSpec.id, storage);
   sandbox.ensureBaseDirs();
@@ -120,30 +123,15 @@ export function createAgentHarness(subSpec: DomainAgentSpec, storage: DataManage
     displayName: subSpec.displayName,
     description: subSpec.description,
     // 组装 Runtime system prompt：spec prompt + 日期 + 记忆摘要 + 用户资料块
-    systemPromptProvider: (): string => buildAgentSystemPrompt(subSpec, memory),
-    createTools: (env: AgentToolEnv): ChatTool[] => {
-      let tools: ChatTool[] = createMemoryTools(memory);
-      // 领域工具沿用现有 DomainAgentSpec.createTools（单一来源）；env 适配为 DomainAgentToolEnv
-      // （audit 字段仅供旧接口签名，领域工具实际不用它——审计已走事件订阅者）。
-      let legacyEnv: DomainAgentToolEnv = {
-        sandbox: sandbox,
-        memory: memory,
-        log: env.log,
-        filesDir: env.filesDir
-      };
-      let domainTools = subSpec.createTools(legacyEnv);
-      for (let i = 0; i < domainTools.length; i++) {
-        tools.push(domainTools[i]);
-      }
-      return tools;
-    },
+    systemPromptProvider: (): string => buildAgentSystemPrompt(subSpec.systemPrompt, memory),
+    createTools: (_env: AgentToolEnv): ChatTool[] => createMemoryTools(memory),
     sessionStore: sessionStore,
     contextPolicy: 'truncate',
     truncateMaxTurns: 40,
     streamReply: false,
-    enableThinking: subSpec.enableThinking,
-    maxIterations: subSpec.maxIterations,
-    maxTokens: subSpec.maxTokens,
+    enableThinking: false,
+    maxIterations: moduleSpec.maxIterations,
+    maxTokens: moduleSpec.maxTokens,
     persistErrorAsMessage: false
   };
 
@@ -160,14 +148,14 @@ export function createAgentHarness(subSpec: DomainAgentSpec, storage: DataManage
     runtimeTools.push(new ChatToolRuntimeAdapter(legacyTools[i], runtimeToolContext));
   }
   let runtimeSpec: AgentRuntimeSpec = {
-    systemPrompt: buildAgentSystemPrompt(subSpec, memory, false),
+    systemPrompt: buildAgentSystemPrompt(subSpec.systemPrompt, memory, false),
     model: 'configured-planner',
-    maxTokens: subSpec.maxTokens,
-    temperature: 0,
-    maxIterations: subSpec.maxIterations,
-    stream: false,
-    tools: runtimeTools,
-    plugins: [new MemoryPlugin('memory:' + subSpec.id, new AgentMemoryPluginAdapter(memory))]
+    maxTokens: moduleSpec.maxTokens,
+    temperature: moduleSpec.temperature,
+    maxIterations: moduleSpec.maxIterations,
+    stream: moduleSpec.stream,
+    tools: runtimeTools.concat(moduleTools),
+    plugins: moduleSpec.plugins.concat([new MemoryPlugin('memory:' + subSpec.id, new AgentMemoryPluginAdapter(memory))])
   };
   let runtimeObservability = new RuntimeObservability(new SandboxFileStoreAdapter(sandbox), 'observability');
   let configuredMcp: McpToolCatalog | undefined = undefined;
@@ -215,7 +203,7 @@ export function createAgentHarness(subSpec: DomainAgentSpec, storage: DataManage
 }
 
 // 记忆隔离：只注入当前 Agent 的摘要。
-export function buildAgentSystemPrompt(subSpec: DomainAgentSpec, memory: AgentMemory,
+export function buildAgentSystemPrompt(systemPrompt: string, memory: AgentMemory,
   includeMemory: boolean = true): string {
   let now = new Date();
   let dateLine = '当前日期: ' + formatLocalDateKey(now) + '，' + localWeekdayLabel(now) + '。';
@@ -223,5 +211,5 @@ export function buildAgentSystemPrompt(subSpec: DomainAgentSpec, memory: AgentMe
   let memoryBlock = includeMemory && digest.length > 0 ? '\n\n# 你的长期记忆（仅本助手可见）\n' + digest : '';
   let userProfileBlock = cachedUserProfilePromptBlock();
   let profileSection = userProfileBlock.length > 0 ? '\n\n' + userProfileBlock : '';
-  return subSpec.systemPrompt + '\n\n' + dateLine + memoryBlock + profileSection;
+  return systemPrompt + '\n\n' + dateLine + memoryBlock + profileSection;
 }
