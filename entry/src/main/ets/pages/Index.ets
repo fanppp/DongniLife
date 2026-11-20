@@ -53,11 +53,8 @@ import {
   ChatMessage,
   ChatSessionRecord,
   ChatSessionSummary,
-  buildAssistantStreamingRenderContent,
   chatMessageImagePaths,
   createChatMessage,
-  createChatStreamThinkingState,
-  parseChatStreamThinkingDelta,
   splitAssistantThinkingContent
 } from './chat/ChatSessionTypes';
 import {
@@ -160,6 +157,7 @@ import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { AgentCompositionService } from '../services/agent/AgentCompositionService';
 import { AgentWorkspaceService } from '../services/agent/AgentWorkspaceService';
 import { MainChatPromptService } from '../services/chat/MainChatPromptService';
+import { MainChatStreamViewModel } from '../services/chat/MainChatStreamViewModel';
 import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
 import { MainAgentModule } from '../agents/main/MainAgentModule';
@@ -3581,16 +3579,9 @@ struct Index {
     let assistantMessageCreated = false;
     let enableThinking = this.chatDeepThinkingEnabled;
     let toolTraceLines: string[] = [];
-    let streamedContent = '';
-    let streamedVisibleContent = '';
-    let streamedThinkingContent = '';
-    let streamThinkingState = createChatStreamThinkingState(enableThinking);
-    let currentStreamRenderContent = (): string => {
-      if (!enableThinking) {
-        return streamedContent;
-      }
-      return buildAssistantStreamingRenderContent(streamedVisibleContent, streamedThinkingContent);
-    };
+    let streamViewModel = new MainChatStreamViewModel(enableThinking);
+    let streamedContent = (): string => streamViewModel.snapshot().content;
+    let currentStreamRenderContent = (): string => streamViewModel.renderContent();
     this.resetCloudStreamMessageUpdate();
     try {
       let sessionWithUser = ChatSessionStorage.loadSession(this.filesDir, chatSessionId);
@@ -3666,27 +3657,19 @@ struct Index {
         },
         onEvent: (event): void => {
           if (event.kind === 'message_update') {
-            let delta = event.content === undefined ? '' : event.content;
-            streamedContent += delta;
-            if (enableThinking) {
-              let parsed = parseChatStreamThinkingDelta(delta, streamThinkingState);
-              streamThinkingState = parsed.state;
-              streamedThinkingContent += parsed.thinkingDelta;
-              streamedVisibleContent += parsed.contentDelta;
-            }
+            streamViewModel.apply(event.kind, event.content, event.toolName, event.argumentsText);
             this.scheduleCloudStreamMessageUpdate(chatSessionId, assistantMessageId,
               currentStreamRenderContent(), toolTraceLines);
           } else if (event.kind === 'tool_end') {
-            toolTraceLines.push('工具：' + (event.toolName === undefined ? '' : event.toolName) +
-              '\n参数：' + (event.argumentsText === undefined ? '' : event.argumentsText) +
-              '\n结果：' + (event.content === undefined ? '' : event.content));
+            let snapshot = streamViewModel.apply(event.kind, event.content, event.toolName, event.argumentsText);
+            toolTraceLines = snapshot.toolTraceLines;
             this.scheduleCloudStreamMessageUpdate(chatSessionId, assistantMessageId,
               currentStreamRenderContent(), toolTraceLines);
           }
         }
       });
       let response = result.content;
-      let responseForMessage = streamedContent.length > 0 ? currentStreamRenderContent() : response;
+      let responseForMessage = streamedContent().length > 0 ? currentStreamRenderContent() : response;
       this.finishCloudStreamMessageUpdate(chatSessionId, assistantMessageId, responseForMessage, toolTraceLines);
       let finishReasonLog = result.finishReason.length > 0 ? '\nfinish_reason: ' + result.finishReason : '';
       this.appendCloudLog(`ReAct 云端聊天返回：\n${response}${finishReasonLog}`);
