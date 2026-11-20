@@ -1748,6 +1748,19 @@ struct Index {
     };
   }
 
+  private buildRecommendationTriggers(now: Date): RecTrigger[] {
+    let nowIso = now.toISOString();
+    let triggers: RecTrigger[] = [
+      { kind: REC_TRIGGER_MEAL_LOGGED, scenarioId: MEAL_SCENARIO_ID, firedAt: nowIso, payload: '' },
+      { kind: REC_TRIGGER_EXPRESS_DETECTED, scenarioId: EXPRESS_SCENARIO_ID, firedAt: nowIso, payload: '' },
+      { kind: REC_TRIGGER_TRIP_PLANNED, scenarioId: TRIP_SCENARIO_ID, firedAt: nowIso, payload: '' }
+    ];
+    if (recIsMealSlot(recTimeSlotOf(now))) {
+      triggers.push({ kind: REC_TRIGGER_TIME_WINDOW, scenarioId: MEAL_SCENARIO_ID, firedAt: nowIso, payload: '' });
+    }
+    return triggers;
+  }
+
   /**
    * 此刻推荐刷新（设计稿 §7.1）：首页可见时触发 time_window；
    * meal_logged 同链路触发（RecService 幂等键去重，多触发无副作用）。
