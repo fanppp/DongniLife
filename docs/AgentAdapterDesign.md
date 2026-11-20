@@ -43,13 +43,13 @@
 
 - **主聊天**一套：会话怎么存、上下文太长怎么压缩、图片怎么编码塞进请求、回复怎么
   流式显示——全部写在 `pages/Index.ets`（4300 行）的私有方法里，只有主聊天自己能用。
-- **子 Agent** 另一套：旧执行器已移除；所有 Agent 通过 adapters/agent 组合
+- **扩展 Agent** 另一套：旧执行器已移除；所有 Agent 通过 adapters/agent 组合
   `[system, user]` 两条消息发给循环。它没有会话概念（聊完就丢）、没有图片入口、
   没有上下文压缩——因为它够不着主聊天那套东西。
 
 用户的要求：**整个 App 只留一个底座**。循环（loop）、上下文（context）、工具
 （tools）、记忆（memory）、会话（session）、可观测性，全部收进一个 adapter；
-主 Agent 和子 Agent 都只是这个 adapter 的**实例**——差异只体现在配置
+主 Agent 和扩展 Agent 都只是这个 adapter 的**实例**——差异只体现在配置
 （system prompt、工具集、记忆存放处、会话命名空间），不体现在代码路径。
 参考 pi（earendil-works/pi，原 badlogic/pi-mono）的 agent-core 思路。
 
@@ -69,7 +69,7 @@ pi 的核心（读自 `packages/agent/src/types.ts` / `agent.ts`，2026-11）：
 | 工具 | AgentTool：schema/execute/terminate | 现有 `ChatTool` 已同构，不重造 |
 | steering/followUp 队列 | 运行中注入 | **本期不做**，接口预留 |
 | 并行工具执行 | toolExecution: parallel | **不做**，保持串行 |
-| 子 Agent | 扩展/另开实例 | 子 Agent = 另一个 adapter 实例；ask_sub_agent = 实例间 prompt 转发 |
+| 扩展 Agent | 扩展/另开实例 | 扩展 Agent = 另一个 adapter 实例；Agent 间通过工具转发 |
 
 **不采纳**（ArkTS/规模原因）：declaration merging、泛型工具参数、thinkingLevel
 抽象（enableThinking 布尔够用）、Model 抽象层（CloudModelConfig 够用，
@@ -79,11 +79,11 @@ pi 的核心（读自 `packages/agent/src/types.ts` / `agent.ts`，2026-11）：
 
 **目标**
 1. 新目录 `adapters/agent/`：一个 `AgentTarget` 类 + 事件类型 + 实例配置（spec）。
-2. 子 Agent 完整迁移到 adapter：多轮会话持久化（沙箱内 sessions）、图片输入、
+2. 扩展 Agent 完整迁移到 adapter：多轮会话持久化（沙箱内 sessions）、图片输入、
    审计/记忆变成事件订阅者——补齐用户两个抱怨（多轮、图片）。
 3. 主聊天迁移到 adapter：上下文组装、循环调用、流式渲染、取消、持久化全部走
    adapter 事件，Index 只留 UI 状态映射。
-4. 可观测性：hilog + trace + 审计统一从事件流出；新增子 Agent = 写一份 spec +
+4. 可观测性：hilog + trace + 审计统一从事件流出；新增 Agent = 写一份 spec +
    订阅事件，不改 adapter。
 5. 每阶段构建绿、装机可测，不搞大爆炸重构。
 
@@ -92,7 +92,7 @@ pi 的核心（读自 `packages/agent/src/types.ts` / `agent.ts`，2026-11）：
 - 并行工具执行
 - 会话树/分支/rewind
 - 语音、TTS、数字分身等主聊天周边迁移（保持现状，只动消息主链路）
-- 分享面板"转给子 Agent"占位（另行排期）
+- 分享面板"转给 Agent"占位（另行排期）
 
 ## 4. 架构
 
