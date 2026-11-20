@@ -157,7 +157,7 @@ import {
 } from '../datamanager/DataManagerTypes';
 import { createQueryEventsTool } from '../datamanager/DataManagerQueryEventsTool';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
-import { SubAgentRegistry } from '../agents/SubAgentRegistry';
+import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskSubAgentTool, buildSubAgentRoutingPromptBlock } from '../agents/SubAgentHostTool';
 import { createHealthAgentSpec } from '../agents/health/HealthAgentSpec';
 import { createTravelAgentSpec } from '../agents/travel/TravelAgentSpec';
@@ -523,7 +523,7 @@ struct Index {
   private filesDir: string = '';
   private dataManagerFacade: DataManagerFacade | null = null;
   private subAgentStorage: DataManagerStorage = new DataManagerStorage();
-  private subAgentRegistry: SubAgentRegistry | null = null;
+  private subAgentRegistry: AgentDirectory | null = null;
   // 执行层：子 Agent harness 实例注册表（ask_sub_agent 转发 + AgentsPage 直聊）。
   // subAgentRegistry 仅作只读投影（读沙箱 memory/audit 文件），执行全走 harness。
   private subAgentHarnessRegistry: AgentExecutionRegistry = new AgentExecutionRegistry();
@@ -1774,9 +1774,9 @@ struct Index {
       return;
     }
     // 只读投影层（读沙箱 memory/audit 文件，供智能体页展示）
-    let registry = new SubAgentRegistry(this.subAgentStorage);
-    registry.register(createHealthAgentSpec());
-    registry.register(createTravelAgentSpec());
+    let registry = new AgentDirectory(this.subAgentStorage);
+    registry.register(new HealthAgentModule().manifest);
+    registry.register(new TravelAgentModule().manifest);
     this.subAgentRegistry = registry;
 
     // 统一模块元数据和 UI 能力；Runtime 迁移完成前仍由兼容 harness 执行。
