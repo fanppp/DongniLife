@@ -158,7 +158,9 @@ import {
 import { createQueryEventsTool } from '../datamanager/DataManagerQueryEventsTool';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { AgentCompositionService } from '../services/agent/AgentCompositionService';
+import { AgentDirectory } from '../services/agent/AgentDirectory';
 import { createAskAgentTool, buildAgentRoutingPromptBlock } from '../agents/AgentHostTool';
+import { MainAgentModule } from '../agents/main/MainAgentModule';
 import { AgentModuleRegistry } from '../agent-core/module/AgentModule';
 import { AgentTargetRegistry } from '../harness/AgentTargetRegistry';
 import { AgentImageAttachments } from '../harness/AgentHarnessTypes';
