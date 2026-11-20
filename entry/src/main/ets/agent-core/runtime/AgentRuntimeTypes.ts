@@ -1,7 +1,7 @@
 import { AgentScope } from './AgentScope';
-import { CancellationToken } from './CancellationToken';
 import { AgentPlugin, PluginHost } from './AgentPlugin';
-import { ModelPort, ModelResponse, ModelToolCall, ModelToolDefinition } from '../ports/AgentPorts';
+import { ModelPort, ModelToolCall, ModelToolDefinition } from '../ports/AgentPorts';
+import { AgentTool, AgentToolContext, AgentToolResult } from '../ports/ToolPort';
 import { CheckpointStore } from '../orchestration/CheckpointStore';
 import { ConcurrencyController } from '../orchestration/ConcurrencyController';
 import { RetryPolicy } from '../orchestration/RetryPolicy';
@@ -12,25 +12,9 @@ import { AgentSessionMessage, AgentSessionStore } from '../session/AgentSessionT
 
 export type RuntimeMessage = AgentSessionMessage;
 
-export interface RuntimeTool {
-  definition: ModelToolDefinition;
-  execute(callId: string, argumentsText: string, token: CancellationToken,
-    context?: RuntimeToolContext): Promise<RuntimeToolResult>;
-  setContext?(context: RuntimeToolContext): void;
-}
-
-export interface RuntimeToolContext {
-  filesDir: string;
-  sessionId: string;
-  userMessage: string;
-  imageDataUrls: string[];
-}
-
-export interface RuntimeToolResult {
-  content: string;
-  success: boolean;
-  terminal: boolean;
-}
+export type RuntimeTool = AgentTool;
+export type RuntimeToolContext = AgentToolContext;
+export type RuntimeToolResult = AgentToolResult;
 
 export type RuntimeSessionPort = AgentSessionStore;
 
