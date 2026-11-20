@@ -45,10 +45,12 @@ export default function localUnitTest() {
       let coordinator = new DataSyncOperationCoordinator();
       let first = coordinator.begin('mail');
       expect(first === 1).assertEqual(true);
+      expect(coordinator.currentKind()).assertEqual('mail');
       expect(coordinator.begin('calendar') === null).assertEqual(true);
       coordinator.end();
       let second = coordinator.begin('startup');
       expect(second === 2).assertEqual(true);
+      expect(coordinator.currentKind()).assertEqual('startup');
     });
 
     it('data sync progress projector maps and clamps ranges', 0, () => {
