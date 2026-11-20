@@ -156,7 +156,7 @@ import { MainChatStreamPersistenceService } from '../services/chat/MainChatStrea
 import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
 import { MainDataManagerService } from '../services/data/MainDataManagerService';
 import { MainSourceSyncService } from '../services/data/MainSourceSyncService';
-import { DataSyncOperationCoordinator } from '../services/data/DataSyncOperationCoordinator';
+import { DataSyncOperationCoordinator, DataSyncOperationKind } from '../services/data/DataSyncOperationCoordinator';
 import { DataSyncProgressProjector, DataSyncProgressSnapshot } from '../services/data/DataSyncProgressProjector';
 import { DataSyncOutcomePolicy } from '../services/data/DataSyncOutcomePolicy';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
@@ -265,7 +265,6 @@ import {
 const HOME_COMFORT_CHAT_SCENE_ID: number = 3;
 const SYNC_REMINDER_SUPPRESSED_KEY: string = 'syncReminderSuppressed';
 const SYNC_REMINDER_FIRST_OPENED_AT_KEY: string = 'syncReminderFirstOpenedAt';
-type MemoryOperationKind = 'manual' | 'collection' | 'startup' | 'startup-retry' | 'mail' | 'calendar';
 
 interface HdcHealthResponse {
   status: string;
@@ -485,7 +484,7 @@ struct Index {
   @State private mailSourceSyncReady: boolean = false;
   @State private sourceSyncPending: string = '';
   private sourceReadinessEpoch: number = 0;
-  @State private memoryOperationKind: MemoryOperationKind = 'manual';
+  @State private memoryOperationKind: DataSyncOperationKind = 'manual';
   private memoryOperationEpoch: number = 0;
   @State private startupSourceSyncRunning: boolean = false;
   @State private startupSourceCompleted: number = 0;
@@ -2329,7 +2328,7 @@ struct Index {
 
   // One owner and one lifecycle for every entry point. A new operation never
   // inherits another operation's title, failure state, counters or retry action.
-  private beginMemoryOperation(kind: MemoryOperationKind, title: string, message: string = ''): boolean {
+  private beginMemoryOperation(kind: DataSyncOperationKind, title: string, message: string = ''): boolean {
     let operationEpoch = this.dataSyncOperationCoordinator.begin();
     if (operationEpoch === null) { return false; }
     this.memoryOperationEpoch = operationEpoch;

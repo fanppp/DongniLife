@@ -1,3 +1,5 @@
+export type DataSyncOperationKind = 'manual' | 'collection' | 'startup' | 'startup-retry' | 'mail' | 'calendar';
+
 export class DataSyncOperationCoordinator {
   private busy: boolean = false;
   private epoch: number = 0;
