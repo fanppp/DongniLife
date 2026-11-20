@@ -38,4 +38,9 @@ export class MainDataManagerService {
   modelActivities(startedAt: number): ModelStreamActivity[] {
     return this.facade === null ? [] : this.facade.modelActivities(startedAt);
   }
+
+  queryIndexedEvents(options: QueryOptions): QueryResult {
+    if (this.facade === null) throw new Error('DataManager is not initialized.');
+    return this.facade.queryIndexedEvents(options);
+  }
 }

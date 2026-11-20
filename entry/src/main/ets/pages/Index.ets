@@ -3436,7 +3436,7 @@ struct Index {
       limit: HOME_TASK_SOURCE_EVENT_LIMIT
     };
     try {
-      return this.dataManagerFacade.queryIndexedEvents(options).events;
+      return this.mainDataManagerService.queryIndexedEvents(options).events;
     } catch (e) {
       AppLogger.warnCause('HomeSuggestion', 'load recent indexed events failed', e as Error);
       return [];
@@ -3464,7 +3464,7 @@ struct Index {
       limit: 0
     };
     try {
-      return this.dataManagerFacade.queryIndexedEvents(options).events;
+      return this.mainDataManagerService.queryIndexedEvents(options).events;
     } catch (e) {
       AppLogger.warnCause('HomeComfort', 'load recent chat events failed', e as Error);
       let error = new HomeComfortReadError();
