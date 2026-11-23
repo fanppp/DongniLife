@@ -16,6 +16,10 @@ import { CancellationToken } from '../main/ets/agent-core/runtime/CancellationTo
 import { HttpMcpProvider, parseMcpResponse } from '../main/ets/adapters/mcp/HttpMcpProvider';
 import { AgentSession } from '../main/ets/agent-core/session/AgentSession';
 import { AgentSessionMessage, AgentSessionStore } from '../main/ets/agent-core/session/AgentSessionTypes';
+import { AgentModuleRegistry } from '../main/ets/agent-core/module/AgentModule';
+import { MainAgentModule } from '../main/ets/agents/main/MainAgentModule';
+import { HealthAgentModule } from '../main/ets/agents/health/HealthAgentModule';
+import { TravelAgentModule } from '../main/ets/agents/travel/TravelAgentModule';
 
 class MemoryFiles implements FileStorePort {
   values: Map<string, string> = new Map<string, string>();
@@ -47,6 +51,20 @@ export default function agentCoreContractTest() {
       expect(scope.traceId).assertEqual('run-1');
       expect(scope.sessionNamespace).assertEqual('s-health');
       expect(scope.memoryNamespace).assertEqual('m-health');
+    });
+
+    it('registers main and extension agents through one module contract', 0, () => {
+      let registry = new AgentModuleRegistry();
+      let main = new MainAgentModule();
+      let health = new HealthAgentModule();
+      let travel = new TravelAgentModule();
+      registry.register(main);
+      registry.register(health);
+      registry.register(travel);
+      expect(registry.list().length).assertEqual(3);
+      expect(main.createUiDescriptor().routeName.length > 0).assertTrue();
+      expect(health.createUiDescriptor().entryType).assertEqual('AgentsPage');
+      expect(travel.createUiDescriptor().entryType).assertEqual('AgentsPage');
     });
 
     it('keeps ordered session entries and compaction boundaries', 0, async () => {
