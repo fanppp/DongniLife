@@ -86,6 +86,7 @@
 | 2026-11-23 | 工作树 | `VoiceHostPort` 拆分 Runtime/Conversation/Event 三类 nominal port，目标页面 ArkTS 检查无错误 |
 | 2026-11-23 | 工作树 | 新增 `AvatarConfigPort`，首页头像生成改走 port 读取配置，G06 继续推进 |
 | 2026-11-23 | 工作树 | 新增 `DataSyncConfigPort.fromConfigPort`，同步命令支持配置 port 装配 retry policy |
+| 2026-11-23 | 工作树 | `Index` 同步命令服务改为实际通过 `DataSyncConfigPort` 装配，完成配置 port 接线 |
 | 2026-11-23 | `devecocli check arkts entry/src/test/LocalUnit.test.ets` | 配置 port fake 契约测试通过 |
 | 2026-11-23 | `devecocli build --build-mode debug` | port 拆分后完整 debug HAP 构建成功 |
 | 2026-11-23 | 工作树 | 根据已落地的 VoiceHostPort、dispose、generation 证据，将 G01 从 BLOCKED 校正为 DOING，G02 从 TODO 校正为 DOING |

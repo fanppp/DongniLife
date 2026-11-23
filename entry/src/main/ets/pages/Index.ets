@@ -158,7 +158,8 @@ import { MainSourceSyncService } from '../services/data/MainSourceSyncService';
 import { DataSyncOperationKind } from '../services/data/DataSyncOperationCoordinator';
 import { DataSyncProgressProjector, DataSyncProgressSnapshot } from '../services/data/DataSyncProgressProjector';
 import { DataSyncOutcomePolicy } from '../services/data/DataSyncOutcomePolicy';
-import { DataSyncCommandService } from '../services/data/DataSyncCommandService';
+import { DataSyncCommandService, DataSyncConfigPort } from '../services/data/DataSyncCommandService';
+import { DataSyncRetryPolicy } from '../services/data/DataSyncRetryPolicy';
 import { DataSyncLifecycleCallbacks, DataSyncLifecycleService } from '../services/data/DataSyncLifecycleService';
 import { DataSyncStartupOutcomePolicy } from '../services/data/DataSyncStartupOutcomePolicy';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
@@ -488,7 +489,8 @@ struct Index {
   private readonly mainSourceSyncService: MainSourceSyncService = new MainSourceSyncService();
   private readonly dataSyncProgressProjector: DataSyncProgressProjector = new DataSyncProgressProjector();
   private readonly dataSyncOutcomePolicy: DataSyncOutcomePolicy = new DataSyncOutcomePolicy();
-  private readonly dataSyncCommandService: DataSyncCommandService = new DataSyncCommandService();
+  private readonly dataSyncCommandService: DataSyncCommandService = DataSyncCommandService.fromConfigPort(
+    new DataSyncConfigPort((): DataSyncRetryPolicy => new DataSyncRetryPolicy()));
   private readonly dataSyncLifecycleService: DataSyncLifecycleService = new DataSyncLifecycleService();
   private readonly dataSyncStartupOutcomePolicy: DataSyncStartupOutcomePolicy = new DataSyncStartupOutcomePolicy();
   private agentStorage: DataManagerStorage = new DataManagerStorage();
