@@ -46,7 +46,7 @@ export interface ChatVoiceOrchestratorHost {
   applyChatSessionViewState: (state: ChatSessionViewState) => void;
   ttsConfig: () => ChatVoiceTtsConfig;
   onSnapshot: (snapshot: VoiceSessionSnapshot) => void;
-  onOperationEvent?: (operationId: string, status: VoiceInteractionStatus) => void;
+  onOperationEvent?: (operationId: string, status: string) => void;
 }
 
 export function nextVoiceInputStartGeneration(currentGeneration: number): number {
