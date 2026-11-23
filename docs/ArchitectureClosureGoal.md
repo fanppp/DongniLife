@@ -86,6 +86,7 @@
 | 2026-11-23 | `devecocli run --device 127.0.0.1:5555` | AvatarConfigPort/DataSyncConfigPort 版本完整构建、安装、启动成功，`Smoke: PASS` |
 | 2026-11-23 | `devecocli run --device 127.0.0.1:5555` | active session 切换释放 voice owner 版本构建、安装、启动成功，`Smoke: PASS` |
 | 2026-11-23 | `devecocli build --build-mode debug` | VoiceSessionSnapshot operationId 版本完整 debug HAP 构建成功 |
+| 2026-11-23 | `devecocli build --build-mode debug` | 结构化 Voice.Operation Event port 版本完整 debug HAP 构建成功 |
 | 2026-11-23 | 工作树 | `MainVoiceService` 增加 owner acquire/release，首页使用 `main-index` owner，G01 生命周期进一步收口 |
 | 2026-11-23 | 工作树 | `VoiceHostPort` 拆分 Runtime/Conversation/Event 三类 nominal port，目标页面 ArkTS 检查无错误 |
 | 2026-11-23 | 工作树 | 新增 `AvatarConfigPort`，首页头像生成改走 port 读取配置，G06 继续推进 |
