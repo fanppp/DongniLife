@@ -13,6 +13,23 @@ export interface AppLogStructuredCause {
 
 export type AppLogCause = Error | AppLogStructuredCause | string;
 
+export interface OperationMetricsSink {
+  record: (operationId: string, status: string) => void;
+}
+
+export class InMemoryOperationMetrics implements OperationMetricsSink {
+  private counts: Map<string, number> = new Map<string, number>();
+  record(operationId: string, status: string): void {
+    let key = operationId + ':' + status;
+    this.counts.set(key, (this.counts.get(key) || 0) + 1);
+  }
+  count(operationId: string, status: string): number {
+    return this.counts.get(operationId + ':' + status) || 0;
+  }
+}
+
+const operationMetrics: InMemoryOperationMetrics = new InMemoryOperationMetrics();
+
 function normalizeModuleName(moduleName: string): string {
   let normalizedModule = moduleName.trim();
   if (normalizedModule.length === 0) {
@@ -135,9 +152,12 @@ export function appLogDebug(moduleName: string, message: string): void {
 
 export function appLogOperation(moduleName: string, operationId: string, status: string,
   traceId: string = operationId): void {
+  operationMetrics.record(operationId, status);
   AppLogger.info(moduleName, JSON.stringify({ operationId: operationId, traceId: traceId,
     spanId: operationId + ':span', status: status }));
 }
+
+export function appOperationMetrics(): InMemoryOperationMetrics { return operationMetrics; }
 
 export function appLogInfo(moduleName: string, message: string): void {
   AppLogger.info(moduleName, message);
