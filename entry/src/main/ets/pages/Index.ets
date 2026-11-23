@@ -218,7 +218,7 @@ import {
   avatarErrorMessage
 } from '../datamanager/avatar/AvatarTypes';
 import { dataManagerError, dataManagerInfo, dataManagerWarn } from '../datamanager/DataManagerLog';
-import { AppLogger } from '../utils/AppLogger';
+import { AppLogger, appLogOperation } from '../utils/AppLogger';
 import { DEBUG_ENABLED_STORAGE_KEY, DebugSettings } from '../utils/DebugSettings';
 import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
 import { AgentRunService } from '../services/agent/AgentRunService';
@@ -827,7 +827,7 @@ struct Index {
         (state: ChatSessionViewState) => { this.applyChatSessionViewState(state); }),
       new VoiceEventPort(() => { this.applyVoiceSnapshotFromOrchestrator(); },
         (operationId: string, status: string) => {
-          AppLogger.debug('Voice.Operation', 'operationId=' + operationId + ' status=' + status);
+          appLogOperation('Voice.Operation', operationId, status);
         }),
       new VoiceConfigPort(() => this.voiceTtsConfig())));
     if (acquired === null) throw new Error('Voice service is owned by another page.');
@@ -1621,7 +1621,7 @@ struct Index {
       if (service === null) throw new Error('数据管理服务未就绪');
       let avatar = await service.generateFromPort(mode, sourceImage, providerSourceImage,
         new AvatarConfigPort(() => config, (operationId: string, status: string) => {
-          AppLogger.debug('Avatar.Operation', 'operationId=' + operationId + ' status=' + status);
+          appLogOperation('Avatar.Operation', operationId, status);
         }));
       this.mergeHomeAvatarView(avatar);
       this.reloadDataManagerViewModels();

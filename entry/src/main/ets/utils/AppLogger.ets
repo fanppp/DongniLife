@@ -133,6 +133,12 @@ export function appLogDebug(moduleName: string, message: string): void {
   AppLogger.debug(moduleName, message);
 }
 
+export function appLogOperation(moduleName: string, operationId: string, status: string,
+  traceId: string = operationId): void {
+  AppLogger.info(moduleName, JSON.stringify({ operationId: operationId, traceId: traceId,
+    spanId: operationId + ':span', status: status }));
+}
+
 export function appLogInfo(moduleName: string, message: string): void {
   AppLogger.info(moduleName, message);
 }
