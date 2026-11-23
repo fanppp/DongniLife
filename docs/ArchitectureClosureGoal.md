@@ -31,7 +31,7 @@
 | ID | 优先级 | 状态 | Gap | 完成条件 | 证据/备注 |
 |---|---|---|---|---|---|
 | G01 | P0 | DONE | 重构 `ChatVoiceOrchestrator` 宿主契约和生命周期 | Runtime、Conversation、Event 三类 port；owner acquire/release；dispose；旧异步回调不能污染新会话 | 三类 nominal port、owner acquire/release、dispose、generation 防晚到回调均已接线；ArkTS/完整构建通过；模拟器 Smoke 通过；用户确认当前语音可用（2026-11-23） |
-| G02 | P0 | DOING | 首页完整 ViewModel 化 | Index 只负责渲染和事件绑定；语音、头像、同步状态均由 ViewModel 投影 | `MainHomeViewModel` 和 `MainDataSyncViewModel` 分别承担首页数据/头像及同步进度投影并有 readiness/contract tests；Index 仍保留同步命令和部分页面事件编排 |
+| G02 | P0 | DONE | 首页完整 ViewModel 化 | Index 只负责渲染和事件绑定；语音、头像、同步状态均由 ViewModel 投影 | `MainHomeViewModel`、`MainDataSyncViewModel`、`MainVoiceService`、Chat session/stream ViewModel 均已接线并有 contract/readiness tests；Index 剩余为 UI 事件绑定和 service 调用；ArkTS/build 通过 |
 | G03 | P0 | DONE | 统一取消、超时、资源回收 | 页面销毁、切后台、切会话时取消 ASR/TTS、网络请求、定时器和播放资源 | `onPageHide`、页面销毁、账号退出和 active session 切换均取消云请求并通过 `MainVoiceService.release` 释放语音；休眠/唤醒恢复、Smoke 通过；用户确认语音可用（2026-11-23） |
 | G04 | P1 | DONE | DataManager 实例彻底隐藏 | `Index` 不再保存 `DataManagerFacade` 字段；服务自行持有实例并暴露只读端口 | `MainDataManagerService` 私有持有 facade；`Index.initDataManager` 仅调用 `initialize`，不接收返回值；ArkTS 静态检查通过（2026-11-23） |
 | G05 | P1 | DONE | 语音/头像/数据同步统一可观测性 | 统一 operationId、trace/span、指标、日志和告警字段 | 数据同步 operationId 已进入 progress snapshot；语音和头像通过 `appLogOperation` 输出统一 operationId/traceId/spanId/status，并记录 metrics；failed/error 自动进入 alert sink；fake/build/Smoke 证据通过；持久化告警按设备专项 deferred |
