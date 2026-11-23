@@ -2865,6 +2865,11 @@ struct Index {
 
   onPageHide(): void {
     this.pageVisible = false;
+    this.cancelCurrentCloudChat();
+    if (this.chatVoiceOrchestrator !== null) {
+      this.mainVoiceService.dispose();
+      this.chatVoiceOrchestrator = null;
+    }
     this.stopMemoryProgressTimer();
     this.appliedPageBackgroundColor = '';
     this.appliedNavigationBarColor = '';
