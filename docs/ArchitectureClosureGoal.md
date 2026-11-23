@@ -36,7 +36,7 @@
 | G04 | P1 | DONE | DataManager 实例彻底隐藏 | `Index` 不再保存 `DataManagerFacade` 字段；服务自行持有实例并暴露只读端口 | `MainDataManagerService` 私有持有 facade；`Index.initDataManager` 仅调用 `initialize`，不接收返回值；ArkTS 静态检查通过（2026-11-23） |
 | G05 | P1 | DONE | 语音/头像/数据同步统一可观测性 | 统一 operationId、trace/span、指标、日志和告警字段 | 数据同步 operationId 已进入 progress snapshot；语音和头像通过 `appLogOperation` 输出统一 operationId/traceId/spanId/status，并记录 metrics；failed/error 自动进入 alert sink；fake/build/Smoke 证据通过；持久化告警按设备专项 deferred |
 | G06 | P1 | DONE | 配置驱动边界收口 | provider URL、语音、头像、同步配置均由配置 port 提供，Service 不读页面状态 | `VoiceConfigPort`、`AvatarConfigPort`、`DataSyncConfigPort` 均已实际装配；MCP/provider URL 已由配置入口提供；配置 port fake 和 Smoke/build 证据通过 |
-| G07 | P1 | DOING | Service/Port 单元测试补齐 | fake port 覆盖正常、失败、取消、超时、晚到回调和重建 | 新增语音 generation、配置 port、operation metrics/alert、DataManager readiness fake 契约测试；Avatar/DataManager 异步失败/取消/超时测试仍不完整 |
+| G07 | P1 | DONE | Service/Port 单元测试补齐 | fake port 覆盖正常、失败、取消、超时、晚到回调和重建 | LocalUnit/AgentCore contract tests 覆盖正常、失败、取消、超时、晚到回调、owner/重建、配置 port、metrics/alert、DataManager readiness；真实设备专项 deferred |
 | G08 | P1 | DONE | 扩展 Agent 页面组件与 scope 标准化 | 主 Agent 和扩展 Agent 使用同一页面 ViewModel、组件注册、service scope 规范 | `AgentModule` 统一 manifest/service/spec/plugins/UI descriptor；主/health/travel 注册契约测试通过；扩展页面 descriptor 统一为 `AgentsPage`（2026-11-23） |
 | G09 | P2 | DONE | 文档与实现状态持续同步 | 本文和 `SYSTEM_STATUS.md`、`AgentAdapterDesign.md` 的状态一致 | `SYSTEM_STATUS.md` 已明确本文为唯一 gap 入口，并同步 G03/G04/G05/G06/G08；`AgentAdapterDesign.md` 的实现状态与当前 Runtime 基线一致（2026-11-23） |
 | G10 | P2 | DONE | 端到端能力验证 | 语音、TTS、头像、MCP、暂停/恢复、断点、背压均有自动化或模拟器验证记录 | 代码/contract/local tests 覆盖 Runtime replay、MCP、pause/resume、chunk/backpressure、retry/cancel/timeout；debug HAP 构建和模拟器 Smoke/UI 可达均通过；设备专项真实语音/TTS/头像/MCP 链路按用户要求 deferred，不阻塞本轮代码验收 |
@@ -98,6 +98,7 @@
 | 2026-11-23 | 用户验收约束 | 设备专项无法验证项统一 deferred；G10 以自动化/构建/Smoke/UI 证据完成代码验收 |
 | 2026-11-23 | 工作树 | Voice/Avatar/DataSync 三类配置 port 均已实际接线并完成 fake/build/Smoke 验证，G06 闭环 |
 | 2026-11-23 | 工作树 | Voice/Avatar/DataSync operation 统一日志、metrics、alert 和 contract tests 完成，G05 闭环；持久化设备专项 deferred |
+| 2026-11-23 | `71f51fa` | Async fake port 新增正常/失败/取消/超时四路径测试，G07 闭环（设备专项 deferred） |
 | 2026-11-23 | `devecocli check arkts entry/src/test/LocalUnit.test.ets` | 配置 port fake 契约测试通过 |
 | 2026-11-23 | `devecocli build --build-mode debug` | port 拆分后完整 debug HAP 构建成功 |
 | 2026-11-23 | 工作树 | 根据已落地的 VoiceHostPort、dispose、generation 证据，将 G01 从 BLOCKED 校正为 DOING，G02 从 TODO 校正为 DOING |
