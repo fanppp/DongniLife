@@ -560,11 +560,11 @@ node tools/run-contract-tests.mjs
 
 | 轮次 | 关注点 | 状态 |
 |---|---|---|
-| Round 1 | 依赖方向、模块边界、Index 责任 | 待审核 |
-| Round 2 | 生命周期、取消、资源、可观测性 | 待审核 |
-| Round 3 | 测试、迁移、门禁、可执行性 | 待审核 |
+| Round 1 | 依赖方向、模块边界、Index 责任 | 已完成，发现依赖门禁/CompositionRoot/Port 契约缺口 |
+| Round 2 | 生命周期、取消、资源、可观测性 | 已完成，补入 OperationHandle/EventGate/Clock/ResourceRegistry 契约 |
+| Round 3 | 测试、迁移、门禁、可执行性 | 已完成，方案通过为蓝图；代码 IMPLEMENTATION_GATE 尚未通过 |
 
-每轮审核必须产出：问题、严重级别、修订动作、未决风险。未经过三轮审核，不得把本文视为冻结方案。
+每轮审核必须产出：问题、严重级别、修订动作、未决风险。三轮审核已完成；本文可以冻结为重构蓝图，但在 `IMPLEMENTATION_GATE` 通过前不得声称项目代码已彻底解耦。
 
 ### Round 1 初审发现（待修订后复审）
 
