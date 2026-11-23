@@ -153,7 +153,8 @@ export default function localUnitTest() {
     it('data sync progress projector maps and clamps ranges', 0, () => {
       let projector = new DataSyncProgressProjector();
       let progress: DataManagerProgress = { stage: 'mail', message: 'reading', percent: 80, current: 4, total: 5 };
-      let snapshot = projector.project(progress, 25, 50);
+      let snapshot = projector.project(progress, 25, 50, 'mail-7');
+      expect(snapshot.operationId).assertEqual('mail-7');
       expect(snapshot.percent === 65).assertEqual(true);
       expect(snapshot.current === 4 && snapshot.total === 5).assertEqual(true);
       expect(projector.project({ stage: '', message: '', percent: 200, current: 0, total: 0 }).percent === 100).assertEqual(true);
