@@ -7,6 +7,7 @@ import { DataSyncRetryPolicy } from '../main/ets/services/data/DataSyncRetryPoli
 import { appLogOperation, appOperationAlerts, appOperationMetrics } from '../main/ets/utils/AppLogger';
 import { MainDataManagerService } from '../main/ets/services/data/MainDataManagerService';
 import { MainHomeViewModel } from '../main/ets/services/home/MainHomeViewModel';
+import { MainDataSyncViewModel } from '../main/ets/services/home/MainDataSyncViewModel';
 import { ChatToolRegistry } from '../main/ets/utils/ChatToolRegistry';
 import { withTimeout } from '../main/ets/agent-core/orchestration/Timeout';
 import { DataSyncLifecycleService, DataSyncLifecycleCallbacks } from '../main/ets/services/data/DataSyncLifecycleService';
@@ -126,6 +127,14 @@ export default function localUnitTest() {
       let dataManager = new MainDataManagerService();
       let viewModel = new MainHomeViewModel(dataManager);
       expect(viewModel.load() === null).assertTrue();
+    });
+
+    it('data sync view model projects startup progress deterministically', 0, () => {
+      let viewModel = new MainDataSyncViewModel();
+      let projection = viewModel.startup({ source: 'mail', completed: 1, total: 2, finished: false }, '邮件');
+      expect(projection.percent).assertEqual(50);
+      expect(projection.message).assertEqual('正在准备邮件更新');
+      expect(projection.totalItems).assertEqual(0);
     });
 
     it('async fake port covers success failure cancellation and timeout', 0, async () => {
