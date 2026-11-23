@@ -165,6 +165,7 @@ import { DataSyncStartupOutcomePolicy } from '../services/data/DataSyncStartupOu
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { VoiceConfigPort, VoiceConversationPort, VoiceEventPort, VoiceHostPort, VoiceRuntimePort } from '../services/voice/VoiceHostPort';
 import { AvatarConfigPort, MainAvatarService } from '../services/avatar/MainAvatarService';
+import { MainHomeViewModel } from '../services/home/MainHomeViewModel';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
 import { ProfileShareSnapshotService, ProfileShareSnapshotInput } from '../services/share/ProfileShareSnapshotService';
 import { ProfileShareStreamService } from '../services/share/ProfileShareStreamService';
@@ -486,6 +487,7 @@ struct Index {
 
   private filesDir: string = '';
   private readonly mainDataManagerService: MainDataManagerService = new MainDataManagerService();
+  private readonly mainHomeViewModel: MainHomeViewModel = new MainHomeViewModel(this.mainDataManagerService);
   private readonly mainSourceSyncService: MainSourceSyncService = new MainSourceSyncService();
   private readonly dataSyncProgressProjector: DataSyncProgressProjector = new DataSyncProgressProjector();
   private readonly dataSyncOutcomePolicy: DataSyncOutcomePolicy = new DataSyncOutcomePolicy();
@@ -1926,15 +1928,15 @@ struct Index {
 
   private reloadDataManagerViewModels(): void {
     this.reloadCollectionSourceSyncReadiness();
-    if (!this.mainDataManagerService.isReady()) {
+    let projection = this.mainHomeViewModel.load();
+    if (projection === null) {
       dataManagerWarn('reloadDataManagerViewModels skipped: facade is null');
       return;
     }
-    let snapshot = this.mainDataManagerService.loadPresentationSnapshot();
-    this.homeProfile = snapshot.home;
-    this.collectionViews = snapshot.collections;
+    this.homeProfile = projection.home;
+    this.collectionViews = projection.collections;
     this.homeRecommendationViewDateKey = currentLocalDateKey();
-    this.avatarVersions = this.mainDataManagerService.listAvatarVersions();
+    this.avatarVersions = projection.avatarVersions;
     this.ensureCurrentAvatarForegroundCache();
     dataManagerInfo(`reloadDataManagerViewModels done: homeEvents=${this.homeProfile.totalEvents}, domains=${this.homeProfile.domains.map((item: HomeDomainViewModel) => item.domain + ':' + item.desc).join('|')}, collectionTabs=${this.collectionViews.length}`);
   }
