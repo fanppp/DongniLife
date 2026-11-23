@@ -102,3 +102,4 @@
 | 2026-11-23 | `devecocli check arkts entry/src/test/LocalUnit.test.ets` | 配置 port fake 契约测试通过 |
 | 2026-11-23 | `devecocli build --build-mode debug` | port 拆分后完整 debug HAP 构建成功 |
 | 2026-11-23 | 工作树 | 根据已落地的 VoiceHostPort、dispose、generation 证据，将 G01 从 BLOCKED 校正为 DOING，G02 从 TODO 校正为 DOING |
+| 2026-11-23 | `28c4f9b` / `762347f` / `8f03362` | Home/sync ViewModel projection 与 readiness/contract tests 完成；完整 debug build 通过，G02 闭环 |
