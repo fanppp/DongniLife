@@ -2910,7 +2910,8 @@ struct Index {
     this.stopMemoryProgressTimer();
     this.stopHomeRecommendationDateTimer();
     if (this.chatVoiceOrchestrator !== null) {
-      this.chatVoiceOrchestrator.shutdown();
+      this.mainVoiceService.dispose();
+      this.chatVoiceOrchestrator = null;
     }
     this.profileKnockShareInitToken++;
     this.profileKnockShareService.dispose();
@@ -2945,7 +2946,8 @@ struct Index {
     this.cancelCurrentCloudChat();
     this.cloudClient.cancelActiveRequests();
     if (this.chatVoiceOrchestrator !== null) {
-      this.chatVoiceOrchestrator.shutdown();
+      this.mainVoiceService.dispose();
+      this.chatVoiceOrchestrator = null;
     }
   }
 

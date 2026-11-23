@@ -32,7 +32,7 @@
 |---|---|---|---|---|---|
 | G01 | P0 | BLOCKED | 重构 `ChatVoiceOrchestrator` 宿主契约和生命周期 | Runtime、Conversation、Event 三类 port；owner acquire/release；dispose；旧异步回调不能污染新会话 | ArkTS 禁止 structural typing；已先落地 nominal `VoiceHostPort`，提交 `04d8911` |
 | G02 | P0 | TODO | 首页完整 ViewModel 化 | Index 只负责渲染和事件绑定；语音、头像、同步状态均由 ViewModel 投影 | 当前仍有页面级 host callback 和生命周期编排 |
-| G03 | P0 | TODO | 统一取消、超时、资源回收 | 页面销毁、切后台、切会话时取消 ASR/TTS、网络请求、定时器和播放资源 | 需补运行态测试 |
+| G03 | P0 | DOING | 统一取消、超时、资源回收 | 页面销毁、切后台、切会话时取消 ASR/TTS、网络请求、定时器和播放资源 | `MainVoiceService.dispose` 统一调用 orchestrator dispose；页面销毁和账号退出已接线；仍需补切后台/切会话运行态测试 |
 | G04 | P1 | DONE | DataManager 实例彻底隐藏 | `Index` 不再保存 `DataManagerFacade` 字段；服务自行持有实例并暴露只读端口 | `MainDataManagerService` 私有持有 facade；`Index.initDataManager` 仅调用 `initialize`，不接收返回值；ArkTS 静态检查通过（2026-11-23） |
 | G05 | P1 | TODO | 语音/头像/数据同步统一可观测性 | 统一 operationId、trace/span、指标、日志和告警字段 | 基础 RuntimeObservability 已有，业务关联尚未统一 |
 | G06 | P1 | TODO | 配置驱动边界收口 | provider URL、语音、头像、同步配置均由配置 port 提供，Service 不读页面状态 | MCP/provider URL 已支持，语音等仍部分由 UI callback 提供 |
@@ -65,3 +65,4 @@
 | 2026-11-23 | `1728e50` | 首页 Facade readiness 判断改由服务承接，G04 部分推进 |
 | 2026-11-23 | 工作树 | `MainDataManagerService.initialize` 改为无返回值，移除 `Index.dataManagerFacade` 字段，G04 闭环 |
 | 2026-11-23 | 工作树 | 修复首页/设置页 ArkUI 状态绑定写法，目标页面 ArkTS 检查无错误 |
+| 2026-11-23 | 工作树 | 增加 `ChatVoiceOrchestrator.dispose` 与 `MainVoiceService.dispose`，页面销毁/账号退出统一释放语音资源 |

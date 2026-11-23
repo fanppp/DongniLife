@@ -29,4 +29,11 @@ export class MainVoiceService {
         snapshot.activeMessageId : ''
     };
   }
+
+  dispose(): void {
+    if (this.orchestrator !== null) {
+      this.orchestrator.dispose();
+      this.orchestrator = null;
+    }
+  }
 }

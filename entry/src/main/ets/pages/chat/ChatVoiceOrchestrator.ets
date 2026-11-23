@@ -161,6 +161,11 @@ export class ChatVoiceOrchestrator {
     this.emitSnapshot();
   }
 
+  /** Releases every platform resource and invalidates callbacks from the previous owner. */
+  dispose(): void {
+    this.shutdown();
+  }
+
   private async ensureMicrophonePermission(): Promise<boolean> {
     try {
       let permissions: Permissions[] = ['ohos.permission.MICROPHONE'];
