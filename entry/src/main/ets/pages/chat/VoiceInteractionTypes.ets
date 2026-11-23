@@ -229,6 +229,7 @@ export class VoiceSessionController {
 
   snapshot(): VoiceSessionSnapshot {
     return {
+      operationId: this.state.operationId,
       status: this.state.status,
       turnId: this.state.turnId,
       partialTranscript: this.state.partialTranscript,
