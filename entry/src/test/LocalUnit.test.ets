@@ -6,6 +6,7 @@ import { DataSyncOutcomePolicy } from '../main/ets/services/data/DataSyncOutcome
 import { DataSyncRetryPolicy } from '../main/ets/services/data/DataSyncRetryPolicy';
 import { appLogOperation, appOperationAlerts, appOperationMetrics } from '../main/ets/utils/AppLogger';
 import { MainDataManagerService } from '../main/ets/services/data/MainDataManagerService';
+import { MainHomeViewModel } from '../main/ets/services/home/MainHomeViewModel';
 import { ChatToolRegistry } from '../main/ets/utils/ChatToolRegistry';
 import { withTimeout } from '../main/ets/agent-core/orchestration/Timeout';
 import { DataSyncLifecycleService, DataSyncLifecycleCallbacks } from '../main/ets/services/data/DataSyncLifecycleService';
@@ -119,6 +120,12 @@ export default function localUnitTest() {
       service.initialize('', new ChatToolRegistry());
       expect(service.isReady()).assertFalse();
       expect(service.hasDataToSync()).assertFalse();
+    });
+
+    it('home view model does not project an unready data manager', 0, () => {
+      let dataManager = new MainDataManagerService();
+      let viewModel = new MainHomeViewModel(dataManager);
+      expect(viewModel.load() === null).assertTrue();
     });
 
     it('async fake port covers success failure cancellation and timeout', 0, async () => {
