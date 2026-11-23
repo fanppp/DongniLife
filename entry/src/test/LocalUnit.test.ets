@@ -8,6 +8,7 @@ import { DataSyncLifecycleService, DataSyncLifecycleCallbacks } from '../main/et
 import { DataSyncCommandService } from '../main/ets/services/data/DataSyncCommandService';
 import { DataSyncStartupOutcomePolicy } from '../main/ets/services/data/DataSyncStartupOutcomePolicy';
 import { DataManagerProgress } from '../main/ets/datamanager/DataManagerTypes';
+import { nextVoiceInputStartGeneration, voiceInputStopGeneration, voiceInputStartCanProceed } from '../main/ets/pages/chat/ChatVoiceOrchestrator';
 
 export default function localUnitTest() {
   describe('localUnitTest', () => {
@@ -57,6 +58,17 @@ export default function localUnitTest() {
       let second = coordinator.begin('startup');
       expect(second === 2).assertEqual(true);
       expect(coordinator.currentKind()).assertEqual('startup');
+    });
+
+    it('voice generations reject late callbacks after stop and allow only the newest start', 0, () => {
+      let first = nextVoiceInputStartGeneration(0);
+      let second = nextVoiceInputStartGeneration(first);
+      expect(first).assertEqual(1);
+      expect(second).assertEqual(2);
+      let stopped = voiceInputStopGeneration(second, 0);
+      expect(voiceInputStartCanProceed(first, second, stopped)).assertFalse();
+      expect(voiceInputStartCanProceed(second, second, stopped)).assertFalse();
+      expect(voiceInputStartCanProceed(3, 3, stopped)).assertTrue();
     });
 
     it('data sync lifecycle initializes and cleans up through callbacks', 0, () => {
