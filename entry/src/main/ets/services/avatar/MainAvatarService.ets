@@ -33,7 +33,7 @@ export class MainAvatarService {
       return result;
     } catch (e) {
       config.onOperationEvent(operationId, 'failed');
-      throw e;
+      throw e as Error;
     }
   }
 }
