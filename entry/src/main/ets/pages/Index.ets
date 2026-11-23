@@ -163,7 +163,7 @@ import { DataSyncLifecycleCallbacks, DataSyncLifecycleService } from '../service
 import { DataSyncStartupOutcomePolicy } from '../services/data/DataSyncStartupOutcomePolicy';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { VoiceConfigPort, VoiceConversationPort, VoiceEventPort, VoiceHostPort, VoiceRuntimePort } from '../services/voice/VoiceHostPort';
-import { MainAvatarService } from '../services/avatar/MainAvatarService';
+import { AvatarConfigPort, MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
 import { ProfileShareSnapshotService, ProfileShareSnapshotInput } from '../services/share/ProfileShareSnapshotService';
 import { ProfileShareStreamService } from '../services/share/ProfileShareStreamService';
@@ -1609,7 +1609,8 @@ struct Index {
       let providerSourceImage = await this.avatarProviderSourceImage(mode, sourceImage);
       let service = this.avatarService();
       if (service === null) throw new Error('数据管理服务未就绪');
-      let avatar = await service.generate(mode, sourceImage, providerSourceImage, config);
+      let avatar = await service.generateFromPort(mode, sourceImage, providerSourceImage,
+        new AvatarConfigPort(() => config));
       this.mergeHomeAvatarView(avatar);
       this.reloadDataManagerViewModels();
       showToastSafely('数字分身已生成', 1500);
