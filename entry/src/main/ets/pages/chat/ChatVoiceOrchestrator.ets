@@ -46,6 +46,7 @@ export interface ChatVoiceOrchestratorHost {
   applyChatSessionViewState: (state: ChatSessionViewState) => void;
   ttsConfig: () => ChatVoiceTtsConfig;
   onSnapshot: (snapshot: VoiceSessionSnapshot) => void;
+  onOperationEvent?: (operationId: string, status: VoiceInteractionStatus) => void;
 }
 
 export function nextVoiceInputStartGeneration(currentGeneration: number): number {
@@ -91,7 +92,11 @@ export class ChatVoiceOrchestrator {
   }
 
   private emitSnapshot(): void {
-    this.host.onSnapshot(this.voiceController.snapshot());
+    let snapshot = this.voiceController.snapshot();
+    this.host.onSnapshot(snapshot);
+    if (this.host.onOperationEvent !== undefined && snapshot.operationId.length > 0) {
+      this.host.onOperationEvent(snapshot.operationId, snapshot.status);
+    }
   }
 
   private failVoiceInteraction(message: string): void {

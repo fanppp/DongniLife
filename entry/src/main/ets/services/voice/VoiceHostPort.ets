@@ -33,7 +33,11 @@ export class VoiceConversationPort {
 
 export class VoiceEventPort {
   readonly onSnapshot: (snapshot: VoiceSessionSnapshot) => void;
-  constructor(onSnapshot: (snapshot: VoiceSessionSnapshot) => void) { this.onSnapshot = onSnapshot; }
+  readonly onOperationEvent: (operationId: string, status: string) => void;
+  constructor(onSnapshot: (snapshot: VoiceSessionSnapshot) => void,
+    onOperationEvent: (operationId: string, status: string) => void = () => {}) {
+    this.onSnapshot = onSnapshot; this.onOperationEvent = onOperationEvent;
+  }
 }
 
 export class VoiceConfigPort {
@@ -53,7 +57,7 @@ export class VoiceHostPort {
       setInputDraftForTarget: conversation.setInputDraftForTarget,
       currentChatSessionViewState: conversation.currentChatSessionViewState,
       applyChatSessionViewState: conversation.applyChatSessionViewState,
-      ttsConfig: runtime.ttsConfig, onSnapshot: events.onSnapshot
+      ttsConfig: runtime.ttsConfig, onSnapshot: events.onSnapshot, onOperationEvent: events.onOperationEvent
     };
     this.config = config;
   }

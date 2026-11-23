@@ -825,7 +825,10 @@ struct Index {
       },
         () => this.currentChatSessionViewState(),
         (state: ChatSessionViewState) => { this.applyChatSessionViewState(state); }),
-      new VoiceEventPort(() => { this.applyVoiceSnapshotFromOrchestrator(); }),
+      new VoiceEventPort(() => { this.applyVoiceSnapshotFromOrchestrator(); },
+        (operationId: string, status: string) => {
+          AppLogger.debug('Voice.Operation', 'operationId=' + operationId + ' status=' + status);
+        }),
       new VoiceConfigPort(() => this.voiceTtsConfig())));
     if (acquired === null) throw new Error('Voice service is owned by another page.');
     this.chatVoiceOrchestrator = acquired;
