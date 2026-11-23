@@ -6,6 +6,7 @@ export interface VoiceViewSnapshot { status: VoiceInteractionStatus; transcript:
 
 export class MainVoiceService {
   private orchestrator: ChatVoiceOrchestrator | null = null;
+  private ownerId: string = '';
 
   getOrCreate(host: ChatVoiceOrchestratorHost): ChatVoiceOrchestrator {
     if (this.orchestrator === null) this.orchestrator = new ChatVoiceOrchestrator(host);
@@ -15,6 +16,19 @@ export class MainVoiceService {
     let contract = port.contract;
     contract.ttsConfig = port.config.readTtsConfig;
     return this.getOrCreate(contract);
+  }
+
+  acquire(ownerId: string, port: VoiceHostPort): ChatVoiceOrchestrator | null {
+    if (ownerId.trim().length === 0) return null;
+    if (this.ownerId.length > 0 && this.ownerId !== ownerId) return null;
+    this.ownerId = ownerId;
+    return this.getOrCreateFromPort(port);
+  }
+
+  release(ownerId: string): boolean {
+    if (this.ownerId !== ownerId) return false;
+    this.dispose();
+    return true;
   }
 
   current(): ChatVoiceOrchestrator | null { return this.orchestrator; }
@@ -37,5 +51,6 @@ export class MainVoiceService {
       this.orchestrator.dispose();
       this.orchestrator = null;
     }
+    this.ownerId = '';
   }
 }

@@ -264,6 +264,7 @@ import {
 const HOME_COMFORT_CHAT_SCENE_ID: number = 3;
 const SYNC_REMINDER_SUPPRESSED_KEY: string = 'syncReminderSuppressed';
 const SYNC_REMINDER_FIRST_OPENED_AT_KEY: string = 'syncReminderFirstOpenedAt';
+const MAIN_VOICE_OWNER_ID: string = 'main-index';
 
 interface HdcHealthResponse {
   status: string;
@@ -796,7 +797,7 @@ struct Index {
   }
 
   private voiceOrchestrator(): ChatVoiceOrchestrator {
-    this.chatVoiceOrchestrator = this.mainVoiceService.getOrCreateFromPort(new VoiceHostPort({
+    let acquired = this.mainVoiceService.acquire(MAIN_VOICE_OWNER_ID, new VoiceHostPort({
       filesDir: () => this.filesDir,
       abilityContext: () => this.getUIContext().getHostContext() as common.UIAbilityContext,
       activeSessionId: () => this.activeChatSessionId,
@@ -817,7 +818,9 @@ struct Index {
       ttsConfig: () => this.voiceTtsConfig(),
       onSnapshot: () => { this.applyVoiceSnapshotFromOrchestrator(); }
     }, new VoiceConfigPort(() => this.voiceTtsConfig())));
-    return this.chatVoiceOrchestrator;
+    if (acquired === null) throw new Error('Voice service is owned by another page.');
+    this.chatVoiceOrchestrator = acquired;
+    return acquired;
   }
 
   private async toggleVoiceInput(): Promise<void> {
@@ -2867,7 +2870,7 @@ struct Index {
     this.pageVisible = false;
     this.cancelCurrentCloudChat();
     if (this.chatVoiceOrchestrator !== null) {
-      this.mainVoiceService.dispose();
+      this.mainVoiceService.release(MAIN_VOICE_OWNER_ID);
       this.chatVoiceOrchestrator = null;
     }
     this.stopMemoryProgressTimer();
@@ -2915,7 +2918,7 @@ struct Index {
     this.stopMemoryProgressTimer();
     this.stopHomeRecommendationDateTimer();
     if (this.chatVoiceOrchestrator !== null) {
-      this.mainVoiceService.dispose();
+      this.mainVoiceService.release(MAIN_VOICE_OWNER_ID);
       this.chatVoiceOrchestrator = null;
     }
     this.profileKnockShareInitToken++;
@@ -2951,7 +2954,7 @@ struct Index {
     this.cancelCurrentCloudChat();
     this.cloudClient.cancelActiveRequests();
     if (this.chatVoiceOrchestrator !== null) {
-      this.mainVoiceService.dispose();
+      this.mainVoiceService.release(MAIN_VOICE_OWNER_ID);
       this.chatVoiceOrchestrator = null;
     }
   }
