@@ -166,6 +166,7 @@ import { MainVoiceService } from '../services/voice/MainVoiceService';
 import { VoiceConfigPort, VoiceConversationPort, VoiceEventPort, VoiceHostPort, VoiceRuntimePort } from '../services/voice/VoiceHostPort';
 import { AvatarConfigPort, MainAvatarService } from '../services/avatar/MainAvatarService';
 import { MainHomeViewModel } from '../services/home/MainHomeViewModel';
+import { MainDataSyncViewModel } from '../services/home/MainDataSyncViewModel';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
 import { ProfileShareSnapshotService, ProfileShareSnapshotInput } from '../services/share/ProfileShareSnapshotService';
 import { ProfileShareStreamService } from '../services/share/ProfileShareStreamService';
@@ -488,6 +489,7 @@ struct Index {
   private filesDir: string = '';
   private readonly mainDataManagerService: MainDataManagerService = new MainDataManagerService();
   private readonly mainHomeViewModel: MainHomeViewModel = new MainHomeViewModel(this.mainDataManagerService);
+  private readonly mainDataSyncViewModel: MainDataSyncViewModel = new MainDataSyncViewModel();
   private readonly mainSourceSyncService: MainSourceSyncService = new MainSourceSyncService();
   private readonly dataSyncProgressProjector: DataSyncProgressProjector = new DataSyncProgressProjector();
   private readonly dataSyncOutcomePolicy: DataSyncOutcomePolicy = new DataSyncOutcomePolicy();
@@ -2813,12 +2815,14 @@ struct Index {
   }
 
   private updateStartupSourceProgress(value: StartupSyncProgress): void {
-    this.startupSourceCompleted = value.completed; this.startupSourceTotal = value.total;
+    let sourceName = value.source === 'mail' ? '邮件' : value.source === 'calendar' ? '日历' : '新增聊天';
+    let projection = this.mainDataSyncViewModel.startup(value, sourceName);
+    this.startupSourceCompleted = projection.completed; this.startupSourceTotal = projection.total;
     this.startupSourceInnerPercent = 0;
-    this.dataManagerProgressPercent = 100 * value.completed / Math.max(1, value.total);
+    this.dataManagerProgressPercent = projection.percent;
     if (!value.finished) {
-      this.dataManagerProgressCurrent = 0; this.dataManagerProgressTotal = 0;
-      this.dataManagerProgressMessage = '正在准备' + (value.source === 'mail' ? '邮件' : value.source === 'calendar' ? '日历' : '新增聊天') + '更新';
+      this.dataManagerProgressCurrent = projection.current; this.dataManagerProgressTotal = projection.totalItems;
+      this.dataManagerProgressMessage = projection.message;
     }
   }
 
