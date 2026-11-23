@@ -9,6 +9,9 @@ import { DataSyncCommandService } from '../main/ets/services/data/DataSyncComman
 import { DataSyncStartupOutcomePolicy } from '../main/ets/services/data/DataSyncStartupOutcomePolicy';
 import { DataManagerProgress } from '../main/ets/datamanager/DataManagerTypes';
 import { nextVoiceInputStartGeneration, voiceInputStopGeneration, voiceInputStartCanProceed } from '../main/ets/pages/chat/ChatVoiceOrchestrator';
+import { AvatarConfigPort } from '../main/ets/services/avatar/MainAvatarService';
+import { AvatarProviderConfig } from '../main/ets/datamanager/avatar/AvatarTypes';
+import { DataSyncConfigPort } from '../main/ets/services/data/DataSyncCommandService';
 
 export default function localUnitTest() {
   describe('localUnitTest', () => {
@@ -69,6 +72,20 @@ export default function localUnitTest() {
       expect(voiceInputStartCanProceed(first, second, stopped)).assertFalse();
       expect(voiceInputStartCanProceed(second, second, stopped)).assertFalse();
       expect(voiceInputStartCanProceed(3, 3, stopped)).assertTrue();
+    });
+
+    it('configuration ports are replaceable fake boundaries', 0, () => {
+      let retryPolicy = new DataSyncRetryPolicy();
+      let syncPort = new DataSyncConfigPort((): DataSyncRetryPolicy => retryPolicy);
+      expect(syncPort.readRetryPolicy()).assertEqual(retryPolicy);
+      let avatarConfig: AvatarProviderConfig = {
+        imageBaseUrl: 'https://example.invalid', apiKey: 'fake', textToImageModel: 'model',
+        imageToImageModel: 'model', size: '1024x1024', responseFormat: 'url',
+        outputFormat: 'png', sequentialImageGeneration: 'disabled', stream: false, watermark: false,
+        timeoutMs: 1000
+      };
+      let avatarPort = new AvatarConfigPort(() => avatarConfig);
+      expect(avatarPort.read().imageBaseUrl).assertEqual('https://example.invalid');
     });
 
     it('data sync lifecycle initializes and cleans up through callbacks', 0, () => {
