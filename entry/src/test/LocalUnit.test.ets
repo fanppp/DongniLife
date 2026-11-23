@@ -50,8 +50,10 @@ export default function localUnitTest() {
       let first = coordinator.begin('mail');
       expect(first === 1).assertEqual(true);
       expect(coordinator.currentKind()).assertEqual('mail');
+      expect(coordinator.currentOperationId()).assertEqual('mail-1');
       expect(coordinator.begin('calendar') === null).assertEqual(true);
       coordinator.end();
+      expect(coordinator.currentOperationId()).assertEqual('');
       let second = coordinator.begin('startup');
       expect(second === 2).assertEqual(true);
       expect(coordinator.currentKind()).assertEqual('startup');
