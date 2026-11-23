@@ -162,7 +162,7 @@ import { DataSyncCommandService } from '../services/data/DataSyncCommandService'
 import { DataSyncLifecycleCallbacks, DataSyncLifecycleService } from '../services/data/DataSyncLifecycleService';
 import { DataSyncStartupOutcomePolicy } from '../services/data/DataSyncStartupOutcomePolicy';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
-import { VoiceHostPort } from '../services/voice/VoiceHostPort';
+import { VoiceConfigPort, VoiceHostPort } from '../services/voice/VoiceHostPort';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
 import { ProfileShareSnapshotService, ProfileShareSnapshotInput } from '../services/share/ProfileShareSnapshotService';
@@ -816,7 +816,7 @@ struct Index {
       applyChatSessionViewState: (state: ChatSessionViewState) => { this.applyChatSessionViewState(state); },
       ttsConfig: () => this.voiceTtsConfig(),
       onSnapshot: () => { this.applyVoiceSnapshotFromOrchestrator(); }
-    }));
+    }, new VoiceConfigPort(() => this.voiceTtsConfig())));
     return this.chatVoiceOrchestrator;
   }
 

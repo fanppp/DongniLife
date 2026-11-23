@@ -207,7 +207,11 @@
 - `docs/PRODUCT_REQUIREMENTS_V1.md` 的六支柱中：桌面卡片（第4章）未开工、
   **位置采集已开工（P3 定位服务，独立开关+权限）**、剪切板采集未开工、分享链路已通且推荐联动 P2/P3 已补。
 
-## 四、Git 近况（本轮工作）
+## 四、架构收口同步（2026-11-23）
+
+架构缺口统一以 [`ArchitectureClosureGoal.md`](ArchitectureClosureGoal.md) 为跟踪入口。当前已闭环 G04；G03、G05、G06 正在推进，语音资源释放、数据同步 operationId 和 TTS 配置 port 已接入并有 ArkTS 检查证据。其余 gap 仍需按该表的完成条件和运行证据验收，本文不重复维护独立状态。
+
+## 五、Git 近况（本轮工作）
 
 ```
 11b608f 子Agent路由与聊天（主聊天路由指引+图片透传+智能体页聊天）

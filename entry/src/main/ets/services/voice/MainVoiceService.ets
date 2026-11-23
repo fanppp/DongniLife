@@ -1,6 +1,6 @@
 import { ChatVoiceOrchestrator, ChatVoiceOrchestratorHost } from '../../pages/chat/ChatVoiceOrchestrator';
 import { VoiceInteractionStatus, VoiceSessionSnapshot } from '../../pages/chat/VoiceInteractionTypes';
-import { VoiceHostPort } from './VoiceHostPort';
+import { VoiceConfigPort, VoiceHostPort } from './VoiceHostPort';
 
 export interface VoiceViewSnapshot { status: VoiceInteractionStatus; transcript: string; activeMessageId: string; }
 
@@ -12,7 +12,9 @@ export class MainVoiceService {
     return this.orchestrator;
   }
   getOrCreateFromPort(port: VoiceHostPort): ChatVoiceOrchestrator {
-    return this.getOrCreate(port.contract);
+    let contract = port.contract;
+    contract.ttsConfig = port.config.readTtsConfig;
+    return this.getOrCreate(contract);
   }
 
   current(): ChatVoiceOrchestrator | null { return this.orchestrator; }
