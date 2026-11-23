@@ -162,7 +162,7 @@ import { DataSyncCommandService } from '../services/data/DataSyncCommandService'
 import { DataSyncLifecycleCallbacks, DataSyncLifecycleService } from '../services/data/DataSyncLifecycleService';
 import { DataSyncStartupOutcomePolicy } from '../services/data/DataSyncStartupOutcomePolicy';
 import { MainVoiceService } from '../services/voice/MainVoiceService';
-import { VoiceConfigPort, VoiceHostPort } from '../services/voice/VoiceHostPort';
+import { VoiceConfigPort, VoiceConversationPort, VoiceEventPort, VoiceHostPort, VoiceRuntimePort } from '../services/voice/VoiceHostPort';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
 import { ProfileShareSnapshotService, ProfileShareSnapshotInput } from '../services/share/ProfileShareSnapshotService';
@@ -797,27 +797,29 @@ struct Index {
   }
 
   private voiceOrchestrator(): ChatVoiceOrchestrator {
-    let acquired = this.mainVoiceService.acquire(MAIN_VOICE_OWNER_ID, new VoiceHostPort({
-      filesDir: () => this.filesDir,
-      abilityContext: () => this.getUIContext().getHostContext() as common.UIAbilityContext,
-      activeSessionId: () => this.activeChatSessionId,
-      isBusy: () => this.cloudThinking,
-      activeInputDraftTarget: () => {
+    let acquired = this.mainVoiceService.acquire(MAIN_VOICE_OWNER_ID, new VoiceHostPort(
+      new VoiceRuntimePort(
+        () => this.filesDir,
+        () => this.getUIContext().getHostContext() as common.UIAbilityContext,
+        () => this.activeChatSessionId,
+        () => this.cloudThinking,
+        () => this.voiceTtsConfig()),
+      new VoiceConversationPort(
+        () => {
         return {
           id: CHAT_MODE_CLOUD_AGENT,
           text: this.cloudUserInput
         };
       },
-      setInputDraftForTarget: (targetId: string, text: string) => {
+        (targetId: string, text: string) => {
         if (targetId === CHAT_MODE_CLOUD_AGENT) {
           this.cloudUserInput = text;
         }
       },
-      currentChatSessionViewState: () => this.currentChatSessionViewState(),
-      applyChatSessionViewState: (state: ChatSessionViewState) => { this.applyChatSessionViewState(state); },
-      ttsConfig: () => this.voiceTtsConfig(),
-      onSnapshot: () => { this.applyVoiceSnapshotFromOrchestrator(); }
-    }, new VoiceConfigPort(() => this.voiceTtsConfig())));
+        () => this.currentChatSessionViewState(),
+        (state: ChatSessionViewState) => { this.applyChatSessionViewState(state); }),
+      new VoiceEventPort(() => { this.applyVoiceSnapshotFromOrchestrator(); }),
+      new VoiceConfigPort(() => this.voiceTtsConfig())));
     if (acquired === null) throw new Error('Voice service is owned by another page.');
     this.chatVoiceOrchestrator = acquired;
     return acquired;
