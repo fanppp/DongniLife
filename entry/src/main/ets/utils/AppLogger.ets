@@ -17,6 +17,16 @@ export interface OperationMetricsSink {
   record: (operationId: string, status: string) => void;
 }
 
+export interface OperationAlertSink {
+  alert: (operationId: string, status: string) => void;
+}
+
+export class InMemoryOperationAlerts implements OperationAlertSink {
+  private values: string[] = [];
+  alert(operationId: string, status: string): void { this.values.push(operationId + ':' + status); }
+  list(): string[] { return this.values.slice(); }
+}
+
 export class InMemoryOperationMetrics implements OperationMetricsSink {
   private counts: Map<string, number> = new Map<string, number>();
   record(operationId: string, status: string): void {
@@ -29,6 +39,7 @@ export class InMemoryOperationMetrics implements OperationMetricsSink {
 }
 
 const operationMetrics: InMemoryOperationMetrics = new InMemoryOperationMetrics();
+const operationAlerts: InMemoryOperationAlerts = new InMemoryOperationAlerts();
 
 function normalizeModuleName(moduleName: string): string {
   let normalizedModule = moduleName.trim();
@@ -153,11 +164,13 @@ export function appLogDebug(moduleName: string, message: string): void {
 export function appLogOperation(moduleName: string, operationId: string, status: string,
   traceId: string = operationId): void {
   operationMetrics.record(operationId, status);
+  if (status === 'failed' || status === 'error') operationAlerts.alert(operationId, status);
   AppLogger.info(moduleName, JSON.stringify({ operationId: operationId, traceId: traceId,
     spanId: operationId + ':span', status: status }));
 }
 
 export function appOperationMetrics(): InMemoryOperationMetrics { return operationMetrics; }
+export function appOperationAlerts(): InMemoryOperationAlerts { return operationAlerts; }
 
 export function appLogInfo(moduleName: string, message: string): void {
   AppLogger.info(moduleName, message);
