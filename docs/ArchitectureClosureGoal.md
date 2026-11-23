@@ -34,7 +34,7 @@
 | G02 | P0 | DOING | 首页完整 ViewModel 化 | Index 只负责渲染和事件绑定；语音、头像、同步状态均由 ViewModel 投影 | `MainVoiceService`、`MainDataManagerService`、数据同步服务和 Chat ViewModel 已接线；Index 仍保留部分页面编排回调 |
 | G03 | P0 | DOING | 统一取消、超时、资源回收 | 页面销毁、切后台、切会话时取消 ASR/TTS、网络请求、定时器和播放资源 | `onPageHide`、页面销毁、账号退出和 active session 切换均通过 `MainVoiceService.release` 释放语音；仍需补设备切会话运行态记录 |
 | G04 | P1 | DONE | DataManager 实例彻底隐藏 | `Index` 不再保存 `DataManagerFacade` 字段；服务自行持有实例并暴露只读端口 | `MainDataManagerService` 私有持有 facade；`Index.initDataManager` 仅调用 `initialize`，不接收返回值；ArkTS 静态检查通过（2026-11-23） |
-| G05 | P1 | DOING | 语音/头像/数据同步统一可观测性 | 统一 operationId、trace/span、指标、日志和告警字段 | 数据同步 coordinator 生成的 operationId 已进入 progress snapshot；语音/头像关联字段和统一 sink 仍待接线 |
+| G05 | P1 | DOING | 语音/头像/数据同步统一可观测性 | 统一 operationId、trace/span、指标、日志和告警字段 | 数据同步 operationId 已进入 progress snapshot；语音快照现在携带 turn operationId；统一 trace/span sink 和头像关联仍待接线 |
 | G06 | P1 | DOING | 配置驱动边界收口 | provider URL、语音、头像、同步配置均由配置 port 提供，Service 不读页面状态 | 已有 `VoiceConfigPort`、`AvatarConfigPort`；新增 `DataSyncConfigPort` 支持从配置 port 装配 retry policy；页面同步状态/配置整体仍待统一 |
 | G07 | P1 | DOING | Service/Port 单元测试补齐 | fake port 覆盖正常、失败、取消、超时、晚到回调和重建 | 新增语音 generation 及 Voice/Avatar/DataSync 配置 port fake 契约测试；Avatar/DataManager 异步失败/取消/超时测试仍不完整 |
 | G08 | P1 | DONE | 扩展 Agent 页面组件与 scope 标准化 | 主 Agent 和扩展 Agent 使用同一页面 ViewModel、组件注册、service scope 规范 | `AgentModule` 统一 manifest/service/spec/plugins/UI descriptor；主/health/travel 注册契约测试通过；扩展页面 descriptor 统一为 `AgentsPage`（2026-11-23） |

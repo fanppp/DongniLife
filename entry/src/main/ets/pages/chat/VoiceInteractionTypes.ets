@@ -6,6 +6,7 @@ export type ChatVoiceMetadataStatus = 'none' | 'transcribed' | 'synthesizing' | 
 export type TtsVoiceRuntimeStatus = 'synthesizing' | 'ready' | 'playing' | 'paused';
 
 export interface VoiceSessionSnapshot {
+  operationId: string;
   status: VoiceInteractionStatus;
   turnId: string;
   partialTranscript: string;
@@ -28,6 +29,7 @@ export interface ChatVoiceMetadata {
 
 export function createEmptyVoiceSessionSnapshot(): VoiceSessionSnapshot {
   return {
+    operationId: '',
     status: 'idle',
     turnId: '',
     partialTranscript: '',
@@ -242,6 +244,7 @@ export class VoiceSessionController {
 
   beginListening(turnId: string): VoiceSessionSnapshot {
     this.state = {
+      operationId: turnId,
       status: 'listening',
       turnId: turnId,
       partialTranscript: '',
