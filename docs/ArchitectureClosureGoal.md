@@ -38,8 +38,8 @@
 | G06 | P1 | DOING | 配置驱动边界收口 | provider URL、语音、头像、同步配置均由配置 port 提供，Service 不读页面状态 | 新增 nominal `VoiceConfigPort`，`MainVoiceService` 从配置 port 读取 TTS；头像/同步配置仍待统一 |
 | G07 | P1 | DOING | Service/Port 单元测试补齐 | fake port 覆盖正常、失败、取消、超时、晚到回调和重建 | 新增语音 generation 契约测试，覆盖停止后的晚到回调和最新启动；Voice/Avatar/DataManager fake service 测试仍不完整 |
 | G08 | P1 | DONE | 扩展 Agent 页面组件与 scope 标准化 | 主 Agent 和扩展 Agent 使用同一页面 ViewModel、组件注册、service scope 规范 | `AgentModule` 统一 manifest/service/spec/plugins/UI descriptor；主/health/travel 注册契约测试通过；扩展页面 descriptor 统一为 `AgentsPage`（2026-11-23） |
-| G09 | P2 | TODO | 文档与实现状态持续同步 | 本文和 `SYSTEM_STATUS.md`、`AgentAdapterDesign.md` 的状态一致 | 本文作为 gap 唯一跟踪入口 |
-| G10 | P2 | TODO | 端到端能力验证 | 语音、TTS、头像、MCP、暂停/恢复、断点、背压均有模拟器验证记录 | 当前只有构建、启动 Smoke 和局部契约测试 |
+| G09 | P2 | DONE | 文档与实现状态持续同步 | 本文和 `SYSTEM_STATUS.md`、`AgentAdapterDesign.md` 的状态一致 | `SYSTEM_STATUS.md` 已明确本文为唯一 gap 入口，并同步 G03/G04/G05/G06/G08；`AgentAdapterDesign.md` 的实现状态与当前 Runtime 基线一致（2026-11-23） |
+| G10 | P2 | DOING | 端到端能力验证 | 语音、TTS、头像、MCP、暂停/恢复、断点、背压均有模拟器验证记录 | debug HAP 构建成功，已有模拟器 Smoke 和局部 contract tests；完整语音/TTS/头像/MCP 真实链路记录仍待执行 |
 
 ## 执行顺序
 
@@ -70,3 +70,4 @@
 | 2026-11-23 | 工作树 | 增加 `VoiceConfigPort` 并由 `MainVoiceService` 装配 TTS 配置，G06 部分推进；三类语音端口 ArkTS 检查无错误 |
 | 2026-11-23 | 工作树 | 增加语音 generation 单元契约测试，覆盖停止/重建竞态；`LocalUnit.test.ets` ArkTS 检查无错误 |
 | 2026-11-23 | 工作树 | 增加主 Agent、health、travel 统一 `AgentModule` 注册和 UI descriptor contract test，G08 闭环 |
+| 2026-11-23 | `devecocli build --build-mode debug` | 完整 debug HAP 构建成功；G10 获得构建证据但仍缺完整模拟器能力清单 |

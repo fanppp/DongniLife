@@ -609,7 +609,10 @@ P4：删除旧执行器；个人记忆已统一为 `PersonalMemoryAgentService`�
 
 P5：补齐 replay、checkpoint、retry、限流、migration、CI contract tests，全部验收标准通过后才移除兼容层。
 
-### 9.7 当前实现状态（2026-11-19）
+### 9.7 当前实现状态（2026-11-23）
+
+架构收口的逐项状态以 `docs/ArchitectureClosureGoal.md` 为唯一跟踪入口；
+`SYSTEM_STATUS.md` 只保留基线和验证摘要，避免三份文档出现相互矛盾的 gap 状态。
 
 已完成：TS Runtime/Loop/Context/PluginHost、不可变 AgentScope、Memory/MCP/Checkpoint/Retry/Concurrency 端口、模型 timeout 与 CircuitBreaker、可隔离的多事件 sink、主 Agent 与 health/travel 扩展 Agent 的 Runtime 接入、旧 LegacyRunner/LegacyLoop/AgentTarget 执行器删除，以及 `devecocli build --build-mode debug` 构建验证。
 
