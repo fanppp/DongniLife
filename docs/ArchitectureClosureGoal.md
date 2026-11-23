@@ -39,7 +39,7 @@
 | G07 | P1 | DOING | Service/Port 单元测试补齐 | fake port 覆盖正常、失败、取消、超时、晚到回调和重建 | 新增语音 generation 契约测试，覆盖停止后的晚到回调和最新启动；Voice/Avatar/DataManager fake service 测试仍不完整 |
 | G08 | P1 | DONE | 扩展 Agent 页面组件与 scope 标准化 | 主 Agent 和扩展 Agent 使用同一页面 ViewModel、组件注册、service scope 规范 | `AgentModule` 统一 manifest/service/spec/plugins/UI descriptor；主/health/travel 注册契约测试通过；扩展页面 descriptor 统一为 `AgentsPage`（2026-11-23） |
 | G09 | P2 | DONE | 文档与实现状态持续同步 | 本文和 `SYSTEM_STATUS.md`、`AgentAdapterDesign.md` 的状态一致 | `SYSTEM_STATUS.md` 已明确本文为唯一 gap 入口，并同步 G03/G04/G05/G06/G08；`AgentAdapterDesign.md` 的实现状态与当前 Runtime 基线一致（2026-11-23） |
-| G10 | P2 | DOING | 端到端能力验证 | 语音、TTS、头像、MCP、暂停/恢复、断点、背压均有模拟器验证记录 | 模拟器安装启动 `Smoke: PASS`；UI layout 实证首页、聊天页（已有消息/深度思考/发送控件）、智能体页（健康助手/旅游助手）、我的页设置入口可达；完整语音/TTS/头像/MCP/暂停恢复链路记录仍待执行 |
+| G10 | P2 | DOING | 端到端能力验证 | 语音、TTS、头像、MCP、暂停/恢复、断点、背压均有模拟器验证记录 | 模拟器安装启动 `Smoke: PASS`；UI layout 实证首页、聊天页（已有消息/深度思考/发送控件）、智能体页（健康助手/旅游助手）、我的页及云端模型配置页可达；完整语音/TTS/头像/MCP/暂停恢复链路记录仍待执行 |
 
 ## 执行顺序
 
@@ -77,4 +77,5 @@
 | 2026-11-23 | `devecocli device unlock` + `devecocli run --device 127.0.0.1:5555 --skip-build` | 解锁后安装启动成功，`Smoke: PASS` |
 | 2026-11-23 | `devecocli ui layout/click` | 模拟器实证首页→聊天页→智能体页可达，聊天页显示已有对话、深度思考和发送控件；智能体页显示健康助手与旅游助手 |
 | 2026-11-23 | `devecocli ui click/layout` | 模拟器实证聊天页→我的页可达；我的页显示模型与智能体、个人与隐私、数据采集、存储与关于设置入口 |
+| 2026-11-23 | `devecocli ui click/layout/scrolltoend` | 模拟器实证云端模型配置页可达，Planner/Decider 服务、模型、API Key 和测试入口可见 |
 | 2026-11-23 | 工作树 | 根据已落地的 VoiceHostPort、dispose、generation 证据，将 G01 从 BLOCKED 校正为 DOING，G02 从 TODO 校正为 DOING |
