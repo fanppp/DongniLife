@@ -30,8 +30,8 @@
 
 | ID | 优先级 | 状态 | Gap | 完成条件 | 证据/备注 |
 |---|---|---|---|---|---|
-| G01 | P0 | BLOCKED | 重构 `ChatVoiceOrchestrator` 宿主契约和生命周期 | Runtime、Conversation、Event 三类 port；owner acquire/release；dispose；旧异步回调不能污染新会话 | ArkTS 禁止 structural typing；已先落地 nominal `VoiceHostPort`，提交 `04d8911` |
-| G02 | P0 | TODO | 首页完整 ViewModel 化 | Index 只负责渲染和事件绑定；语音、头像、同步状态均由 ViewModel 投影 | 当前仍有页面级 host callback 和生命周期编排 |
+| G01 | P0 | DOING | 重构 `ChatVoiceOrchestrator` 宿主契约和生命周期 | Runtime、Conversation、Event 三类 port；owner acquire/release；dispose；旧异步回调不能污染新会话 | 已落地 nominal `VoiceHostPort`/`VoiceConfigPort`、dispose、generation 防晚到回调；三类独立 port 与 owner acquire/release 尚待完成 |
+| G02 | P0 | DOING | 首页完整 ViewModel 化 | Index 只负责渲染和事件绑定；语音、头像、同步状态均由 ViewModel 投影 | `MainVoiceService`、`MainDataManagerService`、数据同步服务和 Chat ViewModel 已接线；Index 仍保留部分页面编排回调 |
 | G03 | P0 | DOING | 统一取消、超时、资源回收 | 页面销毁、切后台、切会话时取消 ASR/TTS、网络请求、定时器和播放资源 | `onPageHide`、页面销毁和账号退出均取消云请求并通过 `MainVoiceService.dispose` 释放语音；仍需补设备切后台/切会话运行态记录 |
 | G04 | P1 | DONE | DataManager 实例彻底隐藏 | `Index` 不再保存 `DataManagerFacade` 字段；服务自行持有实例并暴露只读端口 | `MainDataManagerService` 私有持有 facade；`Index.initDataManager` 仅调用 `initialize`，不接收返回值；ArkTS 静态检查通过（2026-11-23） |
 | G05 | P1 | DOING | 语音/头像/数据同步统一可观测性 | 统一 operationId、trace/span、指标、日志和告警字段 | 数据同步 coordinator 已生成并暴露稳定 operationId；语音/头像关联字段和统一 sink 仍待接线 |
@@ -72,3 +72,4 @@
 | 2026-11-23 | 工作树 | 增加主 Agent、health、travel 统一 `AgentModule` 注册和 UI descriptor contract test，G08 闭环 |
 | 2026-11-23 | `devecocli build --build-mode debug` | 完整 debug HAP 构建成功；G10 获得构建证据但仍缺完整模拟器能力清单 |
 | 2026-11-23 | 工作树 | `Index.onPageHide` 接入云请求取消和语音 dispose，G03 生命周期覆盖扩大 |
+| 2026-11-23 | 工作树 | 根据已落地的 VoiceHostPort、dispose、generation 证据，将 G01 从 BLOCKED 校正为 DOING，G02 从 TODO 校正为 DOING |
