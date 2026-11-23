@@ -2292,7 +2292,8 @@ struct Index {
   }
 
   private updateDataManagerProgress(progress: DataManagerProgress): void {
-    let snapshot = this.dataSyncProgressProjector.project(progress);
+    let snapshot = this.dataSyncProgressProjector.project(progress, 0, 100,
+      this.dataSyncLifecycleService.currentOperationId());
     this.applyDataSyncProgress(snapshot);
   }
 
@@ -2815,7 +2816,8 @@ struct Index {
   }
 
   private updateStartupWorkProgress(value: DataManagerProgress, start: number = 0, span: number = 100): void {
-    let snapshot = this.dataSyncProgressProjector.project(value, start, span);
+    let snapshot = this.dataSyncProgressProjector.project(value, start, span,
+      this.dataSyncLifecycleService.currentOperationId());
     this.dataManagerProgressStage = snapshot.stage;
     this.dataManagerProgressMessage = this.memoryOperationKind !== 'startup' || this.startupSourceSyncEnabled ?
       snapshot.message : '已关闭自动更新，当前项完成后停止。';

@@ -31,4 +31,5 @@ export class DataSyncLifecycleService {
   }
 
   currentKind(): DataSyncOperationKind { return this.coordinator.currentKind(); }
+  currentOperationId(): string { return this.coordinator.currentOperationId(); }
 }
