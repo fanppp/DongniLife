@@ -629,6 +629,11 @@ struct Index {
   }
 
   private applyChatSessionViewState(state: ChatSessionViewState): void {
+    if (this.activeChatSessionId.length > 0 && this.activeChatSessionId !== state.activeSessionId &&
+      this.chatVoiceOrchestrator !== null) {
+      this.mainVoiceService.release(MAIN_VOICE_OWNER_ID);
+      this.chatVoiceOrchestrator = null;
+    }
     this.chatSessions = state.sessions;
     this.activeChatSessionId = state.activeSessionId;
     this.activeChatMessages = state.activeMessages;
