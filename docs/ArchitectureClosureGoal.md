@@ -1,0 +1,64 @@
+# 架构收口 Goal
+
+> 这是持续维护的未完成项清单。每完成一个 gap，必须同步更新状态、证据和提交号。
+> 最后更新：2026-11-23
+
+## 目标
+
+完成 UI、ViewModel、Service、Orchestrator、Adapter、Provider 的职责隔离，满足：
+
+- 单一职责、高内聚、低耦合、可复用、可维护、可扩展
+- 可测试、可观测、配置驱动、状态隔离
+- 可控编排：重试、断点、分片、暂停、背压、启停
+- 容错、取消、超时、资源回收、故障隔离
+- 适配器中立、协议兼容、可回放、可快照、可复现
+
+## 当前已验证基线
+
+- 旧 `harness`、`SubAgent`、`subagent` 源码入口已清理。
+- Agent adapter、MCP provider、Session、Observability、retry/chunk/backpressure 已存在并接线。
+- `Index.ets` 已不再直接调用 `DataManagerFacade` 方法，也不再直接做 Facade 空值判断。
+- DataManager、数据同步、画像分享、头像、语音状态投影已抽出服务。
+- `devecocli build --build-mode debug` 通过。
+- ArkTS contract/local tests 通过。
+- 模拟器 `127.0.0.1:5555` 安装启动 `Smoke: PASS`。
+
+## 未完成 Gap
+
+状态值：`TODO` 未开始，`DOING` 进行中，`BLOCKED` 有明确技术阻塞，`DONE` 已完成且有证据。
+
+| ID | 优先级 | 状态 | Gap | 完成条件 | 证据/备注 |
+|---|---|---|---|---|---|
+| G01 | P0 | BLOCKED | 重构 `ChatVoiceOrchestrator` 宿主契约和生命周期 | Runtime、Conversation、Event 三类 port；owner acquire/release；dispose；旧异步回调不能污染新会话 | ArkTS 禁止 structural typing；已先落地 nominal `VoiceHostPort`，提交 `04d8911` |
+| G02 | P0 | TODO | 首页完整 ViewModel 化 | Index 只负责渲染和事件绑定；语音、头像、同步状态均由 ViewModel 投影 | 当前仍有页面级 host callback 和生命周期编排 |
+| G03 | P0 | TODO | 统一取消、超时、资源回收 | 页面销毁、切后台、切会话时取消 ASR/TTS、网络请求、定时器和播放资源 | 需补运行态测试 |
+| G04 | P1 | TODO | DataManager 实例彻底隐藏 | `Index` 不再保存 `DataManagerFacade` 字段；服务自行持有实例并暴露只读端口 | 当前仅保留初始化返回值字段 |
+| G05 | P1 | TODO | 语音/头像/数据同步统一可观测性 | 统一 operationId、trace/span、指标、日志和告警字段 | 基础 RuntimeObservability 已有，业务关联尚未统一 |
+| G06 | P1 | TODO | 配置驱动边界收口 | provider URL、语音、头像、同步配置均由配置 port 提供，Service 不读页面状态 | MCP/provider URL 已支持，语音等仍部分由 UI callback 提供 |
+| G07 | P1 | TODO | Service/Port 单元测试补齐 | fake port 覆盖正常、失败、取消、超时、晚到回调和重建 | 同步策略/生命周期已有测试；Voice/Avatar/DataManager 尚不完整 |
+| G08 | P1 | TODO | 扩展 Agent 页面组件与 scope 标准化 | 主 Agent 和扩展 Agent 使用同一页面 ViewModel、组件注册、service scope 规范 | AgentModule 已统一，页面扩展协议未完整定义 |
+| G09 | P2 | TODO | 文档与实现状态持续同步 | 本文和 `SYSTEM_STATUS.md`、`AgentAdapterDesign.md` 的状态一致 | 本文作为 gap 唯一跟踪入口 |
+| G10 | P2 | TODO | 端到端能力验证 | 语音、TTS、头像、MCP、暂停/恢复、断点、背压均有模拟器验证记录 | 当前只有构建、启动 Smoke 和局部契约测试 |
+
+## 执行顺序
+
+1. G01：先完成语音 port 和生命周期，否则首页 ViewModel 无稳定边界。
+2. G02/G03：完成首页 ViewModel 与取消/回收。
+3. G04/G05/G06：隐藏底层实例，统一配置和可观测性。
+4. G07：补齐 fake port 和异步竞态测试。
+5. G08/G09/G10：扩展页面规范、文档同步和端到端验收。
+
+## 更新规则
+
+- 每次提交只处理一个或一组明确 gap，并在本表更新状态和提交号。
+- 构建通过不等于 gap 完成；必须同时满足完成条件和对应测试/运行证据。
+- `ask_sub_agent` 是兼容协议字段，不作为旧入口清理项删除。
+- 若 ArkTS 约束导致方案调整，记录在对应 Gap 的证据栏，不删除 gap。
+
+## 变更记录
+
+| 日期 | 提交 | 变化 |
+|---|---|---|
+| 2026-11-23 | `04d8911` | 语音接入 nominal `VoiceHostPort`，G01 仍未完成 |
+| 2026-11-23 | `dd25a4a` | 语音 snapshot 投影下沉，G01/G02 部分推进 |
+| 2026-11-23 | `1728e50` | 首页 Facade readiness 判断改由服务承接，G04 部分推进 |
