@@ -1,6 +1,11 @@
 import { DataSyncOperationKind } from './DataSyncOperationCoordinator';
 import { DataSyncRetryPlan, DataSyncRetryPolicy } from './DataSyncRetryPolicy';
 
+export class DataSyncConfigPort {
+  readonly readRetryPolicy: () => DataSyncRetryPolicy;
+  constructor(readRetryPolicy: () => DataSyncRetryPolicy) { this.readRetryPolicy = readRetryPolicy; }
+}
+
 export interface DataSyncCommandHandlers {
   refresh: (plan: DataSyncRetryPlan) => Promise<void>;
   mail: () => Promise<void>;
@@ -13,6 +18,10 @@ export class DataSyncCommandService {
   private readonly policy: DataSyncRetryPolicy;
   constructor(policy?: DataSyncRetryPolicy) {
     this.policy = policy === undefined ? new DataSyncRetryPolicy() : policy;
+  }
+
+  static fromConfigPort(config: DataSyncConfigPort): DataSyncCommandService {
+    return new DataSyncCommandService(config.readRetryPolicy());
   }
 
   async retry(kind: DataSyncOperationKind, handlers: DataSyncCommandHandlers): Promise<void> {
