@@ -78,6 +78,7 @@
 | 2026-11-23 | `devecocli ui layout/click` | 模拟器实证首页→聊天页→智能体页可达，聊天页显示已有对话、深度思考和发送控件；智能体页显示健康助手与旅游助手 |
 | 2026-11-23 | `devecocli ui click/layout` | 模拟器实证聊天页→我的页可达；我的页显示模型与智能体、个人与隐私、数据采集、存储与关于设置入口 |
 | 2026-11-23 | `devecocli ui click/layout/scrolltoend` | 模拟器实证云端模型配置页可达，Planner/Decider 服务、模型、API Key 和测试入口可见 |
+| 2026-11-23 | `devecocli ui layout` | 模拟器首页数字分身入口打开，显示照片参考、历史记录/生成依据和“生成数字分身”控件；未调用外部头像 API |
 | 2026-11-23 | `devecocli ui layout` | 聊天页 layout 显示消息区域内独立可点击语音控制节点；未执行真实录音/TTS，避免将无音频配置状态误判为成功 |
 | 2026-11-23 | `devecocli device sleep/wake/unlock` + `devecocli ui layout` | 模拟器休眠/唤醒并解锁后，应用恢复到 `MobiAgent`，聊天与我的 tab 仍可达；作为 G03 生命周期恢复证据 |
 | 2026-11-23 | 工作树 | `applyChatSessionViewState` 检测 active session 变化并释放 voice owner，补齐切会话资源回收接线 |
