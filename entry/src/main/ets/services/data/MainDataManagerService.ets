@@ -10,8 +10,8 @@ import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
 export class MainDataManagerService {
   private facade: DataManagerFacade | null = null;
 
-  initialize(filesDir: string, registry: ChatToolRegistry): DataManagerFacade | null {
-    if (filesDir.length === 0) return null;
+  initialize(filesDir: string, registry: ChatToolRegistry): void {
+    if (filesDir.length === 0) return;
     this.facade = new DataManagerFacade(filesDir);
     this.facade.ensureReady();
     registry.registerTool(createQueryEventsTool(
@@ -21,7 +21,6 @@ export class MainDataManagerService {
         return this.facade.queryIndexedEvents(options);
       }
     ));
-    return this.facade;
   }
 
   isReady(): boolean { return this.facade !== null; }

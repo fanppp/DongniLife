@@ -131,8 +131,7 @@ import {
 } from '../utils/CloudModelClient';
 import {
   createEmptyCollectionViewModels,
-  createEmptyHomeProfileViewModel,
-  DataManagerFacade
+  createEmptyHomeProfileViewModel
 } from '../datamanager/DataManagerFacade';
 import {
   CollectionViewModel,
@@ -484,7 +483,6 @@ struct Index {
   @State avatarVersions: AvatarVersionViewModel[] = [];
 
   private filesDir: string = '';
-  private dataManagerFacade: DataManagerFacade | null = null;
   private readonly mainDataManagerService: MainDataManagerService = new MainDataManagerService();
   private readonly mainSourceSyncService: MainSourceSyncService = new MainSourceSyncService();
   private readonly dataSyncProgressProjector: DataSyncProgressProjector = new DataSyncProgressProjector();
@@ -1628,7 +1626,7 @@ struct Index {
       return;
     }
     dataManagerInfo('initDataManager start: filesDir=' + this.filesDir);
-    this.dataManagerFacade = this.mainDataManagerService.initialize(this.filesDir, this.chatToolRegistry);
+    this.mainDataManagerService.initialize(this.filesDir, this.chatToolRegistry);
     this.reloadDataManagerViewModels();
     dataManagerInfo('initDataManager done');
   }
