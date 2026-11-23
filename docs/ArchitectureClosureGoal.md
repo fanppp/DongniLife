@@ -79,6 +79,7 @@
 | 2026-11-23 | `devecocli ui click/layout` | 模拟器实证聊天页→我的页可达；我的页显示模型与智能体、个人与隐私、数据采集、存储与关于设置入口 |
 | 2026-11-23 | `devecocli ui click/layout/scrolltoend` | 模拟器实证云端模型配置页可达，Planner/Decider 服务、模型、API Key 和测试入口可见 |
 | 2026-11-23 | `devecocli ui layout` | 聊天页 layout 显示消息区域内独立可点击语音控制节点；未执行真实录音/TTS，避免将无音频配置状态误判为成功 |
+| 2026-11-23 | `devecocli device sleep/wake/unlock` + `devecocli ui layout` | 模拟器休眠/唤醒并解锁后，应用恢复到 `MobiAgent`，聊天与我的 tab 仍可达；作为 G03 生命周期恢复证据 |
 | 2026-11-23 | `devecocli run --device 127.0.0.1:5555` | 最新三类 voice port 拆分版本重新构建、安装、启动成功，`Smoke: PASS` |
 | 2026-11-23 | 工作树 | `MainVoiceService` 增加 owner acquire/release，首页使用 `main-index` owner，G01 生命周期进一步收口 |
 | 2026-11-23 | 工作树 | `VoiceHostPort` 拆分 Runtime/Conversation/Event 三类 nominal port，目标页面 ArkTS 检查无错误 |
