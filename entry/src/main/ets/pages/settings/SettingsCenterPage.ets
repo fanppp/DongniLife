@@ -596,7 +596,7 @@ export struct SettingsCenterPage {
   @Builder SettingsSectionList() {
     Column() {
       this.UserProfileEntryCard()
-      HuaweiAccountCard({ sessionActive: $huaweiAccountSessionActive })
+      HuaweiAccountCard({ sessionActive: this.huaweiAccountSessionActive })
       this.DebugSwitch()
       Text('设置与服务')
         .fontSize(14)

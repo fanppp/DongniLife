@@ -3892,7 +3892,7 @@ struct Index {
     TabContent() {
       ChatPage({
         navigationBottomInset: this.mainTabBottomInset(),
-        chatMode: $chatMode,
+        chatMode: this.chatMode,
         cloudUserInput: $cloudUserInput,
         chatDeepThinkingEnabled: $chatDeepThinkingEnabled,
         cloudOutput: this.cloudOutput,
@@ -3979,7 +3979,7 @@ struct Index {
         autoConfirm: $autoConfirm,
         cloudAutoConfirm: $cloudAutoConfirm,
         selectedSectionId: $settingsSectionId,
-        scrollTarget: $settingsScrollTarget,
+        scrollTarget: this.settingsScrollTarget,
         cloudOutput: $cloudOutput,
         onTestCloudPlanner: async () => { await this.testCloudPlanner(); }
       })
@@ -3997,7 +3997,7 @@ struct Index {
         })
       } else {
         FloatingMainTabs({
-          selectedIndex: $currentTab,
+          selectedIndex: this.currentTab,
           floating: this.floatingMainTabsEnabled,
           pageBackgroundColor: this.currentPageBackgroundColor(),
           contentBuilder: () => { this.MainTabContents(); }

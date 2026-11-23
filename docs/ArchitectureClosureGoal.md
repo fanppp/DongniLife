@@ -19,7 +19,8 @@
 - Agent adapter、MCP provider、Session、Observability、retry/chunk/backpressure 已存在并接线。
 - `Index.ets` 已不再直接调用 `DataManagerFacade` 方法，也不再直接做 Facade 空值判断。
 - DataManager、数据同步、画像分享、头像、语音状态投影已抽出服务。
-- `devecocli build --build-mode debug` 通过。
+- `devecocli build --build-mode debug` 通过（最近一次完整构建基线）。
+- `devecocli check arkts entry/src/main/ets/pages/Index.ets entry/src/main/ets/pages/settings/SettingsCenterPage.ets` 通过，无错误（2026-11-23）。
 - ArkTS contract/local tests 通过。
 - 模拟器 `127.0.0.1:5555` 安装启动 `Smoke: PASS`。
 
@@ -63,3 +64,4 @@
 | 2026-11-23 | `dd25a4a` | 语音 snapshot 投影下沉，G01/G02 部分推进 |
 | 2026-11-23 | `1728e50` | 首页 Facade readiness 判断改由服务承接，G04 部分推进 |
 | 2026-11-23 | 工作树 | `MainDataManagerService.initialize` 改为无返回值，移除 `Index.dataManagerFacade` 字段，G04 闭环 |
+| 2026-11-23 | 工作树 | 修复首页/设置页 ArkUI 状态绑定写法，目标页面 ArkTS 检查无错误 |
