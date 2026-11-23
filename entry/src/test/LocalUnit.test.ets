@@ -7,6 +7,7 @@ import { DataSyncRetryPolicy } from '../main/ets/services/data/DataSyncRetryPoli
 import { appLogOperation, appOperationAlerts, appOperationMetrics } from '../main/ets/utils/AppLogger';
 import { MainDataManagerService } from '../main/ets/services/data/MainDataManagerService';
 import { ChatToolRegistry } from '../main/ets/utils/ChatToolRegistry';
+import { withTimeout } from '../main/ets/agent-core/orchestration/Timeout';
 import { DataSyncLifecycleService, DataSyncLifecycleCallbacks } from '../main/ets/services/data/DataSyncLifecycleService';
 import { DataSyncCommandService } from '../main/ets/services/data/DataSyncCommandService';
 import { DataSyncStartupOutcomePolicy } from '../main/ets/services/data/DataSyncStartupOutcomePolicy';
@@ -15,6 +16,19 @@ import { nextVoiceInputStartGeneration, voiceInputStopGeneration, voiceInputStar
 import { AvatarConfigPort } from '../main/ets/services/avatar/MainAvatarService';
 import { AvatarProviderConfig } from '../main/ets/datamanager/avatar/AvatarTypes';
 import { DataSyncConfigPort } from '../main/ets/services/data/DataSyncCommandService';
+
+class AsyncFakePort {
+  cancelled: boolean = false;
+  async execute(mode: string): Promise<string> {
+    if (mode === 'timeout') {
+      return await new Promise<string>((_resolve): void => {});
+    }
+    if (this.cancelled || mode === 'cancel') throw new Error('cancelled');
+    if (mode === 'failure') throw new Error('failure');
+    return 'ok';
+  }
+  cancel(): void { this.cancelled = true; }
+}
 
 export default function localUnitTest() {
   describe('localUnitTest', () => {
@@ -105,6 +119,22 @@ export default function localUnitTest() {
       service.initialize('', new ChatToolRegistry());
       expect(service.isReady()).assertFalse();
       expect(service.hasDataToSync()).assertFalse();
+    });
+
+    it('async fake port covers success failure cancellation and timeout', 0, async () => {
+      let port = new AsyncFakePort();
+      expect(await port.execute('success')).assertEqual('ok');
+      let failed = false;
+      try { await port.execute('failure'); } catch (_error) { failed = true; }
+      expect(failed).assertTrue();
+      port.cancel();
+      let cancelled = false;
+      try { await port.execute('cancel'); } catch (_error) { cancelled = true; }
+      expect(cancelled).assertTrue();
+      let timedOut = false;
+      try { await withTimeout((): Promise<string> => port.execute('timeout'), 1, 'fake timeout'); }
+      catch (_error) { timedOut = true; }
+      expect(timedOut).assertTrue();
     });
 
     it('data sync lifecycle initializes and cleans up through callbacks', 0, () => {
