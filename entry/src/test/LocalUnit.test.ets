@@ -4,6 +4,7 @@ import { DataSyncOperationCoordinator } from '../main/ets/services/data/DataSync
 import { DataSyncProgressProjector } from '../main/ets/services/data/DataSyncProgressProjector';
 import { DataSyncOutcomePolicy } from '../main/ets/services/data/DataSyncOutcomePolicy';
 import { DataSyncRetryPolicy } from '../main/ets/services/data/DataSyncRetryPolicy';
+import { appLogOperation, appOperationAlerts, appOperationMetrics } from '../main/ets/utils/AppLogger';
 import { DataSyncLifecycleService, DataSyncLifecycleCallbacks } from '../main/ets/services/data/DataSyncLifecycleService';
 import { DataSyncCommandService } from '../main/ets/services/data/DataSyncCommandService';
 import { DataSyncStartupOutcomePolicy } from '../main/ets/services/data/DataSyncStartupOutcomePolicy';
@@ -86,6 +87,15 @@ export default function localUnitTest() {
       };
       let avatarPort = new AvatarConfigPort(() => avatarConfig);
       expect(avatarPort.read().imageBaseUrl).assertEqual('https://example.invalid');
+    });
+
+    it('operation logging records metrics and failure alerts', 0, () => {
+      let operationId = 'test-operation-metrics';
+      appLogOperation('Test.Operation', operationId, 'completed');
+      appLogOperation('Test.Operation', operationId, 'failed');
+      expect(appOperationMetrics().count(operationId, 'completed')).assertEqual(1);
+      expect(appOperationMetrics().count(operationId, 'failed')).assertEqual(1);
+      expect(appOperationAlerts().list().indexOf(operationId + ':failed') >= 0).assertTrue();
     });
 
     it('data sync lifecycle initializes and cleans up through callbacks', 0, () => {
