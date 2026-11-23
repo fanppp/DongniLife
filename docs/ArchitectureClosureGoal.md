@@ -36,7 +36,7 @@
 | G04 | P1 | DONE | DataManager 实例彻底隐藏 | `Index` 不再保存 `DataManagerFacade` 字段；服务自行持有实例并暴露只读端口 | `MainDataManagerService` 私有持有 facade；`Index.initDataManager` 仅调用 `initialize`，不接收返回值；ArkTS 静态检查通过（2026-11-23） |
 | G05 | P1 | DOING | 语音/头像/数据同步统一可观测性 | 统一 operationId、trace/span、指标、日志和告警字段 | 数据同步 coordinator 已生成并暴露稳定 operationId；语音/头像关联字段和统一 sink 仍待接线 |
 | G06 | P1 | DOING | 配置驱动边界收口 | provider URL、语音、头像、同步配置均由配置 port 提供，Service 不读页面状态 | 已有 `VoiceConfigPort`、`AvatarConfigPort`；新增 `DataSyncConfigPort` 支持从配置 port 装配 retry policy；页面同步状态/配置整体仍待统一 |
-| G07 | P1 | DOING | Service/Port 单元测试补齐 | fake port 覆盖正常、失败、取消、超时、晚到回调和重建 | 新增语音 generation 契约测试，覆盖停止后的晚到回调和最新启动；Voice/Avatar/DataManager fake service 测试仍不完整 |
+| G07 | P1 | DOING | Service/Port 单元测试补齐 | fake port 覆盖正常、失败、取消、超时、晚到回调和重建 | 新增语音 generation 及 Voice/Avatar/DataSync 配置 port fake 契约测试；Avatar/DataManager 异步失败/取消/超时测试仍不完整 |
 | G08 | P1 | DONE | 扩展 Agent 页面组件与 scope 标准化 | 主 Agent 和扩展 Agent 使用同一页面 ViewModel、组件注册、service scope 规范 | `AgentModule` 统一 manifest/service/spec/plugins/UI descriptor；主/health/travel 注册契约测试通过；扩展页面 descriptor 统一为 `AgentsPage`（2026-11-23） |
 | G09 | P2 | DONE | 文档与实现状态持续同步 | 本文和 `SYSTEM_STATUS.md`、`AgentAdapterDesign.md` 的状态一致 | `SYSTEM_STATUS.md` 已明确本文为唯一 gap 入口，并同步 G03/G04/G05/G06/G08；`AgentAdapterDesign.md` 的实现状态与当前 Runtime 基线一致（2026-11-23） |
 | G10 | P2 | DOING | 端到端能力验证 | 语音、TTS、头像、MCP、暂停/恢复、断点、背压均有模拟器验证记录 | 模拟器安装启动 `Smoke: PASS`；UI layout 实证首页、聊天页（已有消息/深度思考/发送控件）、智能体页（健康助手/旅游助手）、我的页及云端模型配置页可达；完整语音/TTS/头像/MCP/暂停恢复链路记录仍待执行 |
@@ -85,5 +85,6 @@
 | 2026-11-23 | 工作树 | `VoiceHostPort` 拆分 Runtime/Conversation/Event 三类 nominal port，目标页面 ArkTS 检查无错误 |
 | 2026-11-23 | 工作树 | 新增 `AvatarConfigPort`，首页头像生成改走 port 读取配置，G06 继续推进 |
 | 2026-11-23 | 工作树 | 新增 `DataSyncConfigPort.fromConfigPort`，同步命令支持配置 port 装配 retry policy |
+| 2026-11-23 | `devecocli check arkts entry/src/test/LocalUnit.test.ets` | 配置 port fake 契约测试通过 |
 | 2026-11-23 | `devecocli build --build-mode debug` | port 拆分后完整 debug HAP 构建成功 |
 | 2026-11-23 | 工作树 | 根据已落地的 VoiceHostPort、dispose、generation 证据，将 G01 从 BLOCKED 校正为 DOING，G02 从 TODO 校正为 DOING |
