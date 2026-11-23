@@ -5,6 +5,8 @@ import { DataSyncProgressProjector } from '../main/ets/services/data/DataSyncPro
 import { DataSyncOutcomePolicy } from '../main/ets/services/data/DataSyncOutcomePolicy';
 import { DataSyncRetryPolicy } from '../main/ets/services/data/DataSyncRetryPolicy';
 import { appLogOperation, appOperationAlerts, appOperationMetrics } from '../main/ets/utils/AppLogger';
+import { MainDataManagerService } from '../main/ets/services/data/MainDataManagerService';
+import { ChatToolRegistry } from '../main/ets/utils/ChatToolRegistry';
 import { DataSyncLifecycleService, DataSyncLifecycleCallbacks } from '../main/ets/services/data/DataSyncLifecycleService';
 import { DataSyncCommandService } from '../main/ets/services/data/DataSyncCommandService';
 import { DataSyncStartupOutcomePolicy } from '../main/ets/services/data/DataSyncStartupOutcomePolicy';
@@ -96,6 +98,13 @@ export default function localUnitTest() {
       expect(appOperationMetrics().count(operationId, 'completed')).assertEqual(1);
       expect(appOperationMetrics().count(operationId, 'failed')).assertEqual(1);
       expect(appOperationAlerts().list().indexOf(operationId + ':failed') >= 0).assertTrue();
+    });
+
+    it('data manager service keeps readiness isolated when initialization has no path', 0, () => {
+      let service = new MainDataManagerService();
+      service.initialize('', new ChatToolRegistry());
+      expect(service.isReady()).assertFalse();
+      expect(service.hasDataToSync()).assertFalse();
     });
 
     it('data sync lifecycle initializes and cleans up through callbacks', 0, () => {
