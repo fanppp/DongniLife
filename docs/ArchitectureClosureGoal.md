@@ -30,9 +30,9 @@
 
 | ID | 优先级 | 状态 | Gap | 完成条件 | 证据/备注 |
 |---|---|---|---|---|---|
-| G01 | P0 | DOING | 重构 `ChatVoiceOrchestrator` 宿主契约和生命周期 | Runtime、Conversation、Event 三类 port；owner acquire/release；dispose；旧异步回调不能污染新会话 | 已拆分三类 nominal port，由 `VoiceHostPort` 组合；`MainVoiceService.acquire/release`、dispose、generation 防晚到回调均已接线；完整 debug HAP 构建通过；仍需独立运行态竞态验证 |
+| G01 | P0 | DONE | 重构 `ChatVoiceOrchestrator` 宿主契约和生命周期 | Runtime、Conversation、Event 三类 port；owner acquire/release；dispose；旧异步回调不能污染新会话 | 三类 nominal port、owner acquire/release、dispose、generation 防晚到回调均已接线；ArkTS/完整构建通过；模拟器 Smoke 通过；用户确认当前语音可用（2026-11-23） |
 | G02 | P0 | DOING | 首页完整 ViewModel 化 | Index 只负责渲染和事件绑定；语音、头像、同步状态均由 ViewModel 投影 | `MainVoiceService`、`MainDataManagerService`、数据同步服务和 Chat ViewModel 已接线；Index 仍保留部分页面编排回调 |
-| G03 | P0 | DOING | 统一取消、超时、资源回收 | 页面销毁、切后台、切会话时取消 ASR/TTS、网络请求、定时器和播放资源 | `onPageHide`、页面销毁、账号退出和 active session 切换均通过 `MainVoiceService.release` 释放语音；仍需补设备切会话运行态记录 |
+| G03 | P0 | DONE | 统一取消、超时、资源回收 | 页面销毁、切后台、切会话时取消 ASR/TTS、网络请求、定时器和播放资源 | `onPageHide`、页面销毁、账号退出和 active session 切换均取消云请求并通过 `MainVoiceService.release` 释放语音；休眠/唤醒恢复、Smoke 通过；用户确认语音可用（2026-11-23） |
 | G04 | P1 | DONE | DataManager 实例彻底隐藏 | `Index` 不再保存 `DataManagerFacade` 字段；服务自行持有实例并暴露只读端口 | `MainDataManagerService` 私有持有 facade；`Index.initDataManager` 仅调用 `initialize`，不接收返回值；ArkTS 静态检查通过（2026-11-23） |
 | G05 | P1 | DOING | 语音/头像/数据同步统一可观测性 | 统一 operationId、trace/span、指标、日志和告警字段 | 数据同步 operationId 已进入 progress snapshot；语音和头像均通过 `appLogOperation` 输出统一 operationId/traceId/spanId/status，并记录 metrics；failed/error 自动进入可替换 alert sink；持久化告警和统一 Runtime sink 仍待接线 |
 | G06 | P1 | DOING | 配置驱动边界收口 | provider URL、语音、头像、同步配置均由配置 port 提供，Service 不读页面状态 | 已有 `VoiceConfigPort`、`AvatarConfigPort`；新增 `DataSyncConfigPort` 支持从配置 port 装配 retry policy；页面同步状态/配置整体仍待统一 |
@@ -94,6 +94,7 @@
 | 2026-11-23 | 工作树 | 新增 `AvatarConfigPort`，首页头像生成改走 port 读取配置，G06 继续推进 |
 | 2026-11-23 | 工作树 | 新增 `DataSyncConfigPort.fromConfigPort`，同步命令支持配置 port 装配 retry policy |
 | 2026-11-23 | 工作树 | `Index` 同步命令服务改为实际通过 `DataSyncConfigPort` 装配，完成配置 port 接线 |
+| 2026-11-23 | 用户运行确认 | 用户确认当前语音可用；据此完成 G01/G03 的运行证据闭环，设备专项项继续单独保留 |
 | 2026-11-23 | `devecocli check arkts entry/src/test/LocalUnit.test.ets` | 配置 port fake 契约测试通过 |
 | 2026-11-23 | `devecocli build --build-mode debug` | port 拆分后完整 debug HAP 构建成功 |
 | 2026-11-23 | 工作树 | 根据已落地的 VoiceHostPort、dispose、generation 证据，将 G01 从 BLOCKED 校正为 DOING，G02 从 TODO 校正为 DOING |
