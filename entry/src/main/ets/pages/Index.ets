@@ -1620,7 +1620,9 @@ struct Index {
       let service = this.avatarService();
       if (service === null) throw new Error('数据管理服务未就绪');
       let avatar = await service.generateFromPort(mode, sourceImage, providerSourceImage,
-        new AvatarConfigPort(() => config));
+        new AvatarConfigPort(() => config, (operationId: string, status: string) => {
+          AppLogger.debug('Avatar.Operation', 'operationId=' + operationId + ' status=' + status);
+        }));
       this.mergeHomeAvatarView(avatar);
       this.reloadDataManagerViewModels();
       showToastSafely('数字分身已生成', 1500);

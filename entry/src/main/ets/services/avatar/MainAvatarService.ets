@@ -3,7 +3,11 @@ import { AvatarGenerationMode, AvatarGenerateRequest, AvatarHomeViewModel, Avata
 
 export class AvatarConfigPort {
   readonly read: () => AvatarProviderConfig;
-  constructor(read: () => AvatarProviderConfig) { this.read = read; }
+  readonly onOperationEvent: (operationId: string, status: string) => void;
+  constructor(read: () => AvatarProviderConfig,
+    onOperationEvent: (operationId: string, status: string) => void = () => {}) {
+    this.read = read; this.onOperationEvent = onOperationEvent;
+  }
 }
 
 export class MainAvatarService {
@@ -21,6 +25,15 @@ export class MainAvatarService {
 
   async generateFromPort(mode: AvatarGenerationMode, sourceImage: string, providerSourceImage: string,
     config: AvatarConfigPort): Promise<AvatarHomeViewModel> {
-    return await this.generate(mode, sourceImage, providerSourceImage, config.read());
+    let operationId = 'avatar-' + String(new Date().getTime());
+    config.onOperationEvent(operationId, 'started');
+    try {
+      let result = await this.generate(mode, sourceImage, providerSourceImage, config.read());
+      config.onOperationEvent(operationId, 'completed');
+      return result;
+    } catch (e) {
+      config.onOperationEvent(operationId, 'failed');
+      throw e;
+    }
   }
 }
