@@ -1,7 +1,7 @@
 import { parseJsonCompat, stringifyJsonCompat } from '../utils/JsonCompat';
 import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
 import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
-import { AgentImageAttachments, AgentTargetDescriptor } from '../adapters/agent/AgentAdapterTypes';
+import { AgentExecutionTarget, AgentImageAttachments, AgentParentRun, AgentRunResult, AgentTargetDescriptor } from '../adapters/agent/AgentAdapterTypes';
 
 // 主 Agent 编排（设计稿 §4.5）：把 Agent 间转交注册成主 Agent 的一个 ChatTool。
 // 主 Agent 在 ReAct 循环里自主决定何时调用——与 query_events 同构。
@@ -105,6 +105,7 @@ export function createAskAgentTool(registry: AgentTargetRegistry): ChatTool {
     strict: false,
     execute: async (argsText: string, ctx: ChatToolExecutionContext): Promise<string> => {
       try {
+        if (ctx.cancellation !== undefined) ctx.cancellation.throwIfCancelled();
         let args = parseJsonCompat<AskAgentArgs>(argsText.trim().length === 0 ? '{}' : argsText.trim());
         let agentId = args.agent_id === undefined ? '' : args.agent_id.trim();
         let task = args.task === undefined ? '' : args.task.trim();
@@ -125,7 +126,17 @@ export function createAskAgentTool(registry: AgentTargetRegistry): ChatTool {
           let attachments: AgentImageAttachments = { dataUrls: dataUrls };
           images = attachments;
         }
-        let result = await target.prompt(task, images);
+        let ownedTarget: AgentExecutionTarget = target;
+        let parent: AgentParentRun | undefined = undefined;
+        if (ctx.runId !== undefined && ctx.traceId !== undefined && ctx.userId !== undefined) {
+          parent = { runId: ctx.runId, traceId: ctx.traceId, userId: ctx.userId };
+        }
+        let pending = ownedTarget.prompt(task, images, undefined, parent);
+        let unsubscribe: () => void = (): void => {};
+        if (ctx.cancellation !== undefined) unsubscribe = ctx.cancellation.onCancel((): void => ownedTarget.abort());
+        let result: AgentRunResult;
+        try { result = await pending; } finally { unsubscribe(); }
+        if (ctx.cancellation !== undefined) ctx.cancellation.throwIfCancelled();
         let payload: AskAgentOkPayload = {
           ok: true,
           agent_id: agentId,
@@ -134,6 +145,7 @@ export function createAskAgentTool(registry: AgentTargetRegistry): ChatTool {
         };
         return stringifyJsonCompat(payload as Object);
       } catch (e) {
+        if (ctx.cancellation !== undefined) ctx.cancellation.throwIfCancelled();
         let err = e as Error;
         return askAgentError(err.message);
       }

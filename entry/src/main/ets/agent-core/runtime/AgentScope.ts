@@ -15,29 +15,48 @@ export interface AgentScopeConfig {
 export class ResourceScope {
   private resources: DisposableResource[] = [];
   private disposed: boolean = false;
+  private disposePromise: Promise<void> | null = null;
+  private failedResources: DisposableResource[] = [];
+  private retryPromise: Promise<void> | null = null;
 
   add(resource: DisposableResource): void {
     if (this.disposed) {
-      void resource.dispose();
+      void resource.dispose().catch((): void => {});
       return;
     }
     this.resources.push(resource);
   }
 
-  async dispose(): Promise<void> {
-    if (this.disposed) {
-      return;
-    }
+  dispose(): Promise<void> {
+    if (this.disposePromise !== null) return this.disposePromise;
     this.disposed = true;
     let resources = this.resources.slice().reverse();
     this.resources = [];
+    this.disposePromise = Promise.resolve().then((): Promise<void> => this.disposeResources(resources));
+    return this.disposePromise;
+  }
+
+  private async disposeResources(resources: DisposableResource[]): Promise<void> {
+    let failed: DisposableResource[] = [];
     for (let i = 0; i < resources.length; i++) {
       try {
         await resources[i].dispose();
       } catch (_error) {
-        // Cleanup is best effort after the run has terminated.
+        failed.push(resources[i]);
       }
     }
+    this.failedResources = failed;
+    if (failed.length > 0) throw new Error('resource_cleanup_failed');
+  }
+
+  async retryDispose(): Promise<void> {
+    if (this.disposePromise === null) throw new Error('resource_scope_not_closed');
+    try { await this.disposePromise; } catch (_error) {}
+    if (this.retryPromise !== null) return this.retryPromise;
+    if (this.failedResources.length === 0) return;
+    let failed = this.failedResources;
+    this.retryPromise = Promise.resolve().then((): Promise<void> => this.disposeResources(failed));
+    try { await this.retryPromise; } finally { this.retryPromise = null; }
   }
 }
 

@@ -2,6 +2,7 @@ import { DataManagerPaths } from './DataManagerPaths';
 import { DataManagerStorage } from './DataManagerStorage';
 import { IndexService } from './IndexService';
 import { DataPipelineModelClient } from './DataPipelineModelClient';
+import { SyncCancelledError } from '../domain/data/SyncCancelledError';
 import { dataManagerError, dataManagerInfo } from './DataManagerLog';
 import {
   BooleanMap,
@@ -14,7 +15,6 @@ import {
   EntityMention,
   IndexedEvent,
   NumberMap,
-  QueryOptions,
   StringMap,
   createBooleanMap,
   createDataManagerProgress,
@@ -33,7 +33,8 @@ import {
   stableUnique,
   summarizeText
 } from './DataManagerUtils';
-import { memorySceneConfigs, normalizeMemorySceneId, WorkflowSceneConfig } from '../utils/WorkflowSceneConfig';
+import { CollectionTabSpec, collectionTabSpecs, collectionTabSpecByIndex } from '../domain/collection/CollectionTabSpec';
+export { CollectionTabSpec, collectionTabSpecs, collectionTabSpecByIndex } from '../domain/collection/CollectionTabSpec';
 
 export interface CollectionGroupingBuildResult {
   tabCount: number;
@@ -41,13 +42,6 @@ export interface CollectionGroupingBuildResult {
   eventCount: number;
   reusedGroupDocs: number;
   updatedGroupDocs: number;
-}
-
-export interface CollectionTabSpec {
-  tabIndex: number;
-  tabId: string;
-  title: string;
-  query: QueryOptions;
 }
 
 type EventMap = Record<string, IndexedEvent>;
@@ -69,30 +63,6 @@ export interface IncrementalCollectionGroupPlan {
   eventMap: Record<string, IndexedEvent>;
   reusedGroups: CollectionGroupState[];
   pendingEvents: IndexedEvent[];
-}
-
-export function collectionTabSpecs(): CollectionTabSpec[] {
-  let scenes = memorySceneConfigs();
-  return scenes.map((scene: WorkflowSceneConfig): CollectionTabSpec => {
-    let spec: CollectionTabSpec = {
-      tabIndex: scene.sceneId,
-      tabId: scene.tabId,
-      title: scene.label + '记录',
-      query: { keywords: [], domains: [], entities: [], date: '', month: '', startDate: '', endDate: '', workflowSceneIds: [scene.sceneId], limit: 0 }
-    };
-    return spec;
-  });
-}
-
-export function collectionTabSpecByIndex(index: number): CollectionTabSpec {
-  let specs = collectionTabSpecs();
-  let normalizedIndex = normalizeMemorySceneId(index);
-  for (let spec of specs) {
-    if (spec.tabIndex === normalizedIndex) {
-      return spec;
-    }
-  }
-  return specs[0];
 }
 
 export function emptyCollectionGroupsDocument(spec: CollectionTabSpec): CollectionGroupsDocument {
@@ -196,7 +166,9 @@ export class CollectionGroupingService {
     this.indexService = indexService;
   }
 
-  async buildAll(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback, force: boolean = false): Promise<CollectionGroupingBuildResult> {
+  async buildAll(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback, force: boolean = false,
+    canContinue?: () => boolean): Promise<CollectionGroupingBuildResult> {
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
     this.paths.ensureBaseDirs();
     let specs = collectionTabSpecs();
     let groupCount = 0;
@@ -206,6 +178,7 @@ export class CollectionGroupingService {
     let completedTabs = 0;
     let tasks = specs.map((spec: CollectionTabSpec): (() => Promise<CollectionTabBuildResult>) => {
       return async (): Promise<CollectionTabBuildResult> => {
+        if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
         this.emitProgress(progress, '检查分组', `检查${spec.title}分组`, completedTabs, specs.length,
           96 + Math.round(completedTabs * 2 / Math.max(1, specs.length)));
         let result = this.indexService.query(spec.query);
@@ -226,7 +199,9 @@ export class CollectionGroupingService {
         }
         this.emitProgress(progress, '采集分组', `更新${spec.title}分组`, completedTabs, specs.length,
           96 + Math.round(completedTabs * 2 / Math.max(1, specs.length)));
+        if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
         let groups = await this.buildGroupsForTab(spec, events, modelConfig, previous);
+        if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
         let document: CollectionGroupsDocument = {
           generated_at: nowIsoLocal(),
           tab_id: spec.tabId,
@@ -250,6 +225,7 @@ export class CollectionGroupingService {
       };
     });
     let results = await runLimitedTasks<CollectionTabBuildResult>(tasks, DEFAULT_COLLECTION_TAB_CONCURRENCY);
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
     results.forEach((result: CollectionTabBuildResult) => {
       groupCount += result.groupCount;
       eventCount += result.eventCount;
@@ -303,6 +279,7 @@ export class CollectionGroupingService {
         return groups;
       }
     } catch (e) {
+      if (e instanceof SyncCancelledError) throw e;
       let err = e as Error;
       dataManagerError(`Collection grouping planner fallback: tab=${spec.tabId}, error=${err.message}`);
     }
@@ -318,6 +295,7 @@ export class CollectionGroupingService {
         assignments = await this.modelClient.assignCollectionGroupEvents(spec.tabId, spec.title, planning.pendingEvents,
           planning.reusedGroups, planning.eventMap, modelConfig);
       } catch (e) {
+        if (e instanceof SyncCancelledError) throw e;
         let err = e as Error;
         dataManagerError(`Collection assignment fallback: tab=${spec.tabId}, error=${err.message}`);
       }

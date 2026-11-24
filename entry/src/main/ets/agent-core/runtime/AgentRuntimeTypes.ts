@@ -3,7 +3,7 @@ import { AgentPlugin, PluginHost } from './AgentPlugin';
 import { ModelPort, ModelToolCall, ModelToolDefinition } from '../ports/AgentPorts';
 import { AgentTool, AgentToolContext, AgentToolResult } from '../ports/ToolPort';
 import { CheckpointStore } from '../orchestration/CheckpointStore';
-import { ConcurrencyController } from '../orchestration/ConcurrencyController';
+import { CancellationToken } from './CancellationToken';
 import { RetryPolicy } from '../orchestration/RetryPolicy';
 import { RunRecorder } from '../observability/RunRecorder';
 import { McpToolCatalog } from '../plugins/mcp/McpProvider';
@@ -43,13 +43,19 @@ export interface AgentRunResult {
   toolCallCount: number;
 }
 
+export interface AgentConcurrencyPort {
+  acquire(userId: string, agentId: string, cancellation?: CancellationToken,
+    operationId?: string, parentOperationId?: string): Promise<() => void>;
+}
+
 export interface AgentRuntimeDeps {
   model: ModelPort;
   session: RuntimeSessionPort;
   pluginHost: PluginHost;
   emit(event: RuntimeEvent): void;
   checkpointStore?: CheckpointStore;
-  concurrency?: ConcurrencyController;
+  concurrency?: AgentConcurrencyPort;
+  onCleanupBlocked?: (retry: () => Promise<boolean>) => () => void;
   retryPolicy?: RetryPolicy;
   recorder?: RunRecorder;
   mcpCatalog?: McpToolCatalog;
@@ -57,10 +63,15 @@ export interface AgentRuntimeDeps {
   modelTimeoutMs?: number;
   eventSinks?: RuntimeEventSink[];
   pauseRequested?: () => boolean;
+  eventClock?: RuntimeEventClock;
+  checkpointTtlMs?: number;
 }
+
+export interface RuntimeEventClock { nowMs(): number; }
 
 export interface RuntimeEventSink {
   onEvent(event: RuntimeEvent): void;
+  flush?(scope: AgentScope): Promise<void>;
 }
 
 export interface RuntimeEvent {
@@ -75,6 +86,7 @@ export interface RuntimeEvent {
   spanId?: string;
   parentRunId?: string;
   iteration: number;
+  checkpointId?: string;
   toolCallId?: string;
   toolName?: string;
   argumentsText?: string;
@@ -98,6 +110,7 @@ export function withScopeTrace(event: RuntimeEvent): RuntimeEvent {
     spanId: event.spanId === undefined ? event.scope.runId + ':span' : event.spanId,
     parentRunId: event.parentRunId === undefined ? event.scope.parentRunId : event.parentRunId,
     iteration: event.iteration,
+    checkpointId: event.checkpointId,
     toolCallId: event.toolCallId,
     toolName: event.toolName,
     argumentsText: event.argumentsText,

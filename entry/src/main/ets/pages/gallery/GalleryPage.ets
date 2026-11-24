@@ -16,6 +16,7 @@ import {
   GalleryQuestionAnswerResult
 } from '../../utils/CloudModelClient';
 import { GalleryAnalyzer } from '../../utils/gallery/GalleryAnalyzer';
+import { MainCompositionRoot } from '../../composition/MainCompositionRoot';
 import { GalleryPreviewImage } from '../../components/GalleryPreviewImage';
 import { GalleryImageStore } from '../../utils/gallery/GalleryImageStore';
 import { galleryHdcMediaPath } from '../../utils/gallery/GalleryHdcPolicy';
@@ -172,7 +173,7 @@ struct GalleryPage {
   @StorageLink('galleryAmapWebKey') galleryAmapWebKey: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
 
   private filesDir: string = '';
-  private cloudClient: CloudModelClient = new CloudModelClient();
+  private cloudClient: CloudModelClient = MainCompositionRoot.createGalleryCloudClient();
   private reverseGeocoder: GalleryReverseGeocoder = new GalleryReverseGeocoder();
   private pauseRequested: boolean = false;
   private lastRunAt: number = 0;

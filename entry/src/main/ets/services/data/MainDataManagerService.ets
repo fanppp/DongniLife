@@ -6,13 +6,20 @@ import { AvatarGenerateRequest, AvatarGenerationMode, AvatarHomeViewModel, Avata
 import { ModelStreamActivity } from '../../datamanager/ModelStreamActivity';
 import { createQueryEventsTool } from '../../datamanager/DataManagerQueryEventsTool';
 import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
+import { ManagedCancellationToken, ManagedResourceRegistry } from '../../agent-core/runtime/OperationLifecycle';
+import { MainDataLifecyclePort } from '../../ports/data/MainDataLifecyclePort';
 
-export class MainDataManagerService {
+export class MainDataManagerService extends MainDataLifecyclePort {
   private facade: DataManagerFacade | null = null;
+  private readonly createFacade: (filesDir: string) => DataManagerFacade;
+  constructor(createFacade: (filesDir: string) => DataManagerFacade) { super(); this.createFacade = createFacade; }
+  recoverCancelledAvatarGeneration(): boolean {
+    return this.facade !== null && this.facade.recoverCancelledAvatarGeneration();
+  }
 
   initialize(filesDir: string, registry: ChatToolRegistry): void {
     if (filesDir.length === 0) return;
-    this.facade = new DataManagerFacade(filesDir);
+    this.facade = this.createFacade(filesDir);
     this.facade.ensureReady();
     registry.registerTool(createQueryEventsTool(
       (): boolean => this.facade !== null && this.facade.hasBuiltIndexes(),
@@ -24,17 +31,18 @@ export class MainDataManagerService {
   }
 
   isReady(): boolean { return this.facade !== null; }
+  cancelSync(): void { if (this.facade !== null) this.facade.cancelSync(); }
 
   async refresh(config: DataManagerModelConfig, onProgress: (progress: DataManagerProgress) => void,
-    fullCheck: boolean = false): Promise<RefreshSummary> {
+    fullCheck: boolean = false, canContinue?: () => boolean): Promise<RefreshSummary> {
     if (this.facade === null) throw new Error('DataManager is not initialized.');
-    return await this.facade.refresh(config, onProgress, undefined, fullCheck);
+    return await this.facade.refresh(config, onProgress, undefined, fullCheck, canContinue);
   }
 
   async refreshSourceMemory(config: DataManagerModelConfig, includeChat: boolean, includeCalendar: boolean,
-    onProgress: (progress: DataManagerProgress) => void): Promise<void> {
+    onProgress: (progress: DataManagerProgress) => void, canContinue?: () => boolean): Promise<void> {
     if (this.facade === null) throw new Error('DataManager is not initialized.');
-    await this.facade.refreshSourceMemory(config, includeChat, includeCalendar, onProgress);
+    await this.facade.refreshSourceMemory(config, includeChat, includeCalendar, onProgress, canContinue);
   }
 
   modelActivities(startedAt: number): ModelStreamActivity[] {
@@ -75,17 +83,18 @@ export class MainDataManagerService {
     return await this.facade.ensureCurrentAvatarForeground();
   }
 
-  saveAvatarReferencePhoto(sourceImage: string): Promise<AvatarHomeViewModel> {
+  saveAvatarReferencePhoto(sourceImage: string, canCommit?: () => boolean): Promise<AvatarHomeViewModel> {
     if (this.facade === null) throw new Error('DataManager is not initialized.');
-    return this.facade.saveAvatarReferencePhoto(sourceImage);
+    return this.facade.saveAvatarReferencePhoto(sourceImage, canCommit);
   }
   buildAvatarGenerateRequest(mode: AvatarGenerationMode, providerSourceImage: string,
     generatedAt: string, sourceImage: string): AvatarGenerateRequest {
     if (this.facade === null) throw new Error('DataManager is not initialized.');
     return this.facade.buildAvatarGenerateRequest(mode, providerSourceImage, generatedAt, sourceImage);
   }
-  generateAvatar(config: AvatarProviderConfig, request: AvatarGenerateRequest): Promise<AvatarHomeViewModel> {
+  generateAvatar(config: AvatarProviderConfig, request: AvatarGenerateRequest,
+    cancellation?: ManagedCancellationToken, resources?: ManagedResourceRegistry): Promise<AvatarHomeViewModel> {
     if (this.facade === null) throw new Error('DataManager is not initialized.');
-    return this.facade.generateAvatar(config, request);
+    return this.facade.generateAvatar(config, request, cancellation, resources);
   }
 }

@@ -2,6 +2,7 @@ import { AppRequests } from '../AppRequests';
 import { JSON as ArkJSON } from '@kit.ArkTS';
 import { http } from '@kit.NetworkKit';
 import { GalleryLocationCacheRecord } from './GalleryTypes';
+import { ManagedCancellationToken, ManagedResource, ManagedResourceLease, ManagedResourceRegistry } from '../../agent-core/runtime/OperationLifecycle';
 
 interface AmapCoordinate {
   latitude: number;
@@ -13,7 +14,30 @@ type AmapJson = Record<string, Object | string | number | boolean | null>;
 const AMAP_CONVERT_URL = 'https://restapi.amap.com/v3/assistant/coordinate/convert';
 const AMAP_REGEOCODE_URL = 'https://restapi.amap.com/v3/geocode/regeo';
 
+class GalleryGeocodeHttpResource implements ManagedResource {
+  private request: http.HttpRequest | null = null;
+  attach(request: http.HttpRequest): void { this.request = request; }
+  async close(): Promise<void> {
+    if (this.request !== null && !AppRequests.destroyHttp(this.request)) throw new Error('geocode request remains active');
+  }
+}
+
 export class GalleryReverseGeocoder {
+  private cancelled: boolean = false;
+  private requests: http.HttpRequest[] = [];
+  private readonly cancellation: ManagedCancellationToken | undefined;
+  private readonly resources: ManagedResourceRegistry | undefined;
+
+  constructor(cancellation?: ManagedCancellationToken, resources?: ManagedResourceRegistry) {
+    this.cancellation = cancellation;
+    this.resources = resources;
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+    let requests = this.requests.slice();
+    for (let i = 0; i < requests.length; i++) AppRequests.cancelHttp(requests[i]);
+  }
   // 高德 Web 服务要求 location 使用“经度,纬度”。EXIF GPS 是 WGS84，先转换为高德坐标再逆地理编码。
   async reverse(latitude: number, longitude: number, apiKey: string): Promise<GalleryLocationCacheRecord> {
     let key = apiKey.trim();
@@ -62,14 +86,34 @@ export class GalleryReverseGeocoder {
   }
 
   private async requestJson(url: string): Promise<AmapJson> {
-    let httpReq = AppRequests.createHttp();
+    if (this.cancelled || (this.cancellation !== undefined && this.cancellation.cancelled)) throw new Error('请求已取消');
+    let resource = new GalleryGeocodeHttpResource();
+    let lease: ManagedResourceLease | undefined = undefined;
+    let httpReq: http.HttpRequest | null = null;
+    let unsubscribe: () => void = (): void => {};
     try {
-      let response = await httpReq.request(url, {
+      if (this.resources !== undefined) lease = this.resources.register('network', resource);
+      httpReq = AppRequests.createHttp();
+      resource.attach(httpReq);
+      this.requests.push(httpReq);
+      let activeRequest = httpReq;
+      if (this.resources !== undefined && lease !== undefined) {
+        let registry = this.resources;
+        let registered = lease;
+        AppRequests.onHttpDestroyed(activeRequest, (): void => {
+          this.requests = this.requests.filter((request: http.HttpRequest): boolean => request !== activeRequest);
+          registry.confirmClosed(registered);
+        });
+      }
+      let pending = AppRequests.requestCancellable(httpReq, url, {
         method: http.RequestMethod.GET,
         connectTimeout: 10000,
         readTimeout: 20000,
         expectDataType: http.HttpDataType.STRING
       });
+      if (this.cancellation !== undefined) unsubscribe = this.cancellation.subscribe((): void => AppRequests.cancelHttp(activeRequest));
+      let response = await pending;
+      if (this.cancelled || (this.cancellation !== undefined && this.cancellation.cancelled)) throw new Error('请求已取消');
       if (response.responseCode < 200 || response.responseCode >= 300) {
         throw new Error('HTTP ' + response.responseCode.toString() + ': ' + String(response.result));
       }
@@ -78,7 +122,11 @@ export class GalleryReverseGeocoder {
       let err = e as Error;
       throw err;
     } finally {
-      AppRequests.destroyHttp(httpReq);
+      unsubscribe();
+      if (httpReq === null || AppRequests.destroyHttp(httpReq)) {
+        this.requests = this.requests.filter((request: http.HttpRequest): boolean => request !== httpReq);
+        if (this.resources !== undefined && lease !== undefined) this.resources.unregister(lease);
+      }
     }
   }
 

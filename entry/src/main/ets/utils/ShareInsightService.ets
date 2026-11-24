@@ -1,5 +1,6 @@
 import { AppLogger } from './AppLogger';
-import { CloudModelClient, CloudModelConfig } from './CloudModelClient';
+import { CloudModelConfig } from '../ports/model/CloudModelConfig';
+import { MainCloudGateway } from '../ports/model/MainCloudGateway';
 import { parseJsonCompat } from './JsonCompat';
 import { GalleryAnalysisResult } from './gallery/GalleryTypes';
 
@@ -98,10 +99,11 @@ interface InsightModelJson {
 }
 
 export class ShareInsightService {
-  static async analyze(result: GalleryAnalysisResult, config: CloudModelConfig): Promise<ShareInsight> {
+  static async analyze(result: GalleryAnalysisResult, config: CloudModelConfig,
+    client: MainCloudGateway): Promise<ShareInsight> {
     let prompt = ShareInsightService.buildPrompt(result);
     try {
-      let raw = await new CloudModelClient().chatPlanner(prompt, config);
+      let raw = await client.chatPlanner(prompt, config);
       let parsed = ShareInsightService.parse(raw);
       if (parsed !== null) {
         parsed.modelGenerated = true;

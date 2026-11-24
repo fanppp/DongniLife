@@ -27,7 +27,7 @@ export function updateUnifiedCloudSetting(config: CloudModelConfig, field: strin
   let next: CloudModelConfig = {
     plannerBaseUrl: config.plannerBaseUrl, plannerModel: config.plannerModel, plannerApiKey: config.plannerApiKey,
     deciderBaseUrl: config.deciderBaseUrl, deciderModel: config.deciderModel, deciderApiKey: config.deciderApiKey,
-    apiKey: config.apiKey
+    apiKey: config.apiKey, mcpBaseUrl: config.mcpBaseUrl, mcpApiKey: config.mcpApiKey
   };
   if (field === 'url') { next.plannerBaseUrl = value; next.deciderBaseUrl = value; }
   else if (field === 'model') { next.plannerModel = value; next.deciderModel = value; }

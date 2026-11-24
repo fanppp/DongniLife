@@ -1,4 +1,4 @@
-import { CloudChatMessage, CloudModelClient } from '../CloudModelClient';
+import { CloudChatMessage, CloudModelPort } from '../../ports/model/CloudModelPort';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { AI_LOGIN_REQUIRED_MESSAGE } from '../AiServiceAccess';
 import { AppLogger } from '../AppLogger';
@@ -105,9 +105,9 @@ export function parseMailDecisions(text: string, items: MailItem[]): MailDecisio
 
 export class MailAnalysis {
   static async analyze(items: MailItem[], settings: MailSettings, config: DataManagerModelConfig,
-    readTimeout: number = 90000): Promise<MailDecision[]> {
+    client: CloudModelPort, readTimeout: number = 90000): Promise<MailDecision[]> {
     if (!config.enabled || !config.baseUrl) { throw new Error('请先配置云端模型'); }
-    let result = await new CloudModelClient().chatCompletion({ baseUrl: config.baseUrl, apiKey: config.apiKey,
+    let result = await client.chatCompletion({ baseUrl: config.baseUrl, apiKey: config.apiKey,
       model: config.model, messages: mailAnalysisMessages(items, settings), temperature: 0.1,
       chatTemplateKwargs: { enable_thinking: false },
       maxTokens: 4096, readTimeout: readTimeout, logResponseContent: false });

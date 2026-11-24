@@ -98,6 +98,10 @@ export class AgentSandbox {
     return this.storage.readText(this.resolve(relativePath), fallback);
   }
 
+  readTextForUpdate(relativePath: string): string | null {
+    return this.storage.readTextForUpdate(this.resolve(relativePath));
+  }
+
   writeText(relativePath: string, content: string): void {
     this.storage.writeText(this.resolve(relativePath), content);
   }

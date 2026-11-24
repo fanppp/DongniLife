@@ -3,7 +3,7 @@ import { APP_HEADER_CONTENT_GAP, APP_HEADER_HEIGHT } from '../../components/AppH
 import { FrostedPage } from '../../components/FrostedPage';
 import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { DataManagerFacade } from '../../datamanager/DataManagerFacade';
+import { MainCompositionRoot } from '../../composition/MainCompositionRoot';
 import {
   CollectionEventViewModel,
   CollectionGalleryDetailViewModel,
@@ -45,7 +45,7 @@ struct CollectionGroupDetailPage {
 
   private loadGroup(): void {
     let ctx = getContext(this) as common.UIAbilityContext;
-    let facade = new DataManagerFacade(ctx.filesDir);
+    let facade = MainCompositionRoot.createDataManagerFacade(ctx.filesDir);
     facade.ensureReady();
     let group = facade.loadCollectionGroupViewModel(this.detailTabIndex, this.groupId);
     if (group !== null) {

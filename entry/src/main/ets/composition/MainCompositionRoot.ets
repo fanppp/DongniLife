@@ -1,0 +1,844 @@
+import { HomeDataQueryAdapter } from '../adapters/data/HomeDataQueryAdapter';
+import { AiAccessAdapter, AiAuthorizationAdapter } from '../adapters/platform/AiAccessAdapter';
+import { VoiceTtsAssetAdapter } from '../adapters/voice/VoiceTtsAssetAdapter';
+import { MicrophonePermissionAdapter } from '../adapters/voice/MicrophonePermissionAdapter';
+import { HarmonySpeechRecognizerAsrProvider } from '../utils/voice/HarmonySpeechRecognizerAsrProvider';
+import { HarmonyAudioPlayback } from '../utils/voice/HarmonyAudioPlayback';
+import { HarmonyPcmStreamPlayback } from '../utils/voice/HarmonyPcmStreamPlayback';
+import { MimoVoiceClient } from '../utils/voice/MimoVoiceClient';
+import { AiAccessPort } from '../ports/platform/AiAccessPort';
+import { MainDataManagerService } from '../services/data/MainDataManagerService';
+import { MainDataLifecyclePort } from '../ports/data/MainDataLifecyclePort';
+import { HomeComfortCachePort, MainHomeViewModel } from '../services/home/MainHomeViewModel';
+import { HomeComfortConversationPort } from '../ports/home/HomeComfortConversationPort';
+import { HomeComfortConcernStore } from '../adapters/home/HomeComfortConcernStore';
+import { HomeComfortChatStore } from '../pages/home/HomeComfortChatStore';
+import { HomePlannerAdapter } from '../adapters/model/HomePlannerAdapter';
+import { HomeTaskSuggestionUseCase } from '../usecases/home/HomeTaskSuggestionUseCase';
+import { CloudModelClient } from '../utils/CloudModelClient';
+import { CloudModelConfig, cloudPlannerApiKey } from '../ports/model/CloudModelConfig';
+import { DataManagerModelConfig } from '../domain/data/SyncTypes';
+import { ProfileShareAnalysisConfig } from '../ports/share/ProfileShareAnalysisPort';
+import { MainCloudGateway } from '../ports/model/MainCloudGateway';
+import { AvatarDataAdapter } from '../adapters/data/AvatarDataAdapter';
+import { MainAvatarService } from '../services/avatar/MainAvatarService';
+import { AvatarCommandPort } from '../ports/data/AvatarCommandPort';
+import { HomeComfortConcernUseCase } from '../usecases/home/HomeComfortConcernUseCase';
+import { HomeComfortChatUseCase } from '../usecases/home/HomeComfortChatUseCase';
+import { ChatSummaryAdapter } from '../adapters/model/ChatSummaryAdapter';
+import { ChatContextSummaryUseCase } from '../usecases/chat/ChatContextSummaryUseCase';
+import { PlannerConnectionTestUseCase } from '../usecases/model/PlannerConnectionTestUseCase';
+import { ChatRunControlAdapter } from '../adapters/model/ChatRunControlAdapter';
+import { MainChatRunStateService } from '../services/chat/MainChatRunStateService';
+import { MainDataSyncViewModel } from '../services/home/MainDataSyncViewModel';
+import { MainSourceSyncService } from '../services/data/MainSourceSyncService';
+import { SourceSyncPort } from '../ports/data/SourceSyncPort';
+import { CalendarSourceAdapter } from '../adapters/data/CalendarSourceAdapter';
+import { DataSyncProgressProjector } from '../services/data/DataSyncProgressProjector';
+import { DataSyncOutcomePolicy } from '../services/data/DataSyncOutcomePolicy';
+import { DataSyncCommandService, DataSyncConfigPort } from '../services/data/DataSyncCommandService';
+import { DataSyncRetryPolicy } from '../services/data/DataSyncRetryPolicy';
+import { DataSyncLifecycleService } from '../services/data/DataSyncLifecycleService';
+import { DataSyncStartupOutcomePolicy } from '../services/data/DataSyncStartupOutcomePolicy';
+import { DataSyncManualOutcomePolicy } from '../services/data/DataSyncManualOutcomePolicy';
+import { HomeDateRefreshTimer } from '../services/home/HomeDateRefreshTimer';
+import { SystemPeriodicScheduler } from '../adapters/platform/SystemPeriodicScheduler';
+import { SystemWallClock } from '../adapters/platform/SystemWallClock';
+import { SyncProgressTimer } from '../services/data/SyncProgressTimer';
+import { HomeAiPort } from '../ports/model/HomeAiPort';
+import { HomeAiAdapter } from '../adapters/model/HomeAiAdapter';
+import { readChatCloudConfig } from '../utils/ChatCloudConfig';
+import { initializeMainSettingsStorage } from '../adapters/platform/MainSettingsBootstrap';
+import { MainSettingsAdapter } from '../adapters/platform/MainSettingsAdapter';
+import { MainSettingsPort } from '../ports/data/MainSettingsPort';
+import { CloudConfigAdapter } from '../adapters/model/CloudConfigAdapter';
+import { CloudConfigPort } from '../ports/model/CloudConfigPort';
+import { ImageEncodingPort } from '../ports/platform/ImageEncodingPort';
+import { AgentImageEncoder } from '../adapters/agent/AgentImageEncoder';
+import { common } from '@kit.AbilityKit';
+import { ChatCameraPort } from '../ports/platform/ChatCameraPort';
+import { ChatCameraAdapter } from '../adapters/platform/ChatCameraAdapter';
+import { PhotoPickerPort } from '../ports/platform/PhotoPickerPort';
+import { GalleryPhotoPicker } from '../utils/gallery/GalleryPhotoPicker';
+import { RecommendationPort } from '../ports/recommend/RecommendationPort';
+import { RecommendationAdapter } from '../adapters/recommend/RecommendationAdapter';
+import { RecService } from '../recommend/RecService';
+import { MealScenario } from '../recommend/meal/MealScenario';
+import { ExpressScenario } from '../recommend/express/ExpressScenario';
+import { TripScenario } from '../recommend/trip/TripScenario';
+import { DataManagerStorage } from '../datamanager/DataManagerStorage';
+import { RecScenarioDeps } from '../recommend/RecTypes';
+import { TripProbeService } from '../services/recommend/TripProbeService';
+import { TripProbeAdapter } from '../adapters/recommend/TripProbeAdapter';
+import { RecommendationScenarioAdapter } from '../adapters/recommend/RecommendationScenarioAdapter';
+import { AgentMemoryEntry } from '../services/agent/AgentMemory';
+import { RecommendationScenarioPort } from '../ports/recommend/RecommendationScenarioPort';
+import { AgentRunService } from '../services/agent/AgentRunService';
+import { MainChatRunService } from '../services/chat/MainChatRunService';
+import { MainChatRunPort } from '../ports/chat/MainChatRunPort';
+import { ChatOrchestrator } from '../services/chat/ChatOrchestrator';
+import { DataManagerFileStoreAdapter } from '../adapters/agent/DataManagerFileStoreAdapter';
+import { FileStorePort } from '../agent-core/ports/AgentPorts';
+import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
+import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
+import { ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
+import { ProfileShareStreamService } from '../services/share/ProfileShareStreamService';
+import { ShareImageNavigationCoordinator } from '../services/share/ShareImageNavigationCoordinator';
+import { ShareImageRouteAdapter } from '../adapters/platform/ShareImageRouteAdapter';
+import { ShareImageNavigationPort } from '../ports/share/ShareImageNavigationPort';
+import { ChatStreamDisplaySnapshot } from '../domain/chat/ChatStreamDisplayPacer';
+import { ProfileShareSnapshotService } from '../services/share/ProfileShareSnapshotService';
+import { ProfileShareTextService } from '../services/share/ProfileShareTextService';
+import { ProfileShareContextService } from '../services/share/ProfileShareContextService';
+import { OperationMonotonicClock, OperationScheduler } from '../adapters/platform/OperationTimingAdapter';
+import { OperationResourceAlertAdapter } from '../adapters/platform/OperationResourceAlertAdapter';
+import { ScopedModelOperationRunner } from '../adapters/model/ScopedModelOperationRunner';
+import { ModelOperationRunnerPort } from '../ports/model/ModelOperationRunnerPort';
+import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
+import { ChatMessageIdAdapter } from '../adapters/chat/ChatMessageIdAdapter';
+import { CloudLogAdapter } from '../adapters/chat/CloudLogAdapter';
+import { CloudLogViewModel } from '../services/chat/CloudLogViewModel';
+import { StartupSyncSettingAdapter } from '../adapters/data/StartupSyncSettingAdapter';
+import { StartupSyncSettingViewModel } from '../services/data/StartupSyncSettingViewModel';
+import { SyncReminderAdapter } from '../adapters/data/SyncReminderAdapter';
+import { SyncReminderViewModel } from '../services/data/SyncReminderViewModel';
+import { PageBootstrapPort } from '../ports/home/PageBootstrapPort';
+import { PageBootstrapAdapter } from '../adapters/platform/PageBootstrapAdapter';
+import { PageWindowAdapter } from '../adapters/platform/PageWindowAdapter';
+import { PageWindowViewModel } from '../services/home/PageWindowViewModel';
+import { AgentRouteAdapter } from '../adapters/agent/AgentRouteAdapter';
+import { AgentRouteViewModel } from '../services/agent/AgentRouteViewModel';
+import { UIContext } from '@kit.ArkUI';
+import { ChatDisplayViewModel } from '../services/chat/ChatMessageProjection';
+import { ChatAttachmentViewModel } from '../services/chat/ChatAttachmentViewModel';
+import { PrepareAvatarImageUseCase } from '../usecases/avatar/PrepareAvatarImageUseCase';
+import { ChatImageContextUseCase } from '../usecases/chat/ChatImageContextUseCase';
+import { ChatRequestPreparationUseCase } from '../usecases/chat/ChatRequestPreparationUseCase';
+import { HomeStartupViewModel } from '../services/home/HomeStartupViewModel';
+import { MainAgentViewModel } from '../services/agent/MainAgentViewModel';
+import { MainVoiceViewModel } from '../services/voice/MainVoiceViewModel';
+import { PlannerTestViewModel } from '../services/chat/PlannerTestViewModel';
+import { MainChatExecutionAdapter } from '../adapters/chat/MainChatExecutionAdapter';
+import { MainChatExecutionPort } from '../ports/chat/MainChatExecutionPort';
+import { MainChatViewModel } from '../services/chat/MainChatViewModel';
+import { MainAvatarViewModel } from '../services/avatar/MainAvatarViewModel';
+import { MainRecommendationViewModel } from '../services/recommend/MainRecommendationViewModel';
+import { MainPageLifecycleViewModel } from '../services/home/MainPageLifecycleViewModel';
+import { MainPageViewModel } from '../services/home/MainPageViewModel';
+import { PageResourceCoordinator } from '../services/home/PageResourceCoordinator';
+import { PageResourceActions, PageResourcePort } from '../ports/home/PageResourcePort';
+import { MainSettingsNavigationViewModel } from '../services/settings/MainSettingsNavigationViewModel';
+import { isSettingsSectionSelected, settingsParentSection } from '../domain/settings/SettingsNavigationPolicy';
+import { MainTabIndex } from '../domain/home/MainTabIndex';
+import { ChatSessionAdapter } from '../adapters/chat/ChatSessionAdapter';
+import { ManagedConcurrencyLimiter } from '../agent-core/runtime/OperationConcurrency';
+import { AgentConcurrencyAdapter } from '../adapters/agent/AgentConcurrencyAdapter';
+import { AgentRecoveryRegistry } from '../agent-core/runtime/AgentRecoveryRegistry';
+import { ManagedOperation } from '../agent-core/runtime/OperationLifecycle';
+import { AgentCompositionService } from '../services/agent/AgentCompositionService';
+import { AgentWorkspaceService } from '../services/agent/AgentWorkspaceService';
+import { AgentWorkspacePort } from '../ports/agent/AgentWorkspacePort';
+import { RecommendationCoordinatorBindings, RecommendationCoordinatorService } from '../services/recommend/RecommendationCoordinatorService';
+import { RecommendationCoordinatorPort } from '../ports/recommend/RecommendationCoordinatorPort';
+import { buildRecommendationTriggers } from '../recommend/RecommendationTriggerPolicy';
+import { RecPoolItem, RecTrigger } from '../recommend/RecTypes';
+import { MainChatStreamPersistenceService } from '../services/chat/MainChatStreamPersistenceService';
+import { ChatStreamPersistencePort } from '../ports/chat/ChatStreamPersistencePort';
+import { ChatRunStatePort } from '../ports/chat/ChatRunStatePort';
+import { MainChatStreamRun, MainChatStreamViewModel } from '../services/chat/MainChatStreamViewModel';
+import { MainVoiceService } from '../services/voice/MainVoiceService';
+import { ProfileKnockShareService } from '../utils/ProfileKnockShareService';
+import { ProfileKnockShareAdapter } from '../adapters/platform/ProfileKnockShareAdapter';
+import { ProfileKnockSharePort } from '../ports/share/ProfileKnockSharePort';
+import { ChatContextSummaryFallbackUseCase } from '../usecases/chat/ChatContextSummaryFallbackUseCase';
+import { ChatContextComposer } from '../services/chat/ChatContextComposer';
+import { ChatContextBudgetSettings } from '../domain/chat/ChatContextBudget';
+import { ChatSessionViewState } from '../domain/chat/ChatSessionViewState';
+import { ChatVoiceMetadata, VoiceSessionSnapshot } from '../domain/chat/VoiceInteractionTypes';
+import { CHAT_MODE_CLOUD_AGENT } from '../domain/chat/ChatMode';
+import { ChatMessage } from '../domain/chat/ChatSessionTypes';
+import { CloudChatMessage, CloudModelPort } from '../ports/model/CloudModelPort';
+import { AppLogger } from '../utils/AppLogger';
+import { ChatVoiceOrchestrator } from '../services/voice/ChatVoiceOrchestrator';
+import { ChatVoiceOrchestratorHost, ChatVoiceTtsConfig, VoiceConfigPort, VoiceConversationPort, VoiceEventPort, VoiceHostPort, VoiceRuntimePort } from '../ports/voice/VoiceHostPort';
+import { MainVoicePort } from '../ports/voice/MainVoicePort';
+import { VoiceSessionPort } from '../ports/voice/VoiceSessionPort';
+import { PersonalMemoryAgentService } from '../agents/personal-memory/PersonalMemoryAgentService';
+import { DataManagerFacade } from '../datamanager/DataManagerFacade';
+import { DataPipelineModelClient } from '../datamanager/DataPipelineModelClient';
+import { ChatToolRegistry, createDefaultChatToolRegistry } from '../utils/ChatToolRegistry';
+import { ChatSystemPromptContextPort, ChatSystemPromptPort } from '../ports/chat/ChatSystemPromptPort';
+import { ChatSystemPromptUseCase } from '../usecases/chat/ChatSystemPromptUseCase';
+import { buildUserProfilePromptBlock } from '../utils/UserProfilePrompt';
+import { AvatarForegroundAdapter } from '../adapters/data/AvatarForegroundAdapter';
+import { AvatarForegroundViewModel } from '../services/avatar/AvatarForegroundViewModel';
+import { ConfiguredSourceSyncUseCase } from '../usecases/data/ConfiguredSourceSyncUseCase';
+import { MemoryRefreshAdapter } from '../adapters/data/MemoryRefreshAdapter';
+import { SourceMemoryRefreshAdapter } from '../adapters/data/SourceMemoryRefreshAdapter';
+import { SourceMemoryRefreshPort } from '../ports/data/SourceMemoryRefreshPort';
+import { SourceMemoryRefreshUseCase } from '../usecases/data/SourceMemoryRefreshUseCase';
+import { StartupConsentBindings, StartupConsentCallbacks } from '../ports/data/StartupConsentPort';
+import { StartupConsentUseCase } from '../usecases/data/StartupConsentUseCase';
+import { NotificationStatusAdapter } from '../adapters/platform/NotificationStatusAdapter';
+import { CollectionReminderAdapter } from '../adapters/data/CollectionReminderAdapter';
+import { CollectionReminderPort } from '../ports/data/CollectionReminderPort';
+import { MemoryRefreshUseCase } from '../usecases/data/MemoryRefreshUseCase';
+import { ManualMemorySyncUseCase } from '../usecases/data/ManualMemorySyncUseCase';
+import { ManualMemorySyncPort } from '../ports/data/ManualMemorySyncPort';
+import { SyncMetricsFactoryPort, SyncMetricsPort } from '../ports/data/SyncMetricsPort';
+import { SyncMetrics } from '../datamanager/SyncMetrics';
+import { StartupSourceActionsUseCase } from '../usecases/data/StartupSourceActionsUseCase';
+import { StartupSourcePreparationUseCase } from '../usecases/data/StartupSourcePreparationUseCase';
+import { SingleSourceSyncUseCase } from '../usecases/data/SingleSourceSyncUseCase';
+
+class MainSyncMetricsFactory extends SyncMetricsFactoryPort {
+  create(): SyncMetricsPort { return new SyncMetrics(); }
+}
+
+class MainChatSystemPromptContext extends ChatSystemPromptContextPort {
+  private readonly context: () => common.Context;
+  private readonly data: MainDataManagerService;
+  private readonly routing: () => string;
+  constructor(context: () => common.Context, data: MainDataManagerService,
+    routing: () => string) {
+    super(); this.context = context; this.data = data; this.routing = routing;
+  }
+  userProfileBlock(): string { return buildUserProfilePromptBlock(this.context()); }
+  indexedProfileMarkdown(): string { return this.data.isReady() ? this.data.loadProfileMarkdown() : ''; }
+  routingBlock(): string {
+    return this.routing();
+  }
+  reportProfileReadFailure(error: Error): void {
+    AppLogger.warnCause('CloudAgent', 'load profile markdown failed', error);
+  }
+}
+
+export class MainDataBundle {
+  readonly dataManager: MainDataLifecyclePort;
+  readonly home: MainHomeViewModel;
+  readonly syncViewModel: MainDataSyncViewModel;
+  readonly sourceSync: SourceSyncPort;
+  readonly sourceMemoryRefresh: SourceMemoryRefreshPort;
+  private readonly data: MainDataManagerService;
+
+  constructor(data: MainDataManagerService, home: MainHomeViewModel, syncViewModel: MainDataSyncViewModel,
+    sourceSync: SourceSyncPort, sourceMemoryRefresh: SourceMemoryRefreshPort) {
+    this.data = data; this.dataManager = data; this.home = home; this.syncViewModel = syncViewModel;
+    this.sourceSync = sourceSync; this.sourceMemoryRefresh = sourceMemoryRefresh;
+  }
+  createChatSystemPrompt(context: () => common.Context, routing: () => string): ChatSystemPromptPort {
+    return MainCompositionRoot.createChatSystemPrompt(context, this.data, routing);
+  }
+  createAvatarForeground(): AvatarForegroundViewModel { return MainCompositionRoot.createAvatarForeground(this.data); }
+  createAvatarService(): AvatarCommandPort { return MainCompositionRoot.createAvatarService(this.data); }
+  createRecommendationCoordinator(dependencies: MainPageDependencies, filesDir: string,
+    context: () => common.UIAbilityContext, healthMemory: () => AgentMemoryEntry[], key: () => string,
+    setItems: (items: RecPoolItem[]) => void, logError: (scope: string, error: Error) => void): RecommendationCoordinatorPort {
+    return dependencies.createRecommendationCoordinator(filesDir, this.data, context, healthMemory, key, setItems, logError);
+  }
+  createRecommendationViewModel(dependencies: MainPageDependencies, context: () => common.UIAbilityContext,
+    healthMemory: () => AgentMemoryEntry[], key: () => string, setItems: (items: RecPoolItem[]) => void,
+    logError: (scope: string, error: Error) => void): MainRecommendationViewModel {
+    return new MainRecommendationViewModel(
+      (filesDir: string, publish: (items: RecPoolItem[]) => void): RecommendationCoordinatorPort =>
+        dependencies.createRecommendationCoordinator(filesDir, this.data, context, healthMemory, key, publish, logError),
+      setItems, new SystemWallClock());
+  }
+}
+
+export class MainModelBundle {
+  private readonly gateway: MainCloudGateway;
+  private readonly cloudConfig: CloudConfigPort;
+  readonly model: CloudModelPort;
+  constructor(gateway: MainCloudGateway, cloudConfig: CloudConfigPort) {
+    this.gateway = gateway; this.model = gateway; this.cloudConfig = cloudConfig;
+  }
+  syncModelConfig(): DataManagerModelConfig { return this.cloudConfig.syncModel(); }
+  chatReady(): boolean { return this.cloudConfig.chatReady(); }
+  plannerReady(): boolean { return this.cloudConfig.plannerReady(); }
+  plannerEndpoint(): string { return this.cloudConfig.read().plannerBaseUrl; }
+  private shareAnalysisConfig(): ProfileShareAnalysisConfig {
+    let config = this.cloudConfig.read();
+    return { baseUrl: config.plannerBaseUrl, apiKey: cloudPlannerApiKey(config), model: config.plannerModel };
+  }
+  createDataBundle(conversation: HomeComfortConversationPort, context: () => common.UIAbilityContext): MainDataBundle {
+    return MainCompositionRoot.createDataBundle(this.gateway, conversation, context);
+  }
+  createChatRunState(): ChatRunStatePort { return MainCompositionRoot.createChatRunState(this.gateway); }
+  createProfileShareViewModel(onFlush: (sessionId: string, messageId: string, content: string) => void,
+    onDisplay: (snapshot: ChatStreamDisplaySnapshot) => void, onActive: (active: boolean) => void): ProfileShareViewModel {
+    return MainCompositionRoot.createProfileShareViewModel(this.gateway, onFlush, onDisplay, onActive,
+      (): ProfileShareAnalysisConfig => this.shareAnalysisConfig());
+  }
+  createAgentWorkspace(dependencies: MainPageDependencies, filesDir: string, config: () => CloudModelConfig,
+    cloudReady: () => boolean, registry: ChatToolRegistry): AgentWorkspacePort {
+    return dependencies.createAgentWorkspace(filesDir, this.gateway, config, cloudReady, registry);
+  }
+  createAgentViewModel(dependencies: MainPageDependencies): MainAgentViewModel {
+    return new MainAgentViewModel((filesDir: string): AgentWorkspacePort =>
+      dependencies.createAgentWorkspace(filesDir, this.gateway, (): CloudModelConfig => this.cloudConfig.read(),
+        (): boolean => this.cloudConfig.chatReady(), dependencies.chatTools()));
+  }
+  createChatExecution(dependencies: MainPageDependencies, filesDir: () => string): MainChatExecutionPort {
+    return new MainChatExecutionAdapter(dependencies.createMainChatRunService(filesDir), this.gateway,
+      (): CloudModelConfig => this.cloudConfig.read(),
+      (): ChatToolRegistry => dependencies.chatTools(), filesDir);
+  }
+  createMainChatViewModel(state: ChatRunStatePort, persistence: ChatStreamPersistencePort,
+    sessions: () => MainChatSessionViewModel, execution: MainChatExecutionPort,
+    settings: () => ChatContextBudgetSettings, prompt: ChatSystemPromptPort, encoder: ImageEncodingPort): MainChatViewModel {
+    return new MainChatViewModel(state, persistence, sessions,
+      (operationId: string): ChatRequestPreparationUseCase => this.createChatRequestPreparation(this.cloudConfig.read(), operationId,
+        settings(), prompt.systemMessage(), (): boolean => state.cancelRequested, encoder),
+      (thinking: boolean, sessionId: string, messageId: string, generation: number): MainChatStreamRun =>
+        MainCompositionRoot.createChatStreamRun(thinking, persistence, sessionId, messageId, execution, state, generation));
+  }
+  createPlannerConnectionTest(config: CloudModelConfig): PlannerConnectionTestUseCase {
+    return MainCompositionRoot.createPlannerConnectionTestUseCase(this.gateway, config);
+  }
+  createPlannerTestViewModel(): PlannerTestViewModel {
+    return MainCompositionRoot.createPlannerTestViewModel(this.gateway, (): CloudModelConfig => this.cloudConfig.read());
+  }
+  createChatContextComposer(config: CloudModelConfig, operationId: string, settings: ChatContextBudgetSettings,
+    systemMessage: CloudChatMessage, cancelled: () => boolean): ChatContextComposer {
+    return MainCompositionRoot.createChatContextComposer(this.gateway, config, operationId, settings, systemMessage, cancelled);
+  }
+  createChatRequestPreparation(config: CloudModelConfig, operationId: string, settings: ChatContextBudgetSettings,
+    systemMessage: CloudChatMessage, cancelled: () => boolean, encoder: ImageEncodingPort): ChatRequestPreparationUseCase {
+    return new ChatRequestPreparationUseCase(this.createChatContextComposer(config, operationId, settings, systemMessage, cancelled),
+      MainCompositionRoot.createChatImageContextUseCase(encoder));
+  }
+}
+
+export class MainPageDependencies {
+  private readonly storage: DataManagerStorage = new DataManagerStorage();
+  private readonly registry: ChatToolRegistry = createDefaultChatToolRegistry();
+
+  chatTools(): ChatToolRegistry { return this.registry; }
+  initializeDataManager(data: MainDataLifecyclePort, filesDir: string): void { data.initialize(filesDir, this.registry); }
+
+  createRecommendationCoordinator(filesDir: string, dataManager: MainDataManagerService,
+    context: () => common.UIAbilityContext, healthMemory: () => AgentMemoryEntry[], key: () => string,
+    setItems: (items: RecPoolItem[]) => void, logError: (scope: string, error: Error) => void): RecommendationCoordinatorPort {
+    let scenarios = this.createRecommendationScenarios(filesDir, dataManager, context, healthMemory);
+    let service = this.createRecommendationPort(filesDir,
+      (scenarioId: string): RecScenarioDeps => scenarios.forScenario(scenarioId));
+    let probe = this.createTripProbe(filesDir, context, key);
+    return new RecommendationCoordinatorService(service, new RecommendationCoordinatorBindings(
+      (_value: boolean): void => {}, setItems, (now: Date): RecTrigger[] => buildRecommendationTriggers(now),
+      (port: RecommendationPort, canContinue: () => boolean, operation: ManagedOperation<void>): Promise<void> =>
+        probe.run(port, canContinue, operation.cancellation, operation.resources), logError),
+      new OperationResourceAlertAdapter());
+  }
+
+  createMainChatRunService(filesDir: () => string): MainChatRunPort {
+    return MainCompositionRoot.createMainChatRunService(this.storage, filesDir);
+  }
+
+  createAgentWorkspace(filesDir: string, client: MainCloudGateway, config: () => CloudModelConfig,
+    cloudReady: () => boolean, registry: ChatToolRegistry): AgentWorkspacePort {
+    let workspace = MainCompositionRoot.createAgentWorkspace(filesDir, this.storage, client, config, cloudReady);
+    workspace.registerRoutingTool(registry);
+    return workspace;
+  }
+
+  createRecommendationScenarios(filesDir: string, dataManager: MainDataManagerService,
+    context: () => common.Context, healthMemory: () => AgentMemoryEntry[]): RecommendationScenarioPort {
+    return MainCompositionRoot.createRecommendationScenarios(filesDir, this.storage, dataManager, context, healthMemory);
+  }
+
+  createRecommendationPort(filesDir: string, deps: (scenarioId: string) => RecScenarioDeps): RecommendationPort {
+    return MainCompositionRoot.createRecommendationPort(this.storage, filesDir, deps);
+  }
+
+  createTripProbe(filesDir: string, context: () => common.UIAbilityContext, key: () => string): TripProbeService {
+    return MainCompositionRoot.createTripProbe(filesDir, this.storage, context, key);
+  }
+}
+
+export interface MainChatBundleBindings {
+  filesDir: () => string;
+  initialMode: string;
+  settings: () => ChatContextBudgetSettings;
+  onFlush: (sessionId: string, messageId: string, content: string, trace: string[]) => void;
+  onDisplay: (snapshot: ChatStreamDisplaySnapshot) => void;
+}
+
+export class MainChatBundle {
+  readonly runState: ChatRunStatePort;
+  readonly persistence: ChatStreamPersistencePort;
+  readonly chat: MainChatViewModel;
+  private currentSessions: MainChatSessionViewModel;
+  get sessions(): MainChatSessionViewModel { return this.currentSessions; }
+
+  initializeSessions(filesDir: string, mode: string): ChatSessionViewState {
+    this.currentSessions = MainCompositionRoot.createChatSessionViewModel(filesDir, mode);
+    return this.currentSessions.initialize();
+  }
+
+  constructor(model: MainModelBundle, dependencies: MainPageDependencies, encoder: ImageEncodingPort,
+    prompt: ChatSystemPromptPort, bindings: MainChatBundleBindings) {
+    let execution = model.createChatExecution(dependencies, bindings.filesDir);
+    this.currentSessions = MainCompositionRoot.createChatSessionViewModel('', bindings.initialMode);
+    this.runState = model.createChatRunState();
+    this.persistence = MainCompositionRoot.createChatStream(bindings.onFlush, bindings.onDisplay);
+    this.chat = model.createMainChatViewModel(this.runState, this.persistence, (): MainChatSessionViewModel => this.currentSessions, execution,
+      bindings.settings, prompt, encoder);
+  }
+}
+
+export interface MainPageResourceUiActions {
+  profileCancel: () => void;
+  homeCancel: () => void;
+  chatCancel: () => void;
+  chatDispose: () => void;
+  syncTimer: () => void;
+  homeTimer: () => void;
+  report: (phase: string, name: string, error: Error) => void;
+}
+
+export interface MainPageVoiceBindings {
+  filesDir: () => string;
+  isBusy: () => boolean;
+  inputDraft: () => string;
+  setInputDraft: (text: string) => void;
+  publishSession: (state: ChatSessionViewState) => void;
+  onSnapshot: (snapshot: VoiceSessionSnapshot) => void;
+  showMessage: (message: string, duration: number) => void;
+  onOperationEvent: (operationId: string, status: string) => void;
+}
+
+export class MainPageBundle {
+  readonly model: MainModelBundle;
+  readonly data: MainDataBundle;
+  readonly dependencies: MainPageDependencies;
+  readonly agent: MainAgentViewModel;
+  readonly chatSystemPrompt: ChatSystemPromptPort;
+  readonly settingsNavigation: MainSettingsNavigationViewModel;
+  readonly syncProgressTimer: SyncProgressTimer;
+  readonly imageEncoder: ImageEncodingPort;
+  readonly shareImageNavigation: ShareImageNavigationPort;
+  readonly startupSyncSetting: StartupSyncSettingViewModel;
+  readonly syncReminder: SyncReminderViewModel;
+  readonly agentRoute: AgentRouteViewModel;
+  readonly homeStartup: HomeStartupViewModel;
+  readonly avatarForeground: AvatarForegroundViewModel;
+  readonly plannerTest: PlannerTestViewModel;
+  readonly chatDisplay: ChatDisplayViewModel;
+  readonly cloudLog: CloudLogViewModel;
+  readonly pageBootstrap: PageBootstrapPort;
+  readonly pageWindow: PageWindowViewModel;
+  readonly mainSettings: MainSettingsPort;
+  readonly aiAccess: AiAccessPort;
+  readonly collectionReminder: CollectionReminderPort;
+  readonly chatAttachments: ChatAttachmentViewModel;
+  readonly profileKnockShare: ProfileKnockSharePort;
+  readonly voice: MainVoiceViewModel;
+  readonly avatar: MainAvatarViewModel;
+  readonly lifecycle: MainPageViewModel;
+  readonly homeComfortChatStore: HomeComfortChatStore;
+  private resourceCoordinator: PageResourcePort | null = null;
+  private readonly recommendationContext: () => common.UIAbilityContext;
+
+  createChatBundle(bindings: MainChatBundleBindings): MainChatBundle {
+    return new MainChatBundle(this.model, this.dependencies, this.imageEncoder, this.chatSystemPrompt, bindings);
+  }
+  createPageVoiceHost(chat: () => MainChatBundle, context: () => common.UIAbilityContext,
+    ui: MainPageVoiceBindings): VoiceHostPort {
+    return MainCompositionRoot.createVoiceHost({
+      filesDir: ui.filesDir, activeSessionId: (): string => chat().sessions.snapshot().activeSessionId,
+      isBusy: ui.isBusy, ttsConfig: (): ChatVoiceTtsConfig => this.mainSettings.voiceTts(),
+      activeInputDraftTarget: () => ({ id: CHAT_MODE_CLOUD_AGENT, text: ui.inputDraft() }),
+      setInputDraftForTarget: (targetId: string, text: string): void => {
+        if (targetId === CHAT_MODE_CLOUD_AGENT) ui.setInputDraft(text);
+      },
+      currentChatSessionViewState: (): ChatSessionViewState => chat().sessions.snapshot(),
+      updateMessageVoiceMetadata: (sessionId: string, messageId: string, voice?: ChatVoiceMetadata): void => {
+        ui.publishSession(chat().sessions.updateVoiceMetadata(sessionId, messageId, voice));
+      },
+      onSnapshot: ui.onSnapshot, showMessage: ui.showMessage, onOperationEvent: ui.onOperationEvent
+    }, context);
+  }
+  createRecommendation(key: () => string, publish: (items: RecPoolItem[]) => void,
+    logError: (scope: string, error: Error) => void): MainRecommendationViewModel {
+    return this.data.createRecommendationViewModel(this.dependencies, this.recommendationContext,
+      (): AgentMemoryEntry[] => this.agent.memoryEntries('health'), key, publish, logError);
+  }
+
+  pageResources(chat: MainChatBundle, recommendation: MainRecommendationViewModel, profile: ProfileShareViewModel,
+    ui: MainPageResourceUiActions): PageResourcePort {
+    if (this.resourceCoordinator !== null) return this.resourceCoordinator;
+    let actions: PageResourceActions = {
+      shareHide: (): void => this.shareImageNavigation.hide(), shareDispose: (): void => this.shareImageNavigation.dispose(),
+      recommendationHide: (): void => recommendation.invalidate(), recommendationDispose: (): void => recommendation.dispose(),
+      readiness: (): void => this.data.syncViewModel.invalidateReadiness(),
+      syncInvalidate: (): void => this.data.syncViewModel.invalidateCurrent(), syncDispose: (): void => this.data.syncViewModel.dispose(),
+      mail: (): void => this.data.sourceSync.cancelMail(), dataSync: (): void => this.data.dataManager.cancelSync(),
+      avatar: (): void => this.avatar.cancel(), profileCancel: ui.profileCancel, profileDispose: (): void => profile.dispose(),
+      homeCancel: ui.homeCancel, homeDispose: (): void => this.data.home.dispose(),
+      chatCancel: ui.chatCancel, chatDispose: ui.chatDispose, chatRevoke: (): void => chat.runState.revokeAll(),
+      chatStream: (): void => chat.persistence.dispose(), voice: (): void => this.voice.release(),
+      syncTimer: ui.syncTimer, homeTimer: ui.homeTimer, statusBar: (): void => this.pageWindow.restore(),
+      avatarForeground: (): void => this.avatarForeground.dispose(), knockShare: (): void => this.profileKnockShare.dispose(),
+      settleChat: async (): Promise<boolean> => {
+        let results = await Promise.all([chat.runState.settlePrevious(), this.plannerTest.settleCleanup()]);
+        return results[0] && results[1];
+      },
+      settleSync: (): Promise<boolean> => this.data.syncViewModel.settleCleanup(),
+      settleAvatar: async (): Promise<boolean> => {
+        let results = await Promise.all([this.avatar.settleCleanup(), this.avatarForeground.settleCleanup()]);
+        return results[0] && results[1];
+      },
+      settleVoice: (): Promise<boolean> => this.voice.settleCleanup(),
+      settleShare: async (): Promise<boolean> => {
+        let results = await Promise.all([profile.settleCleanup(), this.profileKnockShare.settleCleanup()]);
+        return results[0] && results[1];
+      },
+      settleHome: (): Promise<boolean> => this.data.home.settleCleanup(),
+      settleRecommendation: (): Promise<boolean> => recommendation.settleCleanup(),
+      agentCancel: (): void => this.agent.cancelActive(), agentDispose: (): void => this.agent.dispose(),
+      settleAgent: (): Promise<boolean> => this.agent.settleCleanup(), report: ui.report
+    };
+    this.resourceCoordinator = MainCompositionRoot.createPageResourceCoordinator(actions);
+    return this.resourceCoordinator;
+  }
+
+  constructor(context: () => common.UIAbilityContext,
+    bootstrapContext: () => common.UIAbilityContext, uiContext: () => UIContext, attachmentContext: () => common.Context,
+    voiceHost: () => VoiceHostPort, resources: () => PageResourcePort) {
+    this.recommendationContext = bootstrapContext;
+    this.homeComfortChatStore = MainCompositionRoot.createHomeComfortChatStore();
+    this.model = MainCompositionRoot.createModelBundle();
+    this.dependencies = MainCompositionRoot.createPageDependencies();
+    this.data = this.model.createDataBundle(this.homeComfortChatStore, context);
+    this.agent = this.model.createAgentViewModel(this.dependencies);
+    this.chatSystemPrompt = this.data.createChatSystemPrompt(bootstrapContext,
+      (): string => this.agent.routingPromptBlock());
+    this.settingsNavigation = MainCompositionRoot.createSettingsNavigationViewModel();
+    this.syncProgressTimer = MainCompositionRoot.createSyncProgressTimer();
+    this.imageEncoder = MainCompositionRoot.createImageEncoder();
+    this.shareImageNavigation = MainCompositionRoot.createShareImageNavigation();
+    this.startupSyncSetting = MainCompositionRoot.createStartupSyncSettingViewModel(this.data.sourceSync);
+    this.syncReminder = MainCompositionRoot.createSyncReminderViewModel(this.data.dataManager);
+    this.agentRoute = MainCompositionRoot.createAgentRouteViewModel();
+    this.homeStartup = MainCompositionRoot.createHomeStartupViewModel();
+    this.avatarForeground = this.data.createAvatarForeground();
+    this.plannerTest = this.model.createPlannerTestViewModel();
+    this.chatDisplay = MainCompositionRoot.createChatDisplayViewModel();
+    this.cloudLog = MainCompositionRoot.createCloudLogViewModel();
+    this.pageBootstrap = MainCompositionRoot.createPageBootstrap(bootstrapContext);
+    this.pageWindow = MainCompositionRoot.createPageWindowViewModel(uiContext);
+    this.mainSettings = MainCompositionRoot.createMainSettings();
+    this.aiAccess = MainCompositionRoot.createAiAccess(uiContext);
+    this.collectionReminder = MainCompositionRoot.createCollectionReminder();
+    this.chatAttachments = MainCompositionRoot.createChatAttachmentViewModel(attachmentContext);
+    this.profileKnockShare = MainCompositionRoot.createProfileKnockShare(context);
+    this.voice = MainCompositionRoot.createMainVoiceViewModel(voiceHost);
+    this.lifecycle = MainCompositionRoot.createMainPageViewModel(resources);
+    this.avatar = MainCompositionRoot.createMainAvatarViewModel(
+      (): AvatarCommandPort | null => this.data.dataManager.isReady() ? this.data.createAvatarService() : null,
+      (): boolean => this.data.dataManager.isReady(), this.imageEncoder);
+  }
+}
+
+export class MainCompositionRoot {
+  private static readonly modelConcurrency: ManagedConcurrencyLimiter = new ManagedConcurrencyLimiter(
+    { global: 4, user: 2, agent: 1, maxPending: 32 });
+  private static readonly agentRecovery: AgentRecoveryRegistry = new AgentRecoveryRegistry();
+  static createMainPageBundle(context: () => common.UIAbilityContext,
+    bootstrapContext: () => common.UIAbilityContext, uiContext: () => UIContext,
+    attachmentContext: () => common.Context, voiceHost: () => VoiceHostPort,
+    resources: () => PageResourcePort): MainPageBundle {
+    return new MainPageBundle(context, bootstrapContext, uiContext, attachmentContext, voiceHost, resources);
+  }
+  static createPageDependencies(): MainPageDependencies { return new MainPageDependencies(); }
+  static initializeMainSettingsStorage(): void { initializeMainSettingsStorage(); }
+  static createMainSettings(): MainSettingsPort { return new MainSettingsAdapter(); }
+  static createAiAccess(context: () => UIContext): AiAccessPort { return new AiAccessAdapter(context); }
+  static createCloudConfig(): CloudConfigPort { return new CloudConfigAdapter(); }
+  static createStartupSourceActions(sources: SourceSyncPort, memory: SourceMemoryRefreshPort): StartupSourceActionsUseCase {
+    return new StartupSourceActionsUseCase(sources, memory, new SystemWallClock());
+  }
+  static createStartupSourcePreparation(sources: SourceSyncPort): StartupSourcePreparationUseCase {
+    return new StartupSourcePreparationUseCase(sources, new SystemWallClock());
+  }
+  static createSingleSourceSync(sources: SourceSyncPort, memory: SourceMemoryRefreshPort): SingleSourceSyncUseCase {
+    return new SingleSourceSyncUseCase(sources, memory);
+  }
+  static createStartupConsent(callbacks: StartupConsentCallbacks): StartupConsentUseCase {
+    return new StartupConsentUseCase(new StartupConsentBindings(callbacks, new NotificationStatusAdapter(),
+      new CollectionReminderAdapter()));
+  }
+  static createCollectionReminder(): CollectionReminderPort { return new CollectionReminderAdapter(); }
+  static createShareImageNavigation(): ShareImageNavigationPort {
+    return new ShareImageNavigationCoordinator(new OperationScheduler(), new ShareImageRouteAdapter());
+  }
+  static createHomeComfortChatStore(): HomeComfortChatStore { return new HomeComfortChatStore(); }
+  static createModelBundle(): MainModelBundle {
+    return new MainModelBundle(MainCompositionRoot.createCloudGateway(), MainCompositionRoot.createCloudConfig());
+  }
+  static createAvatarForeground(data: MainDataManagerService): AvatarForegroundViewModel {
+    return new AvatarForegroundViewModel(new AvatarForegroundAdapter(data));
+  }
+  static createConfiguredSourceSync(sources: SourceSyncPort): ConfiguredSourceSyncUseCase {
+    return new ConfiguredSourceSyncUseCase(sources);
+  }
+  static createMemoryRefresh(data: MainDataManagerService, sources: SourceSyncPort): MemoryRefreshUseCase {
+    return new MemoryRefreshUseCase(new MemoryRefreshAdapter(data), sources);
+  }
+  static createManualMemorySync(data: MainDataManagerService, sources: SourceSyncPort): ManualMemorySyncPort {
+    return new ManualMemorySyncUseCase(MainCompositionRoot.createConfiguredSourceSync(sources),
+      MainCompositionRoot.createMemoryRefresh(data, sources), new DataSyncOutcomePolicy(), new MainSyncMetricsFactory());
+  }
+  static createChatSystemPrompt(context: () => common.Context, data: MainDataManagerService,
+    routing: () => string): ChatSystemPromptPort {
+    return new ChatSystemPromptUseCase(new MainChatSystemPromptContext(context, data, routing));
+  }
+  static createChatStreamViewModel(thinkingEnabled: boolean): MainChatStreamViewModel {
+    return new MainChatStreamViewModel(thinkingEnabled);
+  }
+  static createChatStreamRun(thinkingEnabled: boolean, persistence: ChatStreamPersistencePort,
+    sessionId: string, messageId: string, execution: MainChatExecutionPort,
+    runState: ChatRunStatePort, generation: number): MainChatStreamRun {
+    return new MainChatStreamRun(MainCompositionRoot.createChatStreamViewModel(thinkingEnabled), persistence, sessionId,
+      messageId, execution, runState, generation);
+  }
+  static createVoiceService(): MainVoicePort {
+    return new MainVoiceService((host: VoiceHostPort): VoiceSessionPort =>
+      new ChatVoiceOrchestrator(host.contract, new OperationScheduler(), new AiAuthorizationAdapter(), new VoiceTtsAssetAdapter(),
+        new HarmonySpeechRecognizerAsrProvider(), new HarmonyAudioPlayback(), new HarmonyPcmStreamPlayback(),
+        new MimoVoiceClient(), host.microphonePermission, new SystemWallClock()));
+  }
+  static createVoiceHost(host: ChatVoiceOrchestratorHost, context: () => common.UIAbilityContext): VoiceHostPort {
+    return new VoiceHostPort(
+      new VoiceRuntimePort(host.filesDir, host.activeSessionId, host.isBusy, host.ttsConfig),
+      new VoiceConversationPort(host.activeInputDraftTarget, host.setInputDraftForTarget,
+        host.currentChatSessionViewState, host.updateMessageVoiceMetadata),
+      new VoiceEventPort(host.onSnapshot, host.showMessage, host.onOperationEvent), new VoiceConfigPort(host.ttsConfig),
+      new MicrophonePermissionAdapter(context));
+  }
+  static createChatContextComposer(client: MainCloudGateway, config: CloudModelConfig, operationId: string,
+    settings: ChatContextBudgetSettings, systemMessage: CloudChatMessage, cancelled: () => boolean): ChatContextComposer {
+    let fallback = new ChatContextSummaryFallbackUseCase(
+      MainCompositionRoot.createChatContextSummaryUseCase(client, config, operationId), cancelled,
+      (error: Error): void => AppLogger.warnCause('CloudAgent', 'chat context summary request failed, fallback to local summary', error));
+    return new ChatContextComposer({ settings: settings, systemMessage: systemMessage,
+      summarize: (previous: string, messages: ChatMessage[]): Promise<string> => fallback.summarize(previous, messages) });
+  }
+  static createProfileKnockShare(context: () => common.UIAbilityContext): ProfileKnockSharePort {
+    return new ProfileKnockShareAdapter(context, new ProfileKnockShareService());
+  }
+  static createChatStream(onFlush: (sessionId: string, messageId: string, content: string, trace: string[]) => void,
+    onDisplay: (snapshot: ChatStreamDisplaySnapshot) => void): ChatStreamPersistencePort {
+    return new MainChatStreamPersistenceService(onFlush, onDisplay, new SystemWallClock(), new OperationScheduler());
+  }
+  static createAgentWorkspace(filesDir: string, storage: DataManagerStorage, client: MainCloudGateway,
+    config: () => CloudModelConfig, cloudReady: () => boolean): AgentWorkspaceService {
+    let composition = AgentCompositionService.initialize(filesDir, storage, client, config,
+      new AgentConcurrencyAdapter(MainCompositionRoot.modelConcurrency),
+      (retry: () => Promise<boolean>): (() => void) => MainCompositionRoot.agentRecovery.track(retry));
+    return new AgentWorkspaceService(composition.directory, composition.targets,
+      { filesDir: filesDir, cloudReady: cloudReady }, MainCompositionRoot.createPhotoPicker());
+  }
+  static createChatSessionViewModel(filesDir: string, mode: string): MainChatSessionViewModel {
+    return new MainChatSessionViewModel(filesDir, mode, new ChatSessionAdapter(), new ChatMessageIdAdapter(),
+      new SystemWallClock());
+  }
+
+  static createCloudLogViewModel(): CloudLogViewModel { return new CloudLogViewModel(new CloudLogAdapter()); }
+  static createStartupSyncSettingViewModel(sources: SourceSyncPort): StartupSyncSettingViewModel {
+    return new StartupSyncSettingViewModel(new StartupSyncSettingAdapter(sources));
+  }
+  static createSyncReminderViewModel(data: MainDataLifecyclePort): SyncReminderViewModel {
+    return new SyncReminderViewModel(new SyncReminderAdapter(data));
+  }
+  static createPageBootstrap(context: () => common.UIAbilityContext): PageBootstrapPort {
+    return new PageBootstrapAdapter(context);
+  }
+  static createPageWindowViewModel(context: () => UIContext): PageWindowViewModel {
+    return new PageWindowViewModel(new PageWindowAdapter(context));
+  }
+  static createAgentRouteViewModel(): AgentRouteViewModel { return new AgentRouteViewModel(new AgentRouteAdapter()); }
+
+  static createChatDisplayViewModel(): ChatDisplayViewModel { return new ChatDisplayViewModel(); }
+  static createChatAttachmentViewModel(context: () => common.Context): ChatAttachmentViewModel {
+    return new ChatAttachmentViewModel((): ChatCameraPort => MainCompositionRoot.createChatCamera(context()),
+      MainCompositionRoot.createPhotoPicker());
+  }
+
+  static createPrepareAvatarImageUseCase(encoder: ImageEncodingPort): PrepareAvatarImageUseCase {
+    return new PrepareAvatarImageUseCase(encoder);
+  }
+
+  static createChatImageContextUseCase(encoder: ImageEncodingPort): ChatImageContextUseCase {
+    return new ChatImageContextUseCase(encoder);
+  }
+
+  static createHomeStartupViewModel(): HomeStartupViewModel {
+    return new HomeStartupViewModel((callbacks: StartupConsentCallbacks, isCurrent: () => boolean): Promise<void> =>
+      MainCompositionRoot.createStartupConsent(callbacks).run(isCurrent));
+  }
+  static createMainVoiceViewModel(host: () => VoiceHostPort): MainVoiceViewModel {
+    return new MainVoiceViewModel(MainCompositionRoot.createVoiceService(), host, 'main-index');
+  }
+  static createMainAvatarViewModel(service: () => AvatarCommandPort | null, ready: () => boolean,
+    encoder: ImageEncodingPort): MainAvatarViewModel {
+    return new MainAvatarViewModel(service, ready, MainCompositionRoot.createPrepareAvatarImageUseCase(encoder));
+  }
+  static createPageLifecycleViewModel(): MainPageLifecycleViewModel { return new MainPageLifecycleViewModel(); }
+  static createMainPageViewModel(resources: () => PageResourcePort): MainPageViewModel {
+    return new MainPageViewModel(resources);
+  }
+  static createPageResourceCoordinator(actions: PageResourceActions): PageResourcePort {
+    return new PageResourceCoordinator(actions);
+  }
+
+  static createSettingsNavigationViewModel(): MainSettingsNavigationViewModel {
+    return new MainSettingsNavigationViewModel(isSettingsSectionSelected, settingsParentSection, MainTabIndex.Mine);
+  }
+  private static createModelOperationRunner(client: MainCloudGateway, ownerId: string): ModelOperationRunnerPort {
+    return new ScopedModelOperationRunner(client, ownerId,
+      { clock: new OperationMonotonicClock(), scheduler: new OperationScheduler(), deadlineMs: 120000 },
+      new OperationResourceAlertAdapter(), MainCompositionRoot.modelConcurrency, 'local-user');
+  }
+  static createProfileShareSnapshot(): ProfileShareSnapshotService {
+    return new ProfileShareSnapshotService(new ProfileShareTextService(), new ProfileShareContextService(),
+      new SystemWallClock());
+  }
+  static createProfileShareStream(onFlush: (sessionId: string, messageId: string, content: string) => void,
+    onDisplay: (snapshot: ChatStreamDisplaySnapshot) => void): ProfileShareStreamService {
+    return new ProfileShareStreamService(MainCompositionRoot.createChatStream(
+      (sessionId: string, messageId: string, content: string, _trace: string[]): void =>
+        onFlush(sessionId, messageId, content), onDisplay));
+  }
+  static createProfileShareAnalysis(client: MainCloudGateway): ProfileShareAnalysisService {
+    return new ProfileShareAnalysisService(client, MainCompositionRoot.createModelOperationRunner(client, 'share'));
+  }
+  static createProfileShareViewModel(client: MainCloudGateway,
+    onFlush: (sessionId: string, messageId: string, content: string) => void,
+    onDisplay: (snapshot: ChatStreamDisplaySnapshot) => void, onActive: (active: boolean) => void,
+    readConfig: () => ProfileShareAnalysisConfig): ProfileShareViewModel {
+    return new ProfileShareViewModel(MainCompositionRoot.createProfileShareAnalysis(client),
+      MainCompositionRoot.createProfileShareStream(onFlush, onDisplay), onActive,
+      MainCompositionRoot.createProfileShareSnapshot(), readConfig, new ChatMessageIdAdapter(), new SystemWallClock());
+  }
+  static createMainChatRunService(storage: DataManagerStorage, filesDir: () => string): MainChatRunPort {
+    return new MainChatRunService(new ChatOrchestrator(new AgentRunService()),
+      (): FileStorePort => new DataManagerFileStoreAdapter(storage, filesDir()), new AgentScopeFactory());
+  }
+  static createRecommendationScenarios(filesDir: string, storage: DataManagerStorage,
+    dataManager: MainDataManagerService, context: () => common.Context,
+    healthMemory: () => AgentMemoryEntry[]): RecommendationScenarioPort {
+    return new RecommendationScenarioAdapter(filesDir, storage, new HomeDataQueryAdapter(dataManager), context, healthMemory);
+  }
+  static createTripProbe(filesDir: string, storage: DataManagerStorage,
+    context: () => common.UIAbilityContext, key: () => string): TripProbeService {
+    return new TripProbeService(new TripProbeAdapter(filesDir, storage, context, key));
+  }
+  static createRecommendationPort(storage: DataManagerStorage, filesDir: string,
+    deps: (scenarioId: string) => RecScenarioDeps): RecommendationPort {
+    let service = new RecService(storage, filesDir, deps);
+    service.register(new MealScenario(storage));
+    service.register(new ExpressScenario(storage, (): string => filesDir));
+    service.register(new TripScenario(storage, (): string => filesDir));
+    return new RecommendationAdapter(service);
+  }
+  static createRecommendationService(storage: DataManagerStorage, filesDir: string,
+    deps: (scenarioId: string) => RecScenarioDeps, clock: () => number): RecService {
+    return new RecService(storage, filesDir, deps, clock);
+  }
+  static createPhotoPicker(): PhotoPickerPort { return new GalleryPhotoPicker(); }
+  static createChatCamera(context: common.Context): ChatCameraPort { return new ChatCameraAdapter(context); }
+  static createImageEncoder(): ImageEncodingPort { return new AgentImageEncoder(); }
+  static createHomeDateRefreshTimer(): HomeDateRefreshTimer {
+    return new HomeDateRefreshTimer(new SystemPeriodicScheduler());
+  }
+  static createSyncProgressTimer(): SyncProgressTimer {
+    return new SyncProgressTimer(new SystemPeriodicScheduler(), new SystemWallClock());
+  }
+  static createDataBundle(client: MainCloudGateway, conversation: HomeComfortConversationPort,
+    context: () => common.UIAbilityContext): MainDataBundle {
+    let dataManager = new MainDataManagerService((filesDir: string): DataManagerFacade =>
+      MainCompositionRoot.createDataManagerFacade(filesDir));
+    let command = DataSyncCommandService.fromConfigPort(new DataSyncConfigPort((): DataSyncRetryPolicy =>
+      new DataSyncRetryPolicy()));
+    let lifecycle = new DataSyncLifecycleService((id: string): ManagedOperation<void> =>
+      new ManagedOperation<void>(id, id, null, new OperationResourceAlertAdapter(), 'data-sync'));
+    let sourceSync = new MainSourceSyncService((): CloudModelPort => new CloudModelClient(),
+      (): ManagedOperation<void> => MainCompositionRoot.createMailOperation(),
+      new CalendarSourceAdapter(context, new OperationResourceAlertAdapter()));
+    let sourceMemory = new SourceMemoryRefreshUseCase(new SourceMemoryRefreshAdapter(dataManager));
+    return new MainDataBundle(dataManager, MainCompositionRoot.createHomeViewModel(dataManager, client, conversation),
+      new MainDataSyncViewModel(command, lifecycle, new DataSyncProgressProjector(),
+        new DataSyncOutcomePolicy(), new DataSyncStartupOutcomePolicy(), new DataSyncManualOutcomePolicy(), sourceSync,
+        sourceSync, MainCompositionRoot.createSingleSourceSync(sourceSync, sourceMemory),
+        MainCompositionRoot.createManualMemorySync(dataManager, sourceSync),
+        MainCompositionRoot.createStartupSourceActions(sourceSync, sourceMemory),
+        MainCompositionRoot.createStartupSourcePreparation(sourceSync)),
+      sourceSync,
+      sourceMemory);
+  }
+  static createCloudGateway(): MainCloudGateway { return new CloudModelClient(); }
+  private static mailOperationSequence: number = 0;
+  static createMailOperation(): ManagedOperation<void> {
+    let id = 'mail-' + (++MainCompositionRoot.mailOperationSequence).toString();
+    return new ManagedOperation<void>(id, id,
+      { clock: new OperationMonotonicClock(), scheduler: new OperationScheduler(), deadlineMs: 300000 },
+      new OperationResourceAlertAdapter(), 'mail');
+  }
+  static createDataManagerFacade(filesDir: string): DataManagerFacade {
+    return new DataManagerFacade(filesDir, new DataPipelineModelClient(new CloudModelClient()),
+      new OperationResourceAlertAdapter());
+  }
+  static createGalleryCloudClient(): CloudModelClient { return new CloudModelClient(); }
+  static createPersonalMemoryAgent(): PersonalMemoryAgentService {
+    return new PersonalMemoryAgentService(new CloudModelClient());
+  }
+  static createHomeAiPort(client: MainCloudGateway): HomeAiPort {
+    return new HomeAiAdapter(client, (): CloudModelConfig => readChatCloudConfig(),
+      MainCompositionRoot.createModelOperationRunner(client, 'home-ai'));
+  }
+  static createChatRunState(client: MainCloudGateway): ChatRunStatePort {
+    return new MainChatRunStateService(new ChatRunControlAdapter(client), MainCompositionRoot.modelConcurrency,
+      { clock: new OperationMonotonicClock(), scheduler: new OperationScheduler(), deadlineMs: 120000 },
+      new OperationResourceAlertAdapter(), (): Promise<void> => MainCompositionRoot.agentRecovery.recoverAll());
+  }
+  static createHomeViewModel(dataManager: MainDataManagerService, client: MainCloudGateway,
+    conversation: HomeComfortConversationPort): MainHomeViewModel {
+    return new MainHomeViewModel(new HomeDataQueryAdapter(dataManager), MainCompositionRoot.createHomeAiPort(client),
+      (filesDir: string): HomeComfortCachePort => new HomeComfortConcernStore(filesDir), conversation, new SystemWallClock(),
+      MainCompositionRoot.createHomeDateRefreshTimer());
+  }
+
+  static createHomeTaskSuggestionUseCase(client: MainCloudGateway, config: CloudModelConfig): HomeTaskSuggestionUseCase {
+    return new HomeTaskSuggestionUseCase(new HomePlannerAdapter(client, config));
+  }
+
+  static createAvatarService(dataManager: MainDataManagerService): AvatarCommandPort {
+    return new MainAvatarService(new AvatarDataAdapter(dataManager),
+      { clock: new OperationMonotonicClock(), scheduler: new OperationScheduler(), deadlineMs: 120000 },
+      new OperationResourceAlertAdapter(), MainCompositionRoot.modelConcurrency);
+  }
+
+  static createHomeComfortConcernUseCase(client: MainCloudGateway, config: CloudModelConfig): HomeComfortConcernUseCase {
+    return new HomeComfortConcernUseCase(new HomePlannerAdapter(client, config));
+  }
+
+  static createHomeComfortChatUseCase(client: MainCloudGateway, config: CloudModelConfig): HomeComfortChatUseCase {
+    return new HomeComfortChatUseCase(new HomePlannerAdapter(client, config));
+  }
+
+  static createChatContextSummaryUseCase(client: MainCloudGateway, config: CloudModelConfig,
+    operationId: string): ChatContextSummaryUseCase {
+    return new ChatContextSummaryUseCase(new ChatSummaryAdapter(client, config, operationId));
+  }
+
+  static createPlannerConnectionTestUseCase(client: MainCloudGateway, config: CloudModelConfig): PlannerConnectionTestUseCase {
+    return new PlannerConnectionTestUseCase(new HomePlannerAdapter(client, config));
+  }
+  static createPlannerTestViewModel(client: MainCloudGateway, config: () => CloudModelConfig): PlannerTestViewModel {
+    return new PlannerTestViewModel(MainCompositionRoot.createModelOperationRunner(client, 'planner-test'),
+      (operationId: string): Promise<string> =>
+        new PlannerConnectionTestUseCase(new HomePlannerAdapter(client, config(), operationId)).test());
+  }
+}

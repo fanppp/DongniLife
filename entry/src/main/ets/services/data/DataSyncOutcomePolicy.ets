@@ -1,4 +1,6 @@
-export class DataSyncOutcomePolicy {
+import { DataSyncOutcomePort } from '../../ports/data/DataSyncOutcomePort';
+
+export class DataSyncOutcomePolicy implements DataSyncOutcomePort {
   sourceError(calendarError: string, mailError: string): string {
     return [calendarError.length > 0 ? '日历：' + calendarError : '',
       mailError.length > 0 ? '邮件：' + mailError : '']

@@ -6,6 +6,7 @@ import { MemoryChangeJournal } from './MemoryChangeJournal';
 
 const EMPTY_SHA256: string = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 type ListFileEntry = string | Record<string, Object | string | number | boolean | null>;
+interface StorageReadError { code?: number; }
 
 export class DataManagerStorage {
   private readPrefix: string = '';
@@ -22,6 +23,11 @@ export class DataManagerStorage {
     let cached = this.readCache.get(path);
     if (cached !== undefined) { this.readBytes -= cached.length * 2; this.readCache.delete(path); }
   }
+  prepareExternalWrite(path: string): void {
+    MemoryChangeJournal.beforeMutation(path, this);
+    this.invalidateRead(path);
+  }
+  invalidateExternalWrite(path: string): void { this.invalidateRead(path); }
   join(...parts: string[]): string {
     let filtered = parts
       .filter((part: string) => part.length > 0)
@@ -123,6 +129,22 @@ export class DataManagerStorage {
     } catch (e) {
       return fallback;
     }
+  }
+
+  readTextForUpdate(path: string): string | null {
+    let file: fs.File;
+    try { file = fs.openSync(path, fs.OpenMode.READ_ONLY); }
+    catch (error) {
+      if ((error as StorageReadError).code === 13900002) return null;
+      throw error as Error;
+    }
+    try {
+      let stat = fs.statSync(file.fd);
+      if (stat.size === 0) return '';
+      let buffer = new ArrayBuffer(stat.size);
+      if (fs.readSync(file.fd, buffer) !== stat.size) throw new Error('incomplete file read');
+      return this.decodeText(new Uint8Array(buffer));
+    } finally { fs.closeSync(file); }
   }
 
   writeText(path: string, content: string): void {

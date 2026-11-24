@@ -1,4 +1,5 @@
 import { HomeComfortChatMessage, HomeComfortConcern } from './HomeEmotionalSupport';
+import { HomeComfortConversationPort } from '../../ports/home/HomeComfortConversationPort';
 
 export interface HomeComfortChatSession {
   id: number;
@@ -8,9 +9,9 @@ export interface HomeComfortChatSession {
   error: string;
 }
 
-// Owned by Index, with the same lifetime as the current concern batch, rather than the chat cover.
+// Shared by the page bundle and the chat cover for the lifetime of the concern batch.
 @Observed
-export class HomeComfortChatStore {
+export class HomeComfortChatStore implements HomeComfortConversationPort {
   sessions: HomeComfortChatSession[] = [];
   private sessionSequence: number = 0;
   private messageSequence: number = 0;
@@ -39,6 +40,15 @@ export class HomeComfortChatStore {
   clear(): void {
     // Keep the generation counter: a late response must not match a new casual-chat session after refresh.
     this.sessions = [];
+  }
+
+  cancelPending(): void {
+    this.sessions = this.sessions.map((session: HomeComfortChatSession): HomeComfortChatSession => {
+      if (!session.sending) return session;
+      this.sessionSequence++;
+      return { id: this.sessionSequence, concernId: session.concernId, messages: session.messages,
+        sending: false, error: '' };
+    });
   }
 
   async send(concern: HomeComfortConcern, text: string,

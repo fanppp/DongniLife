@@ -34,7 +34,8 @@ interface McpEmptyParams {}
 
 export function parseMcpResponse(raw: string): McpJsonRpcResponse {
   let trimmed = raw.trim();
-  if (trimmed.startsWith('data:')) {
+  if (trimmed.startsWith('data:') || trimmed.startsWith('event:') || trimmed.startsWith('id:') ||
+    trimmed.startsWith('retry:') || trimmed.startsWith(':')) {
     let lines = trimmed.split('\n');
     for (let i = lines.length - 1; i >= 0; i--) {
       let line = lines[i].trim();

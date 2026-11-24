@@ -1,6 +1,7 @@
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
+import { PhotoPickerPort } from '../../ports/platform/PhotoPickerPort';
 
-export class GalleryPhotoPicker {
+export class GalleryPhotoPicker implements PhotoPickerPort {
   async selectImageUris(maxSelectNumber: number = 9): Promise<string[]> {
     try {
       let options = new photoAccessHelper.PhotoSelectOptions();

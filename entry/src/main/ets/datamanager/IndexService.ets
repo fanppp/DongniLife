@@ -2,6 +2,7 @@ import { JSON as ArkJSON } from '@kit.ArkTS';
 import { DataManagerPaths } from './DataManagerPaths';
 import { DataManagerStorage } from './DataManagerStorage';
 import { DataPipelineModelClient, buildEnrichPromptPreview } from './DataPipelineModelClient';
+import { SyncCancelledError } from '../domain/data/SyncCancelledError';
 import { ProfileBlockCache, PROFILE_BLOCK_POLICY } from './ProfileBlockCache';
 import { profileEvidenceText } from './ProfileEvidence';
 import { IndexWriteBatch } from './IndexWriteBatch';
@@ -454,16 +455,22 @@ export class IndexService {
   }
 
   async build(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback,
-    selection?: IndexSourceSelection): Promise<IndexBuildResult> {
+    selection?: IndexSourceSelection, canContinue?: () => boolean): Promise<IndexBuildResult> {
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
     this.ensureCommitted();
     let batch = new IndexWriteBatch(this.paths.indexesRoot, this.storage);
     let worker = new IndexService(this.paths, batch, this.modelClient);
     try {
       let result = await worker.buildPrepared(modelConfig, progress, selection);
+      if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
       batch.commit();
       this.syncEvents = this.readScope ? worker.syncEvents : null;
       return result;
-    } catch (e) { this.syncEvents = null; throw new Error((e as Error).message || '索引构建失败，请重试'); }
+    } catch (e) {
+      this.syncEvents = null;
+      if (e instanceof SyncCancelledError) throw e;
+      throw new Error((e as Error).message || '索引构建失败，请重试');
+    }
   }
 
   private async buildPrepared(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback,
@@ -834,6 +841,7 @@ export class IndexService {
           result = await this.buildSourceIndex(statePath, relativePath, previousManifest, previousEvents,
             imageReferences, modelConfig, sourceProgress);
         } catch (e) {
+          if (e instanceof SyncCancelledError) throw e;
           let err = e as Error;
           dataManagerWarn('SYNC_SOURCE_FAILED source=' + relativePath + ' error=' + err.message);
           throw new Error(sourceAppDisplayName(relativePath) + '：' + err.message);

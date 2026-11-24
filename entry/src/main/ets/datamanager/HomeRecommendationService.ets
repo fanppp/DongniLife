@@ -1,6 +1,7 @@
 import { DataManagerPaths } from './DataManagerPaths';
 import { DataManagerStorage } from './DataManagerStorage';
 import { DataPipelineModelClient } from './DataPipelineModelClient';
+import { SyncCancelledError } from '../domain/data/SyncCancelledError';
 import { IndexService } from './IndexService';
 import { dataManagerError, dataManagerInfo } from './DataManagerLog';
 import { cachedUserProfilePromptBlock } from '../utils/UserProfilePrompt';
@@ -163,9 +164,12 @@ export class HomeRecommendationService {
     this.indexService = indexService;
   }
 
-  async build(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback, forceWhenEmpty: boolean = false): Promise<HomeRecommendationBuildResult> {
+  async build(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback, forceWhenEmpty: boolean = false,
+    canContinue?: () => boolean): Promise<HomeRecommendationBuildResult> {
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
     this.paths.ensureBaseDirs();
     this.emitProgress(progress, '索引', '正在生成待办推荐', 0, 100, 99);
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
     let context = this.planningContext();
     let inputHash = this.inputHash(context, modelConfig);
     let previous = this.loadDocument();
@@ -177,6 +181,7 @@ export class HomeRecommendationService {
     let shouldRebuildEmpty = forceWhenEmpty && context.candidateEventIds.length > 0 && previousEmptyButMissing;
     if (previous.input_hash === inputHash && !shouldRebuildEmpty) {
       if (pruneResult.prunedCount > 0) {
+        if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
         this.storage.writeJsonAtomic(this.paths.homeRecommendationsPath(), previous as Object);
       }
       dataManagerInfo(`Home recommendations reused: events=${context.candidateEventIds.length}, recommendations=${previous.recommendations.length}, pruned=${pruneResult.prunedCount}`);
@@ -191,6 +196,7 @@ export class HomeRecommendationService {
       dataManagerInfo(`Home recommendations empty, rebuild requested: events=${context.candidateEventIds.length}`);
     }
     let recommendations = await this.buildIncrementalRecommendations(previous, context, modelConfig);
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
     let document: HomeRecommendationsDocument = {
       generated_at: nowIsoLocal(),
       input_hash: inputHash,
@@ -337,6 +343,7 @@ export class HomeRecommendationService {
         let planned = await this.modelClient.planHomeRecommendations(remainingContext.plannerEvents, remainingContext.today, modelConfig);
         recommendations = recommendations.concat(this.normalizeRecommendations(planned, remainingContext, usedIds));
       } catch (e) {
+        if (e instanceof SyncCancelledError) throw e;
         let err = e as Error;
         dataManagerError(`Home recommendation planner failed: ${err.message}`);
       }

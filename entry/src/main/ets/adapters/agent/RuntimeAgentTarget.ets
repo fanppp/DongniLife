@@ -1,4 +1,4 @@
-import { AgentExecutionTarget, AgentImageAttachments, AgentRunResult, AgentTargetSpec } from './AgentAdapterTypes';
+import { AgentExecutionTarget, AgentImageAttachments, AgentParentRun, AgentRunResult, AgentTargetSpec } from './AgentAdapterTypes';
 import { AgentRuntime } from '../../agent-core/runtime/AgentRuntime';
 import { AgentScopeFactory } from '../../agent-core/module/AgentScopeFactory';
 import { AgentRuntimeSpec } from '../../agent-core/runtime/AgentRuntimeTypes';
@@ -10,6 +10,7 @@ import { RuntimeEvent } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { ClockPort } from '../../agent-core/ports/AgentPorts';
 
 export class RuntimeAgentTarget implements AgentExecutionTarget {
+  private static nextRunSequence: number = 0;
   private spec: AgentTargetSpec;
   private runtimeSpec: AgentRuntimeSpec;
   private runtime: AgentRuntime;
@@ -20,14 +21,16 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
   private lastToolCallCount: number = 0;
   private listeners: AgentEventListener[] = [];
   private clock?: ClockPort;
+  private readonly flushEvents: (() => Promise<void>) | undefined;
 
   constructor(spec: AgentTargetSpec, runtimeSpec: AgentRuntimeSpec, runtime: AgentRuntime,
-    scopeFactory: AgentScopeFactory, clock?: ClockPort) {
+    scopeFactory: AgentScopeFactory, clock?: ClockPort, flushEvents?: () => Promise<void>) {
     this.spec = spec;
     this.runtimeSpec = runtimeSpec;
     this.runtime = runtime;
     this.scopeFactory = scopeFactory;
     this.clock = clock;
+    this.flushEvents = flushEvents;
     this.runtime.setEventSink((event: RuntimeEvent): void => { this.emitRuntimeEvent(event); });
   }
 
@@ -50,7 +53,7 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
     return this.running;
   }
 
-  async prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string): Promise<AgentRunResult> {
+  async prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string, parent?: AgentParentRun): Promise<AgentRunResult> {
     let hasUris = images !== undefined && images.uris !== undefined && images.uris.length > 0;
     let hasDataUrls = images !== undefined && images.dataUrls !== undefined && images.dataUrls.length > 0;
     if (hasUris && hasDataUrls) {
@@ -77,26 +80,36 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
     this.cancelRequested = false;
     this.lastIterations = 0;
     this.lastToolCallCount = 0;
-    let runId = (runIdPrefix === undefined ? 'runtime-' : runIdPrefix) + this.now().toString();
+    let runId = (runIdPrefix === undefined ? 'runtime-' : runIdPrefix) + this.now().toString() + '-' +
+      (++RuntimeAgentTarget.nextRunSequence).toString();
     let scope = this.scopeFactory.create({
       agentId: this.spec.id,
-      userId: 'agent-user:' + this.spec.id,
+      userId: parent === undefined ? 'local-user' : parent.userId,
+      namespaceUserId: 'agent-user:' + this.spec.id,
       sessionId: 'agent-session:' + this.spec.id,
-      runId: runId
+      runId: runId, parentRunId: parent === undefined ? undefined : parent.runId,
+      traceId: parent === undefined ? undefined : parent.traceId
     });
+    let imagePaths: string[] = [];
+    let imagesTransferred: boolean = false;
     try {
       this.emit(makeAgentStart(this.spec.id, runId, this.now(), text, '',
         this.runtimeSpec.model, this.runtimeSpec.tools.map((tool): string => tool.definition.name)));
+      await this.runtime.retryResourceCleanup();
+      if (this.cancelRequested) throw new Error('Agent run cancelled.');
       let dataUrls: string[] = images === undefined || images.dataUrls === undefined ? [] : images.dataUrls.slice();
-      let imagePaths: string[] = [];
       if (images !== undefined && images.uris !== undefined && images.uris.length > 0) {
         imagePaths = await this.spec.sessionStore.adoptImages(images.uris);
         for (let i = 0; i < imagePaths.length; i++) {
+          if (this.cancelRequested) throw new Error('Agent run cancelled.');
           dataUrls.push(await AgentImageEncoder.encodeUri(imagePaths[i]));
         }
       }
+      if (this.cancelRequested) throw new Error('Agent run cancelled.');
+      imagesTransferred = true;
       let result = await this.runtime.prompt({ text: text, scope: scope,
         imageDataUrls: dataUrls, imagePaths: imagePaths }, this.runtimeSpec);
+      if (this.cancelRequested) throw new Error('Agent run cancelled.');
       this.emit(makeAgentEnd(this.spec.id, runId, new Date().getTime(), result.content,
         result.finishReason, result.iterations, result.toolCallCount, result.finishReason === 'limit'));
       return {
@@ -121,7 +134,14 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
       }
       throw error as Error;
     } finally {
-      this.running = false;
+      try {
+        if (!imagesTransferred && imagePaths.length > 0 && this.spec.sessionStore.discardAdoptedImages !== undefined) {
+          await this.spec.sessionStore.discardAdoptedImages(imagePaths);
+        }
+      } finally {
+        try { if (this.flushEvents !== undefined) await this.flushEvents(); }
+        finally { this.running = false; }
+      }
     }
   }
 
@@ -180,6 +200,14 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
       this.runtime.cancel();
       return;
     }
+  }
+
+  async settleCleanup(): Promise<boolean> {
+    if (this.running) return false;
+    if (this.runtime.hasPendingCleanup()) {
+      try { await this.runtime.retryResourceCleanup(); } catch (_error) { return false; }
+    }
+    return !this.running && !this.runtime.hasPendingCleanup();
   }
 
   private now(): number {

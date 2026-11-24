@@ -120,8 +120,10 @@ export struct SettingsCenterPage {
   @StorageProp(PRIVACY_STATE_KEY) privacyConsentState: string = 'unselected';
   @Link autoConfirm: boolean;
   @Link cloudAutoConfirm: boolean;
-  @Link @Watch('onSelectedSectionChanged') selectedSectionId: number;
-  @Link @Watch('onScrollTargetChanged') scrollTarget: number;
+  @Prop @Watch('onSelectedSectionChanged') selectedSectionId: number = SETTINGS_SECTION_NONE;
+  @Prop @Watch('onScrollTargetChanged') scrollTarget: number = SettingsScrollTarget.None;
+  onSelectSection: (section: number) => void = (_section: number): void => {};
+  onScrollTargetChange: (target: number) => void = (_target: number): void => {};
   private detailScrollRevision: number = 0;
   onBackRequest: () => boolean = (): boolean => false;
   @Link cloudOutput: string;
@@ -273,7 +275,7 @@ export struct SettingsCenterPage {
     if (!isSettingsSectionSelected(this.selectedSectionId)) { return; }
     try {
       this.detailScroller.scrollEdge(Edge.Top);
-      this.scrollTarget = SettingsScrollTarget.None;
+      this.onScrollTargetChange(SettingsScrollTarget.None);
     } catch (e) {}
   }
 
@@ -296,20 +298,20 @@ export struct SettingsCenterPage {
   aboutToDisappear(): void { this.detailScrollRevision++; }
 
   private openSection(id: SettingsSectionId): void {
-    this.scrollTarget = SettingsScrollTarget.None;
-    this.selectedSectionId = normalizeSettingsSectionId(id);
+    this.onScrollTargetChange(SettingsScrollTarget.None);
+    this.onSelectSection(normalizeSettingsSectionId(id));
   }
 
   private onSelectedSectionChanged(): void {
     this.closeSensitiveInputs();
-    if (this.selectedSectionId !== SettingsSectionId.ModelAgents) { this.scrollTarget = SettingsScrollTarget.None; }
+    if (this.selectedSectionId !== SettingsSectionId.ModelAgents) { this.onScrollTargetChange(SettingsScrollTarget.None); }
     this.scheduleDetailScroll();
   }
 
   private closeSection(): void {
     this.closeSensitiveInputs();
     if (this.onBackRequest()) { return; }
-    this.selectedSectionId = settingsParentSection(this.selectedSectionId);
+    this.onSelectSection(settingsParentSection(this.selectedSectionId));
   }
 
   private sectionInitial(id: SettingsSectionId): string {

@@ -5,8 +5,11 @@ import { JSON as ArkJSON, util } from '@kit.ArkTS';
 import { parseJsonCompat } from '../JsonCompat';
 import { decodeUtf8Compat } from '../TextEncodingCompat';
 import { normalizeVoiceTtsPreset } from './VoiceTtsPresets';
+import { MimoAudioFormat, MimoVoiceConfig, MimoTtsSynthesisResult, MimoTtsStreamCallbacks,
+  MimoTtsStreamRequestControl, MimoTtsStreamResult, MimoTtsStreamConfig, VoiceSynthesisPort } from '../../ports/voice/VoiceSynthesisPort';
+export { MimoAudioFormat, MimoVoiceConfig, MimoTtsSynthesisResult, MimoTtsStreamCallbacks,
+  MimoTtsStreamRequestControl, MimoTtsStreamResult, MimoTtsStreamConfig } from '../../ports/voice/VoiceSynthesisPort';
 
-export type MimoAudioFormat = 'wav' | 'pcm16';
 export type MimoAsrAudioFormat = 'wav' | 'mp3';
 export type MimoAsrLanguage = 'auto' | 'zh' | 'en';
 
@@ -68,22 +71,6 @@ export interface MimoAsrRequest {
   stream: boolean;
 }
 
-export interface MimoVoiceConfig {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  voice: string;
-  stylePrompt?: string;
-  readTimeoutMs?: number;
-}
-
-export interface MimoTtsSynthesisResult {
-  audioBase64: string;
-  model: string;
-  voice: string;
-  format: MimoAudioFormat;
-}
-
 // 单个 SSE data 行解析结果；audioBase64 为空表示本行没有可播放音频增量。
 export interface MimoTtsStreamDelta {
   audioBase64: string;
@@ -91,28 +78,6 @@ export interface MimoTtsStreamDelta {
 }
 
 // 流式合成回调。PCM chunk 为 MiMO 文档约定的 24kHz PCM16LE mono 裸音频片段。
-export interface MimoTtsStreamCallbacks {
-  onPcmChunk?: (chunk: Uint8Array) => void;
-  onDone?: () => void;
-  onRequest?: (control: MimoTtsStreamRequestControl) => void;
-}
-
-export interface MimoTtsStreamRequestControl {
-  cancel: () => void;
-}
-
-export interface MimoTtsStreamResult {
-  model: string;
-  voice: string;
-  format: 'pcm16';
-  chunkCount: number;
-  byteLength: number;
-}
-
-export interface MimoTtsStreamConfig extends MimoVoiceConfig {
-  stylePrompt?: string;
-}
-
 interface MimoTtsAudioResponse {
   data?: string;
 }
@@ -170,7 +135,46 @@ interface MimoAsrContentResponse {
   role?: string;
 }
 
-export class MimoVoiceClient {
+export class MimoVoiceClient implements VoiceSynthesisPort {
+  private activeTtsRequests: http.HttpRequest[] = [];
+  private failedTtsRequests: http.HttpRequest[] = [];
+  private ttsCompletion: Map<http.HttpRequest, Promise<void>> = new Map<http.HttpRequest, Promise<void>>();
+  private ttsCompletionResolvers: Map<http.HttpRequest, () => void> = new Map<http.HttpRequest, () => void>();
+
+  private trackTts(request: http.HttpRequest): void {
+    this.activeTtsRequests.push(request);
+    this.ttsCompletion.set(request, new Promise<void>((resolve: () => void): void => {
+      this.ttsCompletionResolvers.set(request, resolve);
+    }));
+  }
+
+  private releaseTts(request: http.HttpRequest): boolean {
+    let released = false;
+    try { released = AppRequests.destroyHttp(request); } catch (_error) {}
+    if (released) {
+      this.activeTtsRequests = this.activeTtsRequests.filter((item: http.HttpRequest): boolean => item !== request);
+      this.failedTtsRequests = this.failedTtsRequests.filter((item: http.HttpRequest): boolean => item !== request);
+    } else if (this.failedTtsRequests.indexOf(request) < 0) {
+      this.failedTtsRequests.push(request);
+    }
+    let complete = this.ttsCompletionResolvers.get(request);
+    if (complete !== undefined) complete();
+    this.ttsCompletionResolvers.delete(request);
+    this.ttsCompletion.delete(request);
+    return released;
+  }
+
+  settleTtsCleanup(): boolean {
+    let failed = this.failedTtsRequests.slice();
+    for (let i = 0; i < failed.length; i++) this.releaseTts(failed[i]);
+    return this.activeTtsRequests.length === 0;
+  }
+
+  async waitTtsCleanup(): Promise<boolean> {
+    let pending = Array.from(this.ttsCompletion.values());
+    await Promise.all(pending);
+    return this.settleTtsCleanup();
+  }
   private static readonly DEFAULT_TTS_MODEL: string = 'mimo-v2.5-tts';
 
   static buildTtsRequest(text: string, options: MimoTtsBuildOptions): MimoTtsRequest {
@@ -347,7 +351,8 @@ export class MimoVoiceClient {
     return url + '/v1/chat/completions';
   }
 
-  async synthesizeSpeech(text: string, config: MimoVoiceConfig): Promise<MimoTtsSynthesisResult> {
+  async synthesizeSpeech(text: string, config: MimoVoiceConfig,
+    onRequest?: (control: MimoTtsStreamRequestControl) => void): Promise<MimoTtsSynthesisResult> {
     AiServiceAccess.requireAllowed();
     let requestBody = MimoVoiceClient.buildTtsRequest(text, {
       model: config.model,
@@ -370,8 +375,23 @@ export class MimoVoiceClient {
       expectDataType: http.HttpDataType.STRING
     };
     let httpReq = AppRequests.createHttp();
+    this.trackTts(httpReq);
     try {
-      let response = await httpReq.request(MimoVoiceClient.normalizeChatUrl(config.baseUrl), requestOptions);
+      let response = await new Promise<http.HttpResponse>((resolve, reject): void => {
+        let settled = false;
+        AppRequests.onHttpCancel(httpReq, (): void => {
+          if (settled) return;
+          settled = true;
+          reject(new Error('语音请求已取消'));
+        });
+        try {
+          if (onRequest !== undefined) onRequest({ cancel: (): void => AppRequests.cancelHttp(httpReq) });
+          if (settled) return;
+          httpReq.request(MimoVoiceClient.normalizeChatUrl(config.baseUrl), requestOptions)
+            .then((result: http.HttpResponse): void => { if (!settled) { settled = true; resolve(result); } })
+            .catch((error: Error): void => { if (!settled) { settled = true; reject(error); } });
+        } catch (error) { if (!settled) { settled = true; reject(error as Error); } }
+      });
       AiServiceAccess.requireAllowed();
       if (response.responseCode < 200 || response.responseCode >= 300) {
         throw new Error('MiMO TTS HTTP ' + String(response.responseCode) + ': ' + String(response.result));
@@ -383,7 +403,7 @@ export class MimoVoiceClient {
         format: 'wav'
       };
     } finally {
-      AppRequests.destroyHttp(httpReq);
+      if (!this.releaseTts(httpReq)) throw new Error('voice_tts_cleanup_failed');
     }
   }
 
@@ -408,6 +428,7 @@ export class MimoVoiceClient {
       readTimeout: config.readTimeoutMs === undefined ? 120000 : config.readTimeoutMs
     };
     let httpReq = AppRequests.createHttp();
+    this.trackTts(httpReq);
     return new Promise<MimoTtsStreamResult>((resolve, reject) => {
       let resolved = false;
       let responseCode = -1;
@@ -419,26 +440,24 @@ export class MimoVoiceClient {
       let textDecoder = util.TextDecoder.create('utf-8');
       let base64Helper = new util.Base64Helper();
 
-      let cleanup = (): void => {
-        httpReq.off('dataReceive');
-        httpReq.off('dataEnd');
-        try {
-          AppRequests.destroyHttp(httpReq);
-        } catch (e) {
-        }
+      let cleanup = (): boolean => {
+        try { httpReq.off('dataReceive'); } catch (_error) {}
+        try { httpReq.off('dataEnd'); } catch (_error) {}
+        return this.releaseTts(httpReq);
       };
       let finishWithError = (message: string): void => {
         if (resolved) {
           return;
         }
         resolved = true;
-        cleanup();
-        reject(new Error(message));
+        let released = cleanup();
+        reject(new Error(released ? message : 'voice_tts_cleanup_failed'));
       };
       AppRequests.onHttpCancel(httpReq, () => { finishWithError('语音请求已取消'); });
-      callbacks.onRequest?.({
-        cancel: () => { finishWithError('MiMO TTS stream cancelled'); }
-      });
+      try {
+        callbacks.onRequest?.({ cancel: () => { finishWithError('MiMO TTS stream cancelled'); } });
+      } catch (_error) { finishWithError('voice_tts_callback_failed'); }
+      if (resolved) return;
       let finishWithResult = (): void => {
         if (resolved) {
           return;
@@ -452,9 +471,9 @@ export class MimoVoiceClient {
           return;
         }
         resolved = true;
-        cleanup();
+        if (!cleanup()) { reject(new Error('voice_tts_cleanup_failed')); return; }
         if (callbacks.onDone !== undefined) {
-          callbacks.onDone();
+          try { callbacks.onDone(); } catch (_error) { reject(new Error('voice_tts_callback_failed')); return; }
         }
         resolve({
           model: requestBody.model,
@@ -537,7 +556,7 @@ export class MimoVoiceClient {
         }
       };
 
-      httpReq.on('dataReceive', (data: ArrayBuffer) => {
+      try { httpReq.on('dataReceive', (data: ArrayBuffer) => {
         if (resolved) {
           return;
         }
@@ -560,6 +579,7 @@ export class MimoVoiceClient {
       }).catch((e: Error) => {
         finishWithError(e.message);
       });
+      } catch (_error) { finishWithError('voice_tts_start_failed'); }
     });
   }
 

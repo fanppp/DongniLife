@@ -140,8 +140,10 @@ export interface GalleryAnalyzeOutcome {
 
 export interface GalleryAnalyzeOptions {
   shouldPause?: () => boolean;
+  persistResults?: boolean;
   prepareInput?: (input: GalleryPhotoInput) => Promise<void>;
   onPrepareError?: (input: GalleryPhotoInput, error: string) => void;
+  onItemPrepared?: (input: GalleryPhotoInput, outcome: GalleryAnalyzeOutcome) => void;
   onItemDone?: (input: GalleryPhotoInput, outcome: GalleryAnalyzeOutcome) => void;
 }
 

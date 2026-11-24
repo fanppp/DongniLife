@@ -1,10 +1,5 @@
-import { DataSyncOperationKind } from './DataSyncOperationCoordinator';
-
-export interface DataSyncRetryPlan {
-  mode: DataSyncOperationKind;
-  readCalendar: boolean;
-  collectionOnly: boolean;
-}
+import { DataSyncOperationKind, DataSyncRetryPlan } from '../../ports/data/DataSyncCommandPort';
+export { DataSyncRetryPlan } from '../../ports/data/DataSyncCommandPort';
 
 export class DataSyncRetryPolicy {
   plan(kind: DataSyncOperationKind): DataSyncRetryPlan {

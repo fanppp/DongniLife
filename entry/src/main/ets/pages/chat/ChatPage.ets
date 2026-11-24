@@ -46,8 +46,9 @@ import { DEBUG_ENABLED_STORAGE_KEY } from '../../utils/DebugSettings';
 export struct ChatPage {
   private pageScroller: Scroller = new Scroller();
   @StorageProp(DEBUG_ENABLED_STORAGE_KEY) private debugEnabled: boolean = false;
-  @Link chatMode: string;
-  @Link cloudUserInput: string;
+  @Prop chatMode: string = '';
+  @Prop cloudUserInput: string = '';
+  onInputChange: (value: string) => void = (_value: string): void => {};
   @Link chatDeepThinkingEnabled: boolean;
   @State previewImagePath: string = '';
   @State attachmentSourceMenuVisible: boolean = false;
@@ -116,7 +117,7 @@ export struct ChatPage {
   }
 
   private setActiveInput(value: string): void {
-    this.cloudUserInput = value;
+    this.onInputChange(value);
   }
 
   private isBusy(): boolean {

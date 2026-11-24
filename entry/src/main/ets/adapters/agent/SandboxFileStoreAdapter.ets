@@ -1,5 +1,6 @@
 import { FileStorePort } from '../../agent-core/ports/AgentPorts';
 import { AgentSandbox } from '../../services/agent/AgentSandbox';
+import { AtomicTextWriter } from './AtomicTextWriter';
 
 export class SandboxFileStoreAdapter implements FileStorePort {
   private sandbox: AgentSandbox;
@@ -11,6 +12,10 @@ export class SandboxFileStoreAdapter implements FileStorePort {
   }
 
   async write(path: string, content: string): Promise<void> { this.sandbox.writeText(path, content); }
+
+  async writeAtomic(path: string, content: string): Promise<void> {
+    await AtomicTextWriter.write(this.sandbox.storageRef(), this.sandbox.resolve(path), content);
+  }
 
   async exists(path: string): Promise<boolean> { return this.sandbox.exists(path); }
 

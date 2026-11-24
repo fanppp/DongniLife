@@ -4,7 +4,7 @@ import {
   REC_SIGNALS_FILE_TRIP,
   parseSignalDateRange
 } from '../RecSignals';
-import { RecService } from '../RecService';
+import { RecServiceFactory } from '../RecService';
 import {
   TripScenario,
   TRIP_SCENARIO_ID,
@@ -281,7 +281,7 @@ function checkTripTtlCompute(): RecEvalFailure[] {
 // —— B. 集成检查（需 filesDir） ——
 
 export async function tripIntegrationChecks(storage: DataManagerStorage,
-  filesDir: string): Promise<RecEvalFailure[]> {
+  filesDir: string, createService: RecServiceFactory): Promise<RecEvalFailure[]> {
   let f: RecEvalFailure[] = [];
   f = f.concat(await checkSignalFileGuard(storage, filesDir));
   f = f.concat(await checkTripSignalTtl(storage, filesDir));
@@ -289,7 +289,7 @@ export async function tripIntegrationChecks(storage: DataManagerStorage,
   f = f.concat(await checkConsumeOverlapping(storage, filesDir));
   f = f.concat(await checkRuleCandidates());
   f = f.concat(await checkFeedbackConsume(storage, filesDir));
-  f = f.concat(await checkIdempotency(storage, filesDir));
+  f = f.concat(await checkIdempotency(storage, filesDir, createService));
   f = f.concat(await checkDesensitize());
   f = f.concat(await checkExpire());
   return f;
@@ -496,12 +496,12 @@ async function checkFeedbackConsume(storage: DataManagerStorage, filesDir: strin
   return f;
 }
 
-async function checkIdempotency(storage: DataManagerStorage, filesDir: string): Promise<RecEvalFailure[]> {
+async function checkIdempotency(storage: DataManagerStorage, filesDir: string, createService: RecServiceFactory): Promise<RecEvalFailure[]> {
   let f: RecEvalFailure[] = [];
   let dir = filesDir + '/rec-trip-idem';
   let sTrip = makeTripSignal('idem', '杭州', TOMORROW_KEY, '2026-11-21', TODAY);
   let clock = (): number => TODAY.getTime();
-  let service = new RecService(storage, dir,
+  let service = createService(storage, dir,
     (_sid: string): RecScenarioDeps => tripDeps([sTrip], TODAY, ''), clock);
   service.register(new TripScenario(storage, (): string => dir));
   let trigger: RecTrigger = {

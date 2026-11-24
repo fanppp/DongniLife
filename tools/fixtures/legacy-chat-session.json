@@ -1,0 +1,19 @@
+{
+  "id": "legacy-1",
+  "title": "Legacy chat",
+  "mode": "unknown-old-mode",
+  "createdAt": 100,
+  "updatedAt": 200,
+  "unknownField": "ignored",
+  "messages": [
+    {
+      "id": "msg-1",
+      "role": "assistant",
+      "kind": "chat",
+      "content": "<think>private reasoning</think>visible answer",
+      "createdAt": 123,
+      "collapsed": false,
+      "unknownMessageField": "ignored"
+    }
+  ]
+}

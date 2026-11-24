@@ -6,9 +6,7 @@ export async function withTimeout<T>(operation: () => Promise<T>, timeoutMs: num
   let timer: number | undefined = undefined;
   let timeout = new Promise<T>((_resolve, reject): void => {
     timer = setTimeout((): void => {
-      if (onTimeout !== undefined) {
-        onTimeout();
-      }
+      try { if (onTimeout !== undefined) onTimeout(); } catch (_error) {}
       reject(new Error(message));
     }, timeoutMs) as unknown as number;
   });

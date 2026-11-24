@@ -31,14 +31,13 @@ export function stableTextHash(value: string): string {
 }
 
 function requestFingerprint(request: ModelRequest): string {
-  let text = request.model + '|' + request.maxTokens.toString() + '|' + request.temperature.toString();
-  for (let i = 0; i < request.messages.length; i++) {
-    text += '|m:' + request.messages[i].role + ':' + request.messages[i].content;
-  }
-  for (let i = 0; i < request.tools.length; i++) {
-    text += '|t:' + request.tools[i].name + ':' + request.tools[i].description + ':' + JSON.stringify(request.tools[i].parameters);
-  }
-  return stableTextHash(text);
+  return JSON.stringify({ model: request.model, maxTokens: request.maxTokens,
+    temperature: request.temperature,
+    messages: request.messages.map((message) => ({ role: message.role, content: message.content,
+      imageDataUrls: message.imageDataUrls, imagePaths: message.imagePaths, toolCallId: message.toolCallId,
+      toolCalls: message.toolCalls === undefined ? undefined :
+        message.toolCalls.map((call) => ({ id: call.id, name: call.name, argumentsText: call.argumentsText })) })),
+    tools: request.tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })) });
 }
 
 function copyExchange(exchange: RecordedModelExchange): RecordedModelExchange {
@@ -46,9 +45,12 @@ function copyExchange(exchange: RecordedModelExchange): RecordedModelExchange {
     request: { model: exchange.request.model, maxTokens: exchange.request.maxTokens,
       temperature: exchange.request.temperature,
       messages: exchange.request.messages.map((message) => ({ role: message.role, content: message.content,
-        imageDataUrls: message.imageDataUrls === undefined ? undefined : message.imageDataUrls.slice() })),
+        imageDataUrls: message.imageDataUrls === undefined ? undefined : message.imageDataUrls.slice(),
+        imagePaths: message.imagePaths === undefined ? undefined : message.imagePaths.slice(),
+        toolCallId: message.toolCallId, toolCalls: message.toolCalls === undefined ? undefined :
+          message.toolCalls.map((call) => ({ id: call.id, name: call.name, argumentsText: call.argumentsText })) })),
       tools: exchange.request.tools.map((tool) => ({ name: tool.name, description: tool.description,
-        parameters: tool.parameters })) },
+        parameters: JSON.parse(JSON.stringify(tool.parameters)) as Object })) },
     response: { content: exchange.response.content, finishReason: exchange.response.finishReason,
       toolCalls: exchange.response.toolCalls.map((call) => ({ id: call.id, name: call.name,
         argumentsText: call.argumentsText })) } };
@@ -127,7 +129,7 @@ export class ReplayModelPort implements ModelPort {
   private cursor: number = 0;
 
   constructor(exchanges: RecordedModelExchange[]) {
-    this.exchanges = exchanges.slice();
+    this.exchanges = exchanges.map(copyExchange);
   }
 
   static fromSnapshot(snapshot: ReplaySnapshot, expectedSchemaVersion: number = 1): ReplayModelPort {
@@ -139,14 +141,12 @@ export class ReplayModelPort implements ModelPort {
   }
 
   async complete(_request: ModelRequest): Promise<ModelResponse> {
-    let exchange = this.next();
-    this.assertRequest(_request, exchange.request);
+    let exchange = this.next(_request);
     return copyExchange(exchange).response;
   }
 
   async stream(_request: ModelRequest, listener: ModelStreamListener): Promise<ModelResponse> {
-    let exchange = this.next();
-    this.assertRequest(_request, exchange.request);
+    let exchange = this.next(_request);
     let response = exchange.response;
     if (response.content.length > 0) {
       listener.onContentDelta(response.content);
@@ -156,11 +156,12 @@ export class ReplayModelPort implements ModelPort {
 
   cancel(): void { }
 
-  private next(): RecordedModelExchange {
+  private next(request: ModelRequest): RecordedModelExchange {
     if (this.cursor >= this.exchanges.length) {
       throw new Error('Replay model exchanges exhausted.');
     }
     let exchange = this.exchanges[this.cursor];
+    this.assertRequest(request, exchange.request);
     this.cursor += 1;
     return exchange;
   }

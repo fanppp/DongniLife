@@ -1,0 +1,12 @@
+{
+  "plannerBaseUrl": "https://custom.example/v1",
+  "plannerModel": "legacy-planner",
+  "plannerApiKey": "legacy-user-key",
+  "deciderBaseUrl": "https://custom.example/v1",
+  "deciderModel": "legacy-decider",
+  "deciderApiKey": "legacy-user-key",
+  "apiKey": "legacy-user-key",
+  "mcpBaseUrl": "https://mcp.example",
+  "mcpApiKey": "mcp-user-key",
+  "unknownLegacyField": "ignored"
+}

@@ -1,0 +1,9484 @@
+﻿import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
+
+const sourceUrl = new URL('../entry/src/main/ets/agent-core/runtime/OperationLifecycle.ts', import.meta.url);
+const lifecycleSource = await fs.readFile(sourceUrl, 'utf8');
+const eventGateSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/ManagedEventGate.ts', import.meta.url), 'utf8');
+const source = eventGateSource + '\n' + lifecycleSource.replace(/^(?:import|export) \{[^}]*\} from '\.\/ManagedEventGate';\s*/gm, '');
+const code = stripTypeScriptTypes(source, { mode: 'strip' });
+const { ManagedOperation, ManagedResourceRegistry, ManagedEventGate } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+let agentScopeSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/AgentScope.ts', import.meta.url), 'utf8');
+agentScopeSource = agentScopeSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { ResourceScope } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentScopeSource, { mode: 'strip' })).toString('base64')}`);
+const pageCleanupSource = await fs.readFile(new URL('../entry/src/main/ets/domain/home/PageCleanup.ets', import.meta.url), 'utf8');
+let audioPlaybackSource = await fs.readFile(new URL('../entry/src/main/ets/utils/voice/HarmonyAudioPlayback.ets', import.meta.url), 'utf8');
+audioPlaybackSource = audioPlaybackSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+audioPlaybackSource = audioPlaybackSource.replace(/export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+globalThis.__audioMedia = {}; globalThis.__audioFiles = {};
+const { HarmonyAudioPlayback } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const media = globalThis.__audioMedia, fileIo = globalThis.__audioFiles, AppLogger = { warnCause() {} };\n` + audioPlaybackSource, { mode: 'strip' })).toString('base64')}`);
+let pcmPlaybackSource = await fs.readFile(new URL('../entry/src/main/ets/utils/voice/HarmonyPcmStreamPlayback.ets', import.meta.url), 'utf8');
+pcmPlaybackSource = pcmPlaybackSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+pcmPlaybackSource = pcmPlaybackSource.replace(/export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+globalThis.__pcmAudio = { AudioSamplingRate: { SAMPLE_RATE_24000: 1 }, AudioChannel: { CHANNEL_1: 1 },
+  AudioSampleFormat: { SAMPLE_FORMAT_S16LE: 1 }, AudioEncodingType: { ENCODING_TYPE_RAW: 1 }, StreamUsage: { STREAM_USAGE_MUSIC: 1 } };
+const { HarmonyPcmStreamPlayback } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const audio = globalThis.__pcmAudio, AppLogger = { warnCause() {} };\n` + pcmPlaybackSource, { mode: 'strip' })).toString('base64')}`);
+let asrSource = await fs.readFile(new URL('../entry/src/main/ets/utils/voice/HarmonySpeechRecognizerAsrProvider.ets', import.meta.url), 'utf8');
+asrSource = asrSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+asrSource = asrSource.replace(/export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+globalThis.__asrRecognizer = {};
+const { HarmonySpeechRecognizerAsrProvider } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const speechRecognizer = globalThis.__asrRecognizer, AppLogger = { warnCause() {} };\n` + asrSource, { mode: 'strip' })).toString('base64')}`);
+let mimoSource = await fs.readFile(new URL('../entry/src/main/ets/utils/voice/MimoVoiceClient.ets', import.meta.url), 'utf8');
+mimoSource = mimoSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+mimoSource = mimoSource.replace(/export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+globalThis.__mimoRequests = {};
+const { MimoVoiceClient } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const AppRequests = globalThis.__mimoRequests, AiServiceAccess = { requireAllowed() {}, isAllowed: () => true }, AI_LOGIN_REQUIRED_MESSAGE = 'login';\n` +
+  `const http = { RequestMethod: { POST: 'POST' }, HttpDataType: { STRING: 1 } }, ArkJSON = JSON, util = { TextDecoder: { create: () => ({}) }, Base64Helper: class {} };\n` +
+  `const normalizeVoiceTtsPreset = value => value, parseJsonCompat = JSON.parse, decodeUtf8Compat = () => '';\n` + mimoSource,
+  { mode: 'strip' })).toString('base64')}`);
+const voiceOrchestratorSource = await fs.readFile(new URL('../entry/src/main/ets/services/voice/ChatVoiceOrchestrator.ets', import.meta.url), 'utf8');
+const permissionStart = voiceOrchestratorSource.indexOf('  private async ensureMicrophonePermission():');
+const permissionEnd = voiceOrchestratorSource.indexOf('  private async startVoiceInput():', permissionStart);
+assert.ok(permissionStart >= 0 && permissionEnd > permissionStart);
+const { VoicePermissionTest } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const showToastSafely = message => globalThis.__voicePermissionMessages.push(message); class VoicePermissionTest {\n` +
+  `constructor(port) { this.microphonePermission = port; this.host = { showMessage: showToastSafely }; }\n` + voiceOrchestratorSource.slice(permissionStart, permissionEnd) +
+  '\n} export { VoicePermissionTest };', { mode: 'strip' })).toString('base64')}`);
+let voiceAssetSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/voice/VoiceTtsAssetAdapter.ets', import.meta.url), 'utf8');
+voiceAssetSource = voiceAssetSource.replace(/import\s+(?:\{[^}]*\}|\w+)\s+from\s+['"][^'"]+['"];\s*/g, '');
+globalThis.__voiceAssetDeps = { fs: {}, ChatSessionStorage: {}, util: { Base64Helper: class {
+  decodeSync() { return new Uint8Array([1]); }
+} }, buildPcm16WavBytes: () => new Uint8Array([1]), concatPcmChunks: () => new Uint8Array([1]) };
+const { VoiceTtsAssetAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const { fs, ChatSessionStorage, util, buildPcm16WavBytes, concatPcmChunks } = globalThis.__voiceAssetDeps;\n` + voiceAssetSource,
+  { mode: 'strip' })).toString('base64')}`);
+const voiceInputStart = voiceOrchestratorSource.indexOf('  private async startVoiceInput():');
+const voiceInputEnd = voiceOrchestratorSource.indexOf('  private voiceTurnActive(', voiceInputStart);
+assert.ok(voiceInputStart >= 0 && voiceInputEnd > voiceInputStart);
+const { VoiceAuthorizationTest } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const nextVoiceInputStartGeneration = value => value + 1; class VoiceAuthorizationTest {\n` +
+  `constructor(authorization, permission) { this.authorization = authorization; this.ensureMicrophonePermission = permission; this.voiceInputStartGeneration = 0; }\n` +
+  `clearVoiceInputStopFallbackTimer() {} voiceInputStartActive() { throw new Error('recording started'); }\n` +
+  voiceOrchestratorSource.slice(voiceInputStart, voiceInputEnd) + '\n} export { VoiceAuthorizationTest };',
+  { mode: 'strip' })).toString('base64')}`);
+const voiceFallbackStart = voiceOrchestratorSource.indexOf('  private clearVoiceInputStopFallbackTimer():');
+const voiceFallbackEnd = voiceOrchestratorSource.indexOf('  private shouldHandleVoiceTranscriptComplete(', voiceFallbackStart);
+assert.ok(voiceFallbackStart >= 0 && voiceFallbackEnd > voiceFallbackStart);
+const { VoiceFallbackTest } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const VOICE_INPUT_STOP_FALLBACK_MS = 1500; class VoiceFallbackTest {\n` +
+  `constructor(scheduler) { this.scheduler = scheduler; this.voiceInputStopFallbackTimer = null; ` +
+  `this.voiceInputStopFallbackGeneration = 0; this.voiceController = { snapshot: () => this.current }; this.finished = 0; }\n` +
+  `finishVoiceInputWithoutTranscript() { this.finished++; }\n` + voiceOrchestratorSource.slice(voiceFallbackStart, voiceFallbackEnd) +
+  '\n} export { VoiceFallbackTest };', { mode: 'strip' })).toString('base64')}`);
+const voiceStreamStart = voiceOrchestratorSource.indexOf('  private async playStreamingVoiceAudio(');
+const voiceStreamEnd = voiceOrchestratorSource.indexOf('  private handleVoicePlaybackCompleted(', voiceStreamStart);
+assert.ok(voiceStreamStart >= 0 && voiceStreamEnd > voiceStreamStart);
+const { VoiceStreamStartTest } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const createTtsVoiceMetadata = () => ({}); class VoiceStreamStartTest {\n` +
+  `constructor() { this.clock = { nowMs: () => 123 }; }\n` +
+  voiceOrchestratorSource.slice(voiceStreamStart, voiceStreamEnd) + '\n} export { VoiceStreamStartTest };',
+  { mode: 'strip' })).toString('base64')}`);
+const { runPageCleanup } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(pageCleanupSource, { mode: 'strip' })).toString('base64')}`);
+let pageResourceSource = await fs.readFile(new URL('../entry/src/main/ets/services/home/PageResourceCoordinator.ets', import.meta.url), 'utf8');
+pageResourceSource = pageResourceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { PageResourceCoordinator } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  pageCleanupSource + '\n' + pageResourceSource, { mode: 'strip' })).toString('base64')}`);
+globalThis.__makePageResources = page => new PageResourceCoordinator({
+  readiness: () => page.mainDataSyncViewModel.invalidateReadiness(), syncInvalidate: () => page.mainDataSyncViewModel.invalidateCurrent(),
+  mail: () => page.mainSourceSyncService.cancelMail(), dataSync: () => page.mainDataManagerService.cancelSync(),
+  avatar: () => { if (page.mainAvatarService) page.mainAvatarService.cancel(); }, profileCancel: () => page.cancelProfileShareAnalysis(),
+  homeCancel: () => page.invalidateHomeAi(), chatCancel: () => page.cancelCurrentCloudChat(),
+  chatRevoke: () => page.mainChatRunState.revokeAll(), voice: () => page.mainVoiceService.release('main-index'),
+  async settleChat() { return true; }, async settleSync() { return true; }, async settleAvatar() { return true; },
+  async settleVoice() { return true; }, async settleShare() { return true; }, async settleHome() { return true; },
+  async settleRecommendation() { return true; }, agentCancel() {}, async settleAgent() { return true; }, report() {} });
+let agentScopeFactorySource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/module/AgentScopeFactory.ts', import.meta.url), 'utf8');
+agentScopeFactorySource = agentScopeFactorySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { AgentScopeFactory: TestAgentScopeFactory } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentScopeSource + '\n' + agentScopeFactorySource, { mode: 'strip' })).toString('base64')}`);
+let atomicWriterSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AtomicTextWriter.ets', import.meta.url), 'utf8');
+atomicWriterSource = atomicWriterSource.replace(/^import .*;\s*$/gm, '');
+const atomicWriterCode = stripTypeScriptTypes(`const fs = { AtomicFile: class { constructor(path) { return globalThis.__atomicWriterTest.create(path); } } };\n` + atomicWriterSource, { mode: 'strip' });
+const { AtomicTextWriter } = await import(`data:text/javascript;base64,${Buffer.from(atomicWriterCode).toString('base64')}`);
+const dataStorageSource = await fs.readFile(new URL('../entry/src/main/ets/datamanager/DataManagerStorage.ets', import.meta.url), 'utf8');
+const strictReadStart = dataStorageSource.indexOf('  readTextForUpdate(');
+const strictReadEnd = dataStorageSource.indexOf('  writeText(', strictReadStart);
+assert.ok(strictReadStart >= 0 && strictReadEnd > strictReadStart);
+const strictReadCode = stripTypeScriptTypes(`const fs = globalThis.__strictReadFs; class StrictReadTest { decodeText(bytes) { return new TextDecoder().decode(bytes); }\n` +
+  dataStorageSource.slice(strictReadStart, strictReadEnd) + `}\nexport { StrictReadTest };`, { mode: 'strip' });
+globalThis.__strictReadFs = { OpenMode: { READ_ONLY: 0 } };
+const { StrictReadTest } = await import(`data:text/javascript;base64,${Buffer.from(strictReadCode).toString('base64')}`);
+const promptDateSource = await fs.readFile(new URL('../entry/src/main/ets/utils/DateUtils.ets', import.meta.url), 'utf8');
+let promptPortSource = await fs.readFile(new URL('../entry/src/main/ets/ports/chat/ChatSystemPromptPort.ets', import.meta.url), 'utf8');
+let promptTemplateSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/chat/MainChatPromptService.ets', import.meta.url), 'utf8');
+let promptUseCaseSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/chat/ChatSystemPromptUseCase.ets', import.meta.url), 'utf8');
+promptPortSource = promptPortSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+promptTemplateSource = promptTemplateSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+promptUseCaseSource = promptUseCaseSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const promptCode = stripTypeScriptTypes(promptDateSource + '\n' + promptPortSource + '\n' + promptTemplateSource + '\n' + promptUseCaseSource, { mode: 'strip' });
+const { ChatSystemPromptUseCase } = await import(`data:text/javascript;base64,${Buffer.from(promptCode).toString('base64')}`);
+let configuredSourceUseCase = await fs.readFile(new URL('../entry/src/main/ets/usecases/data/ConfiguredSourceSyncUseCase.ets', import.meta.url), 'utf8');
+configuredSourceUseCase = configuredSourceUseCase.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+configuredSourceUseCase = `class ConfiguredSourceSyncPort {} class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` + configuredSourceUseCase;
+const configuredSourceCode = stripTypeScriptTypes(configuredSourceUseCase, { mode: 'strip' });
+const { ConfiguredSourceSyncUseCase } = await import(`data:text/javascript;base64,${Buffer.from(configuredSourceCode).toString('base64')}`);
+let memoryRefreshSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/data/MemoryRefreshUseCase.ets', import.meta.url), 'utf8');
+memoryRefreshSource = memoryRefreshSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const memoryRefreshCode = stripTypeScriptTypes(`class MemorySyncStagePort {} class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` + memoryRefreshSource, { mode: 'strip' });
+const { MemoryRefreshUseCase } = await import(`data:text/javascript;base64,${Buffer.from(memoryRefreshCode).toString('base64')}`);
+let sourceMemoryUseCase = await fs.readFile(new URL('../entry/src/main/ets/usecases/data/SourceMemoryRefreshUseCase.ets', import.meta.url), 'utf8');
+sourceMemoryUseCase = sourceMemoryUseCase.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const sourceMemoryUseCaseCode = stripTypeScriptTypes(`class SourceMemoryRefreshPort {} class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` + sourceMemoryUseCase, { mode: 'strip' });
+const { SourceMemoryRefreshUseCase } = await import(`data:text/javascript;base64,${Buffer.from(sourceMemoryUseCaseCode).toString('base64')}`);
+let startupActionsSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/data/StartupSourceActionsUseCase.ets', import.meta.url), 'utf8');
+startupActionsSource = startupActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const startupActionsCode = stripTypeScriptTypes(`class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` + startupActionsSource, { mode: 'strip' });
+const { StartupSourceActionsUseCase } = await import(`data:text/javascript;base64,${Buffer.from(startupActionsCode).toString('base64')}`);
+let manualOutcomeSource = await fs.readFile(new URL('../entry/src/main/ets/services/data/DataSyncManualOutcomePolicy.ets', import.meta.url), 'utf8');
+manualOutcomeSource = manualOutcomeSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { DataSyncManualOutcomePolicy } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(manualOutcomeSource, { mode: 'strip' })).toString('base64')}`);
+let startupPreparationSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/data/StartupSourcePreparationUseCase.ets', import.meta.url), 'utf8');
+startupPreparationSource = startupPreparationSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { StartupSourcePreparationUseCase } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(startupPreparationSource, { mode: 'strip' })).toString('base64')}`);
+let singleSourceSyncSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/data/SingleSourceSyncUseCase.ets', import.meta.url), 'utf8');
+singleSourceSyncSource = singleSourceSyncSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const singleSourceSyncCode = stripTypeScriptTypes(`class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` + singleSourceSyncSource, { mode: 'strip' });
+const { SingleSourceSyncUseCase } = await import(`data:text/javascript;base64,${Buffer.from(singleSourceSyncCode).toString('base64')}`);
+let startupConsentSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/data/StartupConsentUseCase.ets', import.meta.url), 'utf8');
+startupConsentSource = startupConsentSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { StartupConsentUseCase } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(startupConsentSource, { mode: 'strip' })).toString('base64')}`);
+let startupConsentBindingsSource = await fs.readFile(new URL('../entry/src/main/ets/ports/data/StartupConsentPort.ets', import.meta.url), 'utf8');
+startupConsentBindingsSource = startupConsentBindingsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { StartupConsentBindings } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(startupConsentBindingsSource, { mode: 'strip' })).toString('base64')}`);
+const indexConsentSource = await fs.readFile(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+const calendarConsentStart = indexConsentSource.indexOf('  private async offerCalendarConsent(');
+const calendarConsentEnd = indexConsentSource.indexOf('  private openCollectionReminderTask(', calendarConsentStart);
+assert.ok(calendarConsentStart >= 0 && calendarConsentEnd > calendarConsentStart);
+const calendarConsentCode = stripTypeScriptTypes(`const showCalendarConsentDialog = (...args) => globalThis.__calendarConsentTest.dialog(...args);\n` +
+  `class CalendarConsentTest { constructor(service) { this.mainSourceSyncService = service; this.filesDir = '/files'; this.pageLifecycleState = { visible: true }; this.pageLifecycle = { disposed: false, generation: 1, instance: 1 }; } getUIContext() { return {}; }\n` +
+  indexConsentSource.slice(calendarConsentStart, calendarConsentEnd) + `}\nexport { CalendarConsentTest };`, { mode: 'strip' });
+const { CalendarConsentTest } = await import(`data:text/javascript;base64,${Buffer.from(calendarConsentCode).toString('base64')}`);
+const syncCallbacksStart = indexConsentSource.indexOf('  private dataSyncLifecycleCallbacks(');
+const syncCallbacksEnd = indexConsentSource.indexOf('  private async retryMemoryOperation(', syncCallbacksStart);
+assert.ok(syncCallbacksStart >= 0 && syncCallbacksEnd > syncCallbacksStart);
+const pageSyncCode = stripTypeScriptTypes(`class PageSyncTest { constructor(viewModel) { this.mainDataSyncViewModel = viewModel; this.pageLifecycleState = { visible: true }; this.refreshes = 0; this.stops = 0; }\n` +
+  `stopMemoryProgressTimer() { this.stops++; } startMemoryProgressTimer() {} refreshModelActivities() { this.refreshes++; }\n` +
+  indexConsentSource.slice(syncCallbacksStart, syncCallbacksEnd) + `}\nexport { PageSyncTest };`, { mode: 'strip' });
+const { PageSyncTest } = await import(`data:text/javascript;base64,${Buffer.from(pageSyncCode).toString('base64')}`);
+const startupPageStart = indexConsentSource.indexOf('  private async syncDailyStartupSources(');
+const startupPageEnd = indexConsentSource.indexOf('  private updateStartupSourceProgress(', startupPageStart);
+assert.ok(startupPageStart >= 0 && startupPageEnd > startupPageStart);
+const startupPageCode = stripTypeScriptTypes(`const AiServiceAccess = { isAllowed: () => true }; class SyncCancelledError extends Error {}\n` +
+  `class StartupPageTest { constructor(preparation, vm) { this.aiAccess = { isAllowed: () => true }; this.mainDataSyncViewModel = vm; vm.prepareStartupSync = preparation.prepare.bind(preparation); this.mainDataManagerService = { isReady: () => true }; this.pageLifecycleState = { visible: true }; this.dataSyncState = { running: false, failed: false }; this.filesDir = '/files'; this.pageLifecycle = { instance: 0, generation: 0, accountGeneration: 0, foregroundGuard: () => { const instance = this.pageLifecycle.instance, generation = this.pageLifecycle.generation, account = this.pageLifecycle.accountGeneration; return () => this.pageLifecycleState.visible && instance === this.pageLifecycle.instance && generation === this.pageLifecycle.generation && account === this.pageLifecycle.accountGeneration; } }; this.starts = 0; this.reloads = 0; }\n` +
+  `beginMemoryOperation() { this.starts++; return null; } reloadDataManagerViewModels() { this.reloads++; } async recoverSyncResources() { return true; }\n` +
+  indexConsentSource.slice(startupPageStart, startupPageEnd) + `}\nexport { StartupPageTest };`, { mode: 'strip' });
+const { StartupPageTest } = await import(`data:text/javascript;base64,${Buffer.from(startupPageCode).toString('base64')}`);
+const recoveryStart = indexConsentSource.indexOf('  private async recoverSyncResources(');
+const recoveryEnd = indexConsentSource.indexOf('  private async refreshDataManager(', recoveryStart);
+assert.ok(recoveryStart >= 0 && recoveryEnd > recoveryStart);
+const recoveryCode = stripTypeScriptTypes(`class SyncRecoveryPageTest { constructor(service, vm) { this.mainSourceSyncService = service; this.mainDataSyncViewModel = vm; this.pageLifecycle = { generation: 0, accountGeneration: 0, disposed: false, foregroundGuard: () => { const generation = this.pageLifecycle.generation, account = this.pageLifecycle.accountGeneration; return () => this.pageLifecycleState.visible && !this.pageLifecycle.disposed && generation === this.pageLifecycle.generation && account === this.pageLifecycle.accountGeneration; } }; this.pageLifecycleState = { visible: true }; this.dataSyncState = { running: false }; }\n` +
+  indexConsentSource.slice(recoveryStart, recoveryEnd) + `}\nexport { SyncRecoveryPageTest };`, { mode: 'strip' });
+const { SyncRecoveryPageTest } = await import(`data:text/javascript;base64,${Buffer.from(recoveryCode).toString('base64')}`);
+const accountWatcherStart = indexConsentSource.indexOf('  private onAiAccountSessionChanged(');
+const accountWatcherEnd = indexConsentSource.indexOf('  private async initializeProfileKnockShare(', accountWatcherStart);
+assert.ok(accountWatcherStart >= 0 && accountWatcherEnd > accountWatcherStart);
+const accountWatcherCode = stripTypeScriptTypes(`const AiServiceAccess = { isAllowed: () => globalThis.__accountAllowed !== false };\n` +
+  `const runPageCleanup = globalThis.__runPageCleanup, AppLogger = { warnCause() {} }, MAIN_VOICE_OWNER_ID = 'main-index';\n` +
+  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.mainAvatar = { invalidate() {} }; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
+  indexConsentSource.slice(accountWatcherStart, accountWatcherEnd) + `}\nexport { AccountWatcherTest };`, { mode: 'strip' });
+globalThis.__runPageCleanup = runPageCleanup;
+const { AccountWatcherTest } = await import(`data:text/javascript;base64,${Buffer.from(accountWatcherCode).toString('base64')}`);
+const compositionSource = await fs.readFile(new URL('../entry/src/main/ets/composition/MainCompositionRoot.ets', import.meta.url), 'utf8');
+const modelBundleStart = compositionSource.indexOf('export class MainModelBundle {');
+const modelBundleEnd = compositionSource.indexOf('export class MainPageDependencies', modelBundleStart);
+assert.ok(modelBundleStart >= 0 && modelBundleEnd > modelBundleStart);
+const modelBundleCode = stripTypeScriptTypes(`const MainCompositionRoot = globalThis.__modelBundleRoot; const cloudPlannerApiKey = config => config.plannerApiKey;\n` +
+  compositionSource.slice(modelBundleStart, modelBundleEnd), { mode: 'strip' });
+globalThis.__modelBundleRoot = {};
+const { MainModelBundle } = await import(`data:text/javascript;base64,${Buffer.from(modelBundleCode).toString('base64')}`);
+const pageDependenciesStart = compositionSource.indexOf('export class MainPageDependencies');
+const pageDependenciesEnd = compositionSource.indexOf('export class MainCompositionRoot', pageDependenciesStart);
+const pageDependenciesCode = stripTypeScriptTypes(`class DataManagerStorage {} const createDefaultChatToolRegistry = () => ({});\n` +
+  compositionSource.slice(pageDependenciesStart, pageDependenciesEnd), { mode: 'strip' });
+const { MainPageDependencies: TestMainPageDependencies } = await import(`data:text/javascript;base64,${Buffer.from(pageDependenciesCode).toString('base64')}`);
+let manualSyncSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/data/ManualMemorySyncUseCase.ets', import.meta.url), 'utf8');
+manualSyncSource = manualSyncSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const manualSyncCode = stripTypeScriptTypes(`class ManualMemorySyncPort {} class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` + manualSyncSource, { mode: 'strip' });
+const { ManualMemorySyncUseCase } = await import(`data:text/javascript;base64,${Buffer.from(manualSyncCode).toString('base64')}`);
+const facadeSource = await fs.readFile(new URL('../entry/src/main/ets/datamanager/DataManagerFacade.ets', import.meta.url), 'utf8');
+const sourceRefreshStart = facadeSource.indexOf('  async refreshSourceMemory(');
+const sourceRefreshEnd = facadeSource.indexOf('  private async refreshInternal(', sourceRefreshStart);
+const activeCheckStart = facadeSource.indexOf('  private ensureSyncActive(');
+const activeCheckEnd = facadeSource.indexOf('  async regroup(', activeCheckStart);
+assert.ok(sourceRefreshStart >= 0 && sourceRefreshEnd > sourceRefreshStart && activeCheckStart >= 0 && activeCheckEnd > activeCheckStart);
+const sourceRefreshCode = stripTypeScriptTypes(`class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` +
+  `class SyncMetrics { mark() {} finish() {} } const dataManagerInfo = () => {}; const DataManagerFacade = { nextSyncId: 0 };\n` +
+  `class SourceRefreshTest { constructor(deps) { Object.assign(this, deps); this.syncRunning = false; } ensureReady() {} emitProgress() {}\n` +
+  facadeSource.slice(sourceRefreshStart, sourceRefreshEnd) + facadeSource.slice(activeCheckStart, activeCheckEnd) +
+  `}\nexport { SourceRefreshTest };`, { mode: 'strip' });
+const { SourceRefreshTest } = await import(`data:text/javascript;base64,${Buffer.from(sourceRefreshCode).toString('base64')}`);
+const indexServiceSource = await fs.readFile(new URL('../entry/src/main/ets/datamanager/IndexService.ets', import.meta.url), 'utf8');
+const indexBuildStart = indexServiceSource.indexOf('  async build(modelConfig:');
+const indexBuildEnd = indexServiceSource.indexOf('  private async buildPrepared(', indexBuildStart);
+assert.ok(indexBuildStart >= 0 && indexBuildEnd > indexBuildStart);
+const indexBuildCode = stripTypeScriptTypes(`class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` +
+  `class IndexWriteBatch { constructor() {} commit() { globalThis.__indexBuildTest.commits++; } }\n` +
+  `class IndexService { constructor(paths, storage, model) { this.paths = paths; this.storage = storage; this.modelClient = model; this.readScope = false; this.syncEvents = null; }\n` +
+  `ensureCommitted() {} buildPrepared() { return globalThis.__indexBuildTest.build(); }\n` +
+  indexServiceSource.slice(indexBuildStart, indexBuildEnd) + `}\nexport { IndexService };`, { mode: 'strip' });
+const { IndexService: TestIndexBuild } = await import(`data:text/javascript;base64,${Buffer.from(indexBuildCode).toString('base64')}`);
+const groupingSource = await fs.readFile(new URL('../entry/src/main/ets/datamanager/CollectionGroupingService.ets', import.meta.url), 'utf8');
+const groupingStart = groupingSource.indexOf('  async buildAll(');
+const groupingEnd = groupingSource.indexOf('  loadGroupsDocument(', groupingStart);
+assert.ok(groupingStart >= 0 && groupingEnd > groupingStart);
+const groupingCode = stripTypeScriptTypes(`class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` +
+  `const collectionTabSpecs = () => [{ tabId: 'one', title: 'One', query: {} }]; const DEFAULT_COLLECTION_TAB_CONCURRENCY = 1;\n` +
+  `const runLimitedTasks = tasks => Promise.all(tasks.map(task => task())); const nowIsoLocal = () => 'today'; const dataManagerInfo = () => {};\n` +
+  `class GroupingTest { constructor(deps) { Object.assign(this, deps); } emitProgress() {} inputHash() { return 'new'; }\n` +
+  `loadGroupsDocumentBySpec() { return { input_hash: 'old', groups: [] }; } buildGroupsForTab() { return globalThis.__groupingTest.build(); }\n` +
+  groupingSource.slice(groupingStart, groupingEnd) + `}\nexport { GroupingTest };`, { mode: 'strip' });
+const { GroupingTest } = await import(`data:text/javascript;base64,${Buffer.from(groupingCode).toString('base64')}`);
+const recommendationsSource = await fs.readFile(new URL('../entry/src/main/ets/datamanager/HomeRecommendationService.ets', import.meta.url), 'utf8');
+const recommendationsStart = recommendationsSource.indexOf('  async build(modelConfig:');
+const recommendationsEnd = recommendationsSource.indexOf('  loadDocument()', recommendationsStart);
+assert.ok(recommendationsStart >= 0 && recommendationsEnd > recommendationsStart);
+const recommendationsCode = stripTypeScriptTypes(`class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` +
+  `const normalizeFreeText = value => value || ''; const pruneHomeRecommendationsDocument = document => ({ document, prunedCount: 0 });\n` +
+  `const nowIsoLocal = () => 'today'; const dataManagerInfo = () => {};\n` +
+  `class RecommendationsTest { constructor(deps) { Object.assign(this, deps); } emitProgress() {} planningContext() { return { candidateEventIds: ['1'] }; }\n` +
+  `inputHash() { return 'new'; } loadDocument() { return { generated_at: '', input_hash: 'old', recommendations: [] }; }\n` +
+  `buildIncrementalRecommendations() { return globalThis.__recommendationsTest.build(); }\n` +
+  recommendationsSource.slice(recommendationsStart, recommendationsEnd) + `}\nexport { RecommendationsTest };`, { mode: 'strip' });
+const { RecommendationsTest } = await import(`data:text/javascript;base64,${Buffer.from(recommendationsCode).toString('base64')}`);
+const chatMemorySource = await fs.readFile(new URL('../entry/src/main/ets/datamanager/ChatMemorySync.ets', import.meta.url), 'utf8');
+const chatMemorySyncStart = chatMemorySource.indexOf('  async sync(config:');
+const chatMemorySyncEnd = chatMemorySource.indexOf('  static dailyLogRelativePaths(', chatMemorySyncStart);
+assert.ok(chatMemorySyncStart >= 0 && chatMemorySyncEnd > chatMemorySyncStart);
+const chatMemorySyncCode = stripTypeScriptTypes(`class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` +
+  `class ChatMemoryResponseError extends Error {} const ArkJSON = JSON; const dataManagerWarn = () => {};\n` +
+  `const chatMemoryBatches = inputs => [inputs]; const createDataManagerProgress = () => ({});\n` +
+  `class MemoryChangeJournal { pending() { return []; } ready() { return false; } mark() {} setReady() { globalThis.__chatSyncTest.ready++; } acknowledge() { globalThis.__chatSyncTest.acknowledged++; } }\n` +
+  `class ChatMemorySync { constructor(paths, storage, model) { this.paths = paths; this.storage = storage; this.modelClient = model; }\n` +
+  `static readState() { return { version: 1, receipts: [] }; } static statePath() { return '/state'; } static exports() { return []; }\n` +
+  `pendingInputs() { return [{ source_ref: 'one', source_date: 'today', mode: 'cloud' }]; } exportLogs() { globalThis.__chatSyncTest.exports++; }\n` +
+  chatMemorySource.slice(chatMemorySyncStart, chatMemorySyncEnd) + `}\nexport { ChatMemorySync };`, { mode: 'strip' });
+const { ChatMemorySync: TestChatMemorySync } = await import(`data:text/javascript;base64,${Buffer.from(chatMemorySyncCode).toString('base64')}`);
+const consolidationSource = await fs.readFile(new URL('../entry/src/main/ets/datamanager/ConsolidationService.ets', import.meta.url), 'utf8');
+const consolidationStart = consolidationSource.indexOf('  private async consolidateGroup(');
+const consolidationEnd = consolidationSource.indexOf('  private emitProgress(', consolidationStart);
+assert.ok(consolidationStart >= 0 && consolidationEnd > consolidationStart);
+const consolidationCode = stripTypeScriptTypes(`class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` +
+  `class ConsolidationTest { constructor(deps) { Object.assign(this, deps); } readConsolidatedState() { return { records: [] }; }\n` +
+  `requiresGroupRebuild() { return false; } nextRecordId() { return 1; } pendingEntries(entries) { return entries; } emitProgress() {}\n` +
+  consolidationSource.slice(consolidationStart, consolidationEnd) + `}\nexport { ConsolidationTest };`, { mode: 'strip' });
+const { ConsolidationTest } = await import(`data:text/javascript;base64,${Buffer.from(consolidationCode).toString('base64')}`);
+const calendarServiceSource = await fs.readFile(new URL('../entry/src/main/ets/utils/calendar/CalendarMemoryService.ets', import.meta.url), 'utf8');
+const calendarReadStart = calendarServiceSource.indexOf('  private static async read(context:');
+const calendarReadEnd = calendarServiceSource.indexOf('  private static async readCalendar(', calendarReadStart);
+assert.ok(calendarReadStart >= 0 && calendarReadEnd > calendarReadStart);
+const calendarReadCode = stripTypeScriptTypes(`class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` +
+  `const READ_PERMISSION = 'permission'; const stringifyJsonCompat = JSON.stringify; const dataManagerInfo = () => {}; const dataManagerWarn = () => {};\n` +
+  `const abilityAccessCtrl = { GrantStatus: { PERMISSION_GRANTED: 1 }, createAtManager: () => ({ checkAccessToken: () => globalThis.__calendarReadTest.permission ? globalThis.__calendarReadTest.permission() : Promise.resolve(1) }) };\n` +
+  `const calendarManager = { getCalendarManager: () => ({ getAllCalendars: () => globalThis.__calendarReadTest.query() }) };\n` +
+  `const calendarReadWithDeadline = (scope, promise, phase) => { if (globalThis.__calendarReadTest.onDeadline) globalThis.__calendarReadTest.onDeadline(scope, phase); return promise; }; const calendarWindow = () => [0, 1];\n` +
+  `class CalendarMemoryStore { settings() { return { enabled: true, pastDays: 1 }; } snapshot() { return { available: true, error: '', completedKeys: [] }; } save() { globalThis.__calendarReadTest.saves++; } }\n` +
+  `class CalendarMemoryService { static ensureActive(check) { if (check && !check()) throw new SyncCancelledError(); } static report(progress) { if (progress) progress({}); }\n` +
+  calendarServiceSource.slice(calendarReadStart, calendarReadEnd) + `}\nexport { CalendarMemoryService };`, { mode: 'strip' });
+const { CalendarMemoryService: TestCalendarRead } = await import(`data:text/javascript;base64,${Buffer.from(calendarReadCode).toString('base64')}`);
+const calendarRecheckStart = calendarServiceSource.indexOf('  private static async recheckMissing(');
+assert.ok(calendarRecheckStart >= 0);
+const calendarRecheckCode = stripTypeScriptTypes(`class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` +
+  `const DEFINITION_BATCH_SIZE = 50; const dataManagerWarn = () => {};\n` +
+  `class CalendarMemoryService { static ensureActive(check) { if (check && !check()) throw new SyncCancelledError(); } static report(progress) { if (progress) progress({}); }\n` +
+  calendarServiceSource.slice(calendarRecheckStart, calendarServiceSource.lastIndexOf('\n}')) + `}\nexport { CalendarMemoryService };`, { mode: 'strip' });
+const { CalendarMemoryService: TestCalendarRecheck } = await import(`data:text/javascript;base64,${Buffer.from(calendarRecheckCode).toString('base64')}`);
+const calendarScopeStart = calendarServiceSource.indexOf('class CalendarReadScope {');
+const calendarScopeEnd = calendarServiceSource.indexOf('async function calendarReadWithDeadline', calendarScopeStart);
+const calendarRefreshStart = calendarServiceSource.indexOf('  static async refresh(context:');
+const calendarRefreshEnd = calendarServiceSource.indexOf('  private static ensureActive(', calendarRefreshStart);
+assert.ok(calendarScopeStart >= 0 && calendarScopeEnd > calendarScopeStart && calendarRefreshStart >= 0 && calendarRefreshEnd > calendarRefreshStart);
+const calendarRefreshCode = stripTypeScriptTypes(calendarServiceSource.slice(calendarScopeStart, calendarScopeEnd) +
+  `class CalendarMemoryService { static running = null; static nextOperationId = 0; static ensureActive() {}\n` +
+  `static read(_context, scope) { scope.track(globalThis.__calendarDrainTest.provider); return Promise.reject(new Error('timeout')); }\n` +
+  calendarServiceSource.slice(calendarRefreshStart, calendarRefreshEnd) + `}\nexport { CalendarMemoryService };`, { mode: 'strip' });
+const { CalendarMemoryService: TestCalendarRefresh } = await import(`data:text/javascript;base64,${Buffer.from(calendarRefreshCode).toString('base64')}`);
+const calendarDeadlineEnd = calendarServiceSource.indexOf('export class CalendarMemoryService', calendarScopeEnd);
+assert.ok(calendarDeadlineEnd > calendarScopeEnd);
+const calendarDeadlineCode = stripTypeScriptTypes(`const dataManagerInfo = () => {}; const dataManagerWarn = () => {};\n` +
+  `const setTimeout = callback => { globalThis.__calendarTimeoutTest.timer = callback; return 1; }; const clearTimeout = () => {};\n` +
+  calendarServiceSource.slice(calendarScopeStart, calendarDeadlineEnd) +
+  `\nexport { CalendarReadScope, calendarReadWithDeadline };`, { mode: 'strip' });
+const { CalendarReadScope: TestCalendarScope, calendarReadWithDeadline: testCalendarDeadline } = await import(`data:text/javascript;base64,${Buffer.from(calendarDeadlineCode).toString('base64')}`);
+const readinessStart = calendarServiceSource.indexOf('  static async canAutoRefresh(');
+const readinessEnd = calendarServiceSource.indexOf('  private static async readinessPermission(', readinessStart);
+assert.ok(readinessStart >= 0 && readinessEnd > readinessStart);
+const readinessCode = stripTypeScriptTypes(`const stringifyJsonCompat = JSON.stringify; const abilityAccessCtrl = { GrantStatus: { PERMISSION_GRANTED: 1 } };\n` +
+  `class CalendarMemoryStore { settings() { return globalThis.__calendarReadinessTest.settings; } snapshot() { return { available: true, error: '' }; }\n` +
+  `save(snapshot) { globalThis.__calendarReadinessTest.saved.push(snapshot); } }\n` +
+  `class CalendarMemoryService { static readinessPermission() { return globalThis.__calendarReadinessTest.check(); }\n` +
+  calendarServiceSource.slice(readinessStart, readinessEnd) + `}\nexport { CalendarMemoryService };`, { mode: 'strip' });
+const { CalendarMemoryService: TestCalendarReadiness } = await import(`data:text/javascript;base64,${Buffer.from(readinessCode).toString('base64')}`);
+const readinessPermissionEnd = calendarServiceSource.indexOf('  static async requestAccess(', readinessEnd);
+assert.ok(readinessPermissionEnd > readinessEnd);
+const readinessSharedCode = stripTypeScriptTypes(calendarServiceSource.slice(calendarScopeStart, calendarScopeEnd) +
+  `const stringifyJsonCompat = JSON.stringify; const READ_PERMISSION = 'permission';\n` +
+  `const abilityAccessCtrl = { GrantStatus: { PERMISSION_GRANTED: 1 }, createAtManager: () => ({ checkAccessToken: () => globalThis.__readinessSharedTest.check() }) };\n` +
+  `const calendarReadWithDeadline = (scope, promise) => { scope.track(promise); return promise; };\n` +
+  `class CalendarMemoryStore { settings() { return { enabled: true }; } snapshot() { return { available: true, error: '' }; }\n` +
+  `save(snapshot) { globalThis.__readinessSharedTest.saved.push(snapshot); } }\n` +
+  `class CalendarMemoryService { static readinessRunning = null; static nextOperationId = 0;\n` +
+  calendarServiceSource.slice(readinessStart, readinessPermissionEnd) + `}\nexport { CalendarMemoryService };`, { mode: 'strip' });
+const { CalendarMemoryService: TestSharedReadiness } = await import(`data:text/javascript;base64,${Buffer.from(readinessSharedCode).toString('base64')}`);
+const recommendationServiceSource = await fs.readFile(new URL('../entry/src/main/ets/recommend/RecService.ets', import.meta.url), 'utf8');
+const recommendationTriggerStart = recommendationServiceSource.indexOf('  async onTrigger(trigger:');
+const recommendationTriggerEnd = recommendationServiceSource.indexOf('  private async runPipeline(', recommendationTriggerStart);
+assert.ok(recommendationTriggerStart >= 0 && recommendationTriggerEnd > recommendationTriggerStart);
+const recommendationTriggerCode = stripTypeScriptTypes(`class RecommendationTriggerTest { constructor(store, scenarios) { this.store = store; this.scenarios = scenarios; this.inFlight = []; }\n` +
+  `findScenario(trigger) { return this.scenarios[trigger.kind]; } depsProvider() { return {}; } clock() { return 1000; }\n` +
+  `noRun(reason) { return { reason }; } hasLiveItemsForScenario() { return false; }\n` +
+  `async runPipeline(scenario, _ctx, _matched, _key, pool) { pool.items.push(scenario.id); this.store.save(pool); return { id: scenario.id }; }\n` +
+  recommendationServiceSource.slice(recommendationTriggerStart, recommendationTriggerEnd) + `}\nexport { RecommendationTriggerTest };`, { mode: 'strip' });
+const { RecommendationTriggerTest } = await import(`data:text/javascript;base64,${Buffer.from(recommendationTriggerCode).toString('base64')}`);
+const locationSource = await fs.readFile(new URL('../entry/src/main/ets/utils/RecLocationService.ets', import.meta.url), 'utf8');
+const locationProbeStart = locationSource.indexOf('  static async probe(opts:');
+const locationProbeEnd = locationSource.indexOf('  /** 有未过期', locationProbeStart);
+const locationProviderStart = locationSource.indexOf('class RecLocationProviderResource');
+const locationProviderEnd = locationSource.indexOf('export interface RecProbeResult', locationProviderStart);
+assert.ok(locationProbeStart >= 0 && locationProbeEnd > locationProbeStart);
+const locationProbeCode = stripTypeScriptTypes(`const PROBE_THROTTLE_MS = 600000, LOCATE_TIMEOUT_MS = 8000, STATE_FILE = 'state', APPROX_PERMISSION = 'permission', MODULE = 'location';\n` +
+  `const RecLocationCache = { generation: () => 0, lastSuccessProbeAt: () => 0, cachedLabel: () => '', isCurrent: () => globalThis.__recLocationTest.current !== false, commitIfCurrent() { globalThis.__recLocationTest.cache++; } };\n` +
+  `const abilityAccessCtrl = { GrantStatus: { PERMISSION_GRANTED: 1 }, createAtManager: () => ({ checkAccessToken: () => globalThis.__recLocationTest.permission ? globalThis.__recLocationTest.permission() : Promise.resolve(1) }) };\n` +
+  `const geoLocationManager = { isLocationEnabled: () => true, getCurrentLocation: () => globalThis.__recLocationTest.locate(), LocationRequestPriority: { FIRST_FIX: 1 }, LocationRequestScenario: { UNSET: 1 } };\n` +
+  `const dataManagerWarn = () => {}; const dataManagerInfo = () => {};\n` +
+  `const UserProfileStore = { load: () => ({}) }, recFenceLabel = () => '', recApplyFenceObservation = () => ({ state: {}, transition: null }), REC_LOC_HOME = 'home', REC_LOC_WORK = 'work';\n` +
+  `class GalleryReverseGeocoder { reverse() { return globalThis.__recLocationTest.reverse(); } }\n` +
+  locationSource.slice(locationProviderStart, locationProviderEnd) +
+  `class RecLocationService { static storage = { join: () => '/state', readJson: () => null, writeJsonAtomic() { globalThis.__recLocationTest.writes++; } };\n` +
+  `static isEnabled() { return true; } static failed() { return { ok: false }; } static placePoint() { return null; }\n` +
+  locationSource.slice(locationProbeStart, locationProbeEnd) + `}\nexport { RecLocationService };`, { mode: 'strip' });
+const { RecLocationService: TestRecLocation } = await import(`data:text/javascript;base64,${Buffer.from(locationProbeCode).toString('base64')}`);
+const pipelineSource = await fs.readFile(new URL('../entry/src/main/ets/datamanager/DataPipelineModelClient.ets', import.meta.url), 'utf8');
+const pipelineCallStart = pipelineSource.indexOf('  private async callJson(');
+const pipelineCallEnd = pipelineSource.indexOf('  private modelRequestLabel(', pipelineCallStart);
+const pipelineScopeStart = pipelineSource.indexOf('  startSyncScope(');
+const pipelineScopeEnd = pipelineSource.indexOf('  async extractChatMemory(', pipelineScopeStart);
+assert.ok(pipelineCallStart >= 0 && pipelineCallEnd > pipelineCallStart);
+assert.ok(pipelineScopeStart >= 0 && pipelineScopeEnd > pipelineScopeStart);
+const pipelineCallSource = `const SYNC_MODEL_READ_TIMEOUT_MS = 1000, PROFILE_SYNC_MAX_TOKENS = 1000;\n` +
+  `const dataManagerInfo = message => globalThis.__pipelineLogTest.logs.push(message);\n` +
+  `const dataManagerError = message => globalThis.__pipelineLogTest.logs.push(message);\n` +
+  `class EventStreamParser { append(value) { return [JSON.parse(value)]; } } class ProfileResponseError extends Error {} class ChatMemoryResponseError extends Error {} class SyncCancelledError extends Error { constructor() { super('cancelled'); } }\n` +
+  `class PipelineCallTest { constructor(client) { this.cloudClient = client; this.requestSequence = 0; this.syncOperationId = ''; this.syncCancelled = false; this.syncCalls = 0; this.syncInputChars = 0; this.syncWaitMs = 0; this.streamActivities = { begin() {}, finish() {}, update() { return false; } }; }\n` +
+  pipelineSource.slice(pipelineScopeStart, pipelineScopeEnd) +
+  pipelineSource.slice(pipelineCallStart, pipelineCallEnd) +
+  `modelRequestLabel() { return 'test'; } parseJsonObject(content) { return JSON.parse(content); } }\nexport { PipelineCallTest };`;
+const pipelineCallCode = stripTypeScriptTypes(pipelineCallSource, { mode: 'strip' });
+const { PipelineCallTest } = await import(`data:text/javascript;base64,${Buffer.from(pipelineCallCode).toString('base64')}`);
+const cloudTransportSource = await fs.readFile(new URL('../entry/src/main/ets/utils/CloudModelClient.ets', import.meta.url), 'utf8');
+const streamMethodStart = cloudTransportSource.indexOf('  async chatCompletionStream(');
+const streamMethodEnd = cloudTransportSource.indexOf('  async chatCompletionText(', streamMethodStart);
+assert.ok(streamMethodStart >= 0 && streamMethodEnd > streamMethodStart);
+const streamHarnessSource = `const AiServiceAccess = { requireAllowed() {}, isAllowed() { return true; } };\n` +
+  `const cloudApiProvider = () => ''; const http = { RequestMethod: { POST: 1 } }; const ArkJSON = JSON;\n` +
+  `const util = { TextDecoder: { create: () => ({ decodeWithStream: bytes => new TextDecoder().decode(bytes) }) } };\n` +
+  `const AppLogger = { info() {}, warn() {}, warnCause() {} }; const AI_LOGIN_REQUIRED_MESSAGE = 'login required';\n` +
+  `const AppRequests = { createHttp: () => globalThis.__streamTransportTest.request, destroyHttp: request => request.destroy(), onHttpCancel() {} };\n` +
+  `class CloudModelClient { static buildChatRequestBody() { return {}; } static messageTextChars() { return 0; } static messagesContainImage() { return false; }\n` +
+  `static compactStreamToolCalls(calls) { return calls; } static formatStreamDiagnosticsForLog() { return ''; } static previewTextForLog() { return ''; }\n` +
+  `static parseChatCompletionStreamDataLine(line) { return { done: false, finishReason: '', toolCallDeltas: [], reasoningDelta: '', contentDelta: line.startsWith('data:') ? line.slice(5) : '' }; }\n` +
+  `static parseNonSseStreamFallbackResponse(text) { return { content: text, toolCalls: [], finishReason: 'stop', assistantMessage: {} }; }\n` +
+  `normalizeChatUrl(url) { return url; } registerActiveRequest() {}\n` + cloudTransportSource.slice(streamMethodStart, streamMethodEnd) +
+  `}\nexport { CloudModelClient };`;
+const streamHarnessCode = stripTypeScriptTypes(streamHarnessSource, { mode: 'strip' });
+const { CloudModelClient: TestCloudTransport } = await import(`data:text/javascript;base64,${Buffer.from(streamHarnessCode).toString('base64')}`);
+let avatarForegroundSource = await fs.readFile(new URL('../entry/src/main/ets/services/avatar/AvatarForegroundViewModel.ets', import.meta.url), 'utf8');
+avatarForegroundSource = avatarForegroundSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const avatarForegroundCode = stripTypeScriptTypes(avatarForegroundSource, { mode: 'strip' });
+const { AvatarForegroundViewModel } = await import(`data:text/javascript;base64,${Buffer.from(avatarForegroundCode).toString('base64')}`);
+let operationTimingSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/platform/OperationTimingAdapter.ets', import.meta.url), 'utf8');
+operationTimingSource = operationTimingSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+operationTimingSource = `const systemDateTime = { TimeType: { STARTUP: 7 }, getUptime: (type, nanos) => globalThis.__operationTimingTest.getUptime(type, nanos) };\n` +
+  `const setTimeout = (fn, delay) => globalThis.__operationTimingTest.schedule(fn, delay);\n` +
+  `const clearTimeout = id => globalThis.__operationTimingTest.clear(id);\n` + operationTimingSource;
+globalThis.__operationTimingTest = {};
+const operationTimingCode = stripTypeScriptTypes(operationTimingSource, { mode: 'strip' });
+const { OperationMonotonicClock, OperationScheduler } = await import(`data:text/javascript;base64,${Buffer.from(operationTimingCode).toString('base64')}`);
+let operationAlertSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/platform/OperationResourceAlertAdapter.ets', import.meta.url), 'utf8');
+operationAlertSource = operationAlertSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+operationAlertSource = `const hilog = { error: (...args) => globalThis.__operationAlertTest.log(...args) };\n` +
+  `const appLogOperation = (...args) => globalThis.__operationAlertTest.operation(...args);\n` + operationAlertSource;
+const operationAlertCode = stripTypeScriptTypes(operationAlertSource, { mode: 'strip' });
+const { OperationResourceAlertAdapter } = await import(`data:text/javascript;base64,${Buffer.from(operationAlertCode).toString('base64')}`);
+const migrationSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/orchestration/SchemaMigration.ts', import.meta.url), 'utf8');
+let versionedStoreSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/orchestration/VersionedDocumentStore.ts', import.meta.url), 'utf8');
+versionedStoreSource = versionedStoreSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const migrationCode = stripTypeScriptTypes(migrationSource + '\n' + versionedStoreSource, { mode: 'strip' });
+const { MigrationChain, VersionedDocumentStore } = await import(`data:text/javascript;base64,${Buffer.from(migrationCode).toString('base64')}`);
+let checkpointStoreSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/SandboxCheckpointStore.ets', import.meta.url), 'utf8');
+checkpointStoreSource = checkpointStoreSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const checkpointStoreCode = stripTypeScriptTypes(`const stringifyJsonCompat = JSON.stringify, parseJsonCompat = JSON.parse; const AtomicTextWriter = { write: (storage, path, content) => storage.writeAtomic(path, content) };\n` + checkpointStoreSource, { mode: 'strip' });
+const { SandboxCheckpointStore } = await import(`data:text/javascript;base64,${Buffer.from(checkpointStoreCode).toString('base64')}`);
+let agentLoopSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/AgentLoop.ts', import.meta.url), 'utf8');
+agentLoopSource = agentLoopSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+let runtimeCancellationSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/CancellationToken.ts', import.meta.url), 'utf8');
+let retrySource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/orchestration/RetryPolicy.ts', import.meta.url), 'utf8');
+retrySource = retrySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const timeoutSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/orchestration/Timeout.ts', import.meta.url), 'utf8');
+const agentLoopCode = stripTypeScriptTypes(runtimeCancellationSource + '\n' + retrySource + '\n' + timeoutSource +
+  `\nconst DEFAULT_CHECKPOINT_TTL_MS = 86400000; const runtimeToolDefinitions = tools => tools.map(tool => tool.definition);\n` +
+  `const toolByName = (tools, name) => tools.find(tool => tool.definition.name === name) || null;\n` + agentLoopSource, { mode: 'strip' });
+const { AgentLoop, AgentPausedError, RunCancellationToken: LoopCancellationToken, withRetry, DefaultRetryPolicy } = await import(`data:text/javascript;base64,${Buffer.from(agentLoopCode).toString('base64')}`);
+let runRecorderSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/observability/RunRecorder.ts', import.meta.url), 'utf8');
+runRecorderSource = runRecorderSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { InMemoryRunRecorder: TestRunRecorder, ReplayModelPort: TestReplayModelPort } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(runRecorderSource, { mode: 'strip' })).toString('base64')}`);
+const agentRuntimeSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/AgentRuntime.ts', import.meta.url), 'utf8');
+const resumeStart = agentRuntimeSource.indexOf('  async resume(checkpointId:');
+const resumeEnd = agentRuntimeSource.indexOf('  pause(): void', resumeStart);
+assert.ok(resumeStart >= 0 && resumeEnd > resumeStart);
+const resumeCode = stripTypeScriptTypes(`const DEFAULT_CHECKPOINT_TTL_MS = 86400000; class ResumeTest { constructor(store, run) { if (!store.claim) store.claim = async () => true; this.deps = { checkpointStore: store, eventClock: { nowMs: () => 1000 } }; this.runPrepared = run; this.controller = { isRunning: false }; this.resumeLoading = false; this.consumedCheckpoints = []; }\n` +
+  agentRuntimeSource.slice(resumeStart, resumeEnd) + `}\nexport { ResumeTest };`, { mode: 'strip' });
+const { ResumeTest } = await import(`data:text/javascript;base64,${Buffer.from(resumeCode).toString('base64')}`);
+let runControllerSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/RunController.ts', import.meta.url), 'utf8');
+runControllerSource = runControllerSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const runtimeWithoutImports = agentRuntimeSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+globalThis.__runtimeEventGate = ManagedEventGate;
+const runtimeTestCode = stripTypeScriptTypes(runtimeCancellationSource + '\n' + runControllerSource +
+  `\nconst DEFAULT_CHECKPOINT_TTL_MS = 86400000; const ManagedEventGate = globalThis.__runtimeEventGate; class AgentContextComposer { constructor() {} } class AgentPausedError extends Error {}\n` +
+  `class AgentLoop { constructor(deps) { this.deps = deps; } async run(...args) { return globalThis.__runtimeLoopRun ? globalThis.__runtimeLoopRun(this.deps, ...args) : { content: 'ok' }; } async drainModelWork() {} }\n` +
+  `const withScopeTrace = event => event, stableTextHash = () => '';\n` + runtimeWithoutImports, { mode: 'strip' });
+const { AgentRuntime: LifecycleTestRuntime } = await import(`data:text/javascript;base64,${Buffer.from(runtimeTestCode).toString('base64')}`);
+const recoveryRegistrySource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/AgentRecoveryRegistry.ts', import.meta.url), 'utf8');
+const { AgentRecoveryRegistry: TestAgentRecoveryRegistry } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(recoveryRegistrySource, { mode: 'strip' })).toString('base64')}`);
+const realLoopRuntimeCode = stripTypeScriptTypes(runtimeCancellationSource + '\n' + retrySource + '\n' + timeoutSource + '\n' +
+  runControllerSource + `\nconst DEFAULT_CHECKPOINT_TTL_MS = 86400000; const ManagedEventGate = globalThis.__runtimeEventGate; class AgentContextComposer { constructor() {} }\n` +
+  `const runtimeToolDefinitions = tools => tools.map(tool => tool.definition), toolByName = () => null;\n` +
+  `const withScopeTrace = event => event, stableTextHash = () => '';\n` + agentLoopSource + '\n' + runtimeWithoutImports, { mode: 'strip' });
+const { AgentRuntime: RealLoopTestRuntime } = await import(`data:text/javascript;base64,${Buffer.from(realLoopRuntimeCode).toString('base64')}`);
+let cloudAdapterSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AgentRuntimeAdapters.ets', import.meta.url), 'utf8');
+cloudAdapterSource = cloudAdapterSource.slice(cloudAdapterSource.indexOf('export class CloudModelPortAdapter'),
+  cloudAdapterSource.indexOf('export class ChatToolRuntimeAdapter'));
+const { CloudModelPortAdapter: TestCloudModelPortAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(cloudAdapterSource, { mode: 'strip' })).toString('base64')}`);
+let runtimeToolSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AgentRuntimeAdapters.ets', import.meta.url), 'utf8');
+runtimeToolSource = runtimeToolSource.slice(runtimeToolSource.indexOf('export class ChatToolRuntimeAdapter'),
+  runtimeToolSource.indexOf('export class AgentSessionRuntimeAdapter'));
+const { ChatToolRuntimeAdapter: TestChatToolRuntimeAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(runtimeToolSource, { mode: 'strip' })).toString('base64')}`);
+let askAgentSource = await fs.readFile(new URL('../entry/src/main/ets/agents/AgentHostTool.ets', import.meta.url), 'utf8');
+askAgentSource = askAgentSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const askAgentCode = stripTypeScriptTypes(`const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n` + askAgentSource, { mode: 'strip' });
+const { createAskAgentTool } = await import(`data:text/javascript;base64,${Buffer.from(askAgentCode).toString('base64')}`);
+let agentTargetSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/RuntimeAgentTarget.ets', import.meta.url), 'utf8');
+let workspaceSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/AgentWorkspaceService.ets', import.meta.url), 'utf8');
+let mainChatVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/MainChatViewModel.ets', import.meta.url), 'utf8');
+mainChatVmSource = mainChatVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const mainChatVmFakes = "const CHAT_MESSAGE_KIND_CHAT = 'chat', CHAT_MESSAGE_KIND_CONTEXT_NOTICE = 'context_notice', CHAT_CONTEXT_COMPRESSION_NOTICE = 'notice'; const normalizeChatImageAttachments = paths => paths.filter(Boolean); const createChatMessage = (id, role, kind, content) => ({ id, role, kind, content });\n";
+const { MainChatViewModel: TestMainChatViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(mainChatVmFakes + mainChatVmSource, { mode: 'strip' })).toString('base64')}`);
+let chatExecutionSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/chat/MainChatExecutionAdapter.ets', import.meta.url), 'utf8');
+chatExecutionSource = chatExecutionSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { MainChatExecutionAdapter: TestMainChatExecutionAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatExecutionSource, { mode: 'strip' })).toString('base64')}`);
+let chatPreparationSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/chat/ChatRequestPreparationUseCase.ets', import.meta.url), 'utf8');
+chatPreparationSource = chatPreparationSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { ChatRequestPreparationUseCase: TestChatRequestPreparationUseCase } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatPreparationSource, { mode: 'strip' })).toString('base64')}`);
+let mainVoiceVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/voice/MainVoiceViewModel.ets', import.meta.url), 'utf8');
+mainVoiceVmSource = mainVoiceVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { MainVoiceViewModel: TestMainVoiceViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(mainVoiceVmSource, { mode: 'strip' })).toString('base64')}`);
+let plannerVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/PlannerTestViewModel.ets', import.meta.url), 'utf8');
+plannerVmSource = plannerVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { PlannerTestViewModel: TestPlannerTestViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(plannerVmSource, { mode: 'strip' })).toString('base64')}`);
+let avatarVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/avatar/MainAvatarViewModel.ets', import.meta.url), 'utf8');
+avatarVmSource = avatarVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { MainAvatarViewModel: TestMainAvatarViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(avatarVmSource, { mode: 'strip' })).toString('base64')}`);
+const chatRunProjectionSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatRunProjection.ets', import.meta.url), 'utf8');
+const { cancelledChatContent, chatSnapshotImageFromLog } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatRunProjectionSource, { mode: 'strip' })).toString('base64')}`);
+let agentVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/MainAgentViewModel.ets', import.meta.url), 'utf8');
+agentVmSource = agentVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const agentCancelledSource = await fs.readFile(new URL('../entry/src/main/ets/domain/agent/AgentOperationCancelledError.ets', import.meta.url), 'utf8');
+const { MainAgentViewModel: TestMainAgentViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentCancelledSource + '\n' + agentVmSource, { mode: 'strip' })).toString('base64')}`);
+let recommendationVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/recommend/MainRecommendationViewModel.ets', import.meta.url), 'utf8');
+recommendationVmSource = recommendationVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { MainRecommendationViewModel: TestMainRecommendationViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes("const REC_TRIGGER_EXPRESS_DETECTED = 'express_detected', EXPRESS_SCENARIO_ID = 'express';\n" + recommendationVmSource, { mode: 'strip' })).toString('base64')}`);
+let attachmentVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatAttachmentViewModel.ets', import.meta.url), 'utf8');
+let attachmentPolicySource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatImagePolicy.ets', import.meta.url), 'utf8');
+attachmentVmSource = attachmentVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+attachmentPolicySource = attachmentPolicySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { ChatAttachmentViewModel: TestChatAttachmentViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(attachmentPolicySource + '\n' + attachmentVmSource, { mode: 'strip' })).toString('base64')}`);
+const agentsPageSource = await fs.readFile(new URL('../entry/src/main/ets/pages/agents/AgentsPage.ets', import.meta.url), 'utf8');
+const agentPageMethodsStart = agentsPageSource.indexOf('  private onInitialAgentIdChanged(');
+const agentPageMethodsEnd = agentsPageSource.indexOf('  @Builder PageHeader()', agentPageMethodsStart);
+assert.ok(agentPageMethodsStart >= 0 && agentPageMethodsEnd > agentPageMethodsStart);
+const { AgentPageLifecycleTest } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const AGENT_ICON_TEXT = {}, SUB_AGENT_CHAT_IMAGE_MAX = 4, showToastSafely = () => {};\n` +
+  `class AgentPageLifecycleTest { constructor() { this.initialAgentId = ''; this.handledInitialAgentId = ''; this.isActive = true; this.selectedAgentId = 'health'; this.chatGeneration = 0; this.chatBusy = false; this.chatTurns = []; this.chatInput = 'draft'; this.pendingImageUris = ['image']; this.pageScroller = { scrollTo() {} }; }\n` +
+  agentsPageSource.slice(agentPageMethodsStart, agentPageMethodsEnd) + '\n} export { AgentPageLifecycleTest };',
+  { mode: 'strip' })).toString('base64')}`);
+workspaceSource = workspaceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { AgentWorkspaceService } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `class AgentWorkspacePort {} const CHAT_MESSAGE_KIND_CHAT = 'chat', AppLogger = { warnCause() {} };\n` + workspaceSource,
+  { mode: 'strip' })).toString('base64')}`);
+agentTargetSource = agentTargetSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const agentTargetCode = stripTypeScriptTypes(`const AgentImageEncoder = { encodeUri: uri => globalThis.__agentTargetTest.encode(uri) };\n` +
+  `const makeAgentStart = () => ({kind:'start'}), makeAgentEnd = () => ({kind:'end'}), makeAgentError = () => ({kind:'error'}), makeTurnStart = () => ({}), makeTurnEnd = () => ({}), makeToolStart = () => ({}), makeToolEnd = () => ({});\n` + agentTargetSource, { mode: 'strip' });
+const { RuntimeAgentTarget: TestRuntimeAgentTarget } = await import(`data:text/javascript;base64,${Buffer.from(agentTargetCode).toString('base64')}`);
+let agentConcurrencyAdapterSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AgentConcurrencyAdapter.ets', import.meta.url), 'utf8');
+agentConcurrencyAdapterSource = agentConcurrencyAdapterSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { AgentConcurrencyAdapter: TestAgentConcurrencyAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentConcurrencyAdapterSource, { mode: 'strip' })).toString('base64')}`);
+let agentSessionStoreSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AgentSessionStore.ets', import.meta.url), 'utf8');
+agentSessionStoreSource = agentSessionStoreSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const agentSessionStoreCode = stripTypeScriptTypes(`const CHAT_MESSAGE_KIND_CHAT = 'chat', fileIo = {}, parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n` +
+  `const AtomicTextWriter = { write: (storage, path, content) => storage.writeAtomic(path, content) };\n` + agentSessionStoreSource, { mode: 'strip' });
+const { SandboxSessionStore: TestSandboxSessionStore } = await import(`data:text/javascript;base64,${Buffer.from(agentSessionStoreCode).toString('base64')}`);
+let observabilitySource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/observability/RuntimeObservability.ts', import.meta.url), 'utf8');
+observabilitySource = observabilitySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const observabilityCode = stripTypeScriptTypes(`class RuntimeMetricsSink {} class RuntimeTraceSink { constructor() { this.events = []; } onEvent(event) { this.events.push(event); } } class RuntimeAlertSink { constructor() { this.events = []; } onEvent(event) { this.events.push(event); } }\n` +
+  `class RuntimeEventFanout { constructor(sinks) { this.sinks = sinks; } onEvent(event) { for (const sink of this.sinks) if (sink.onEvent) sink.onEvent(event); } } class OmitSensitiveRedactor { redact(value) { return value ? '[redacted]' : ''; } } const withScopeTrace = event => ({ ...event });\n` + observabilitySource, { mode: 'strip' });
+const { RuntimeObservability: TestRuntimeObservability } = await import(`data:text/javascript;base64,${Buffer.from(observabilityCode).toString('base64')}`);
+let fileRecorderSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/observability/FileRunRecorder.ts', import.meta.url), 'utf8');
+fileRecorderSource = fileRecorderSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { FileRunRecorder } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(fileRecorderSource, { mode: 'strip' })).toString('base64')}`);
+let auditWriterSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AuditWriter.ets', import.meta.url), 'utf8');
+let auditSubscriberSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AuditEventSubscriber.ets', import.meta.url), 'utf8');
+auditWriterSource = auditWriterSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+auditSubscriberSource = auditSubscriberSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const auditCode = stripTypeScriptTypes(`const AGENT_EVENT_START = 'agent_start', AGENT_EVENT_TOOL_END = 'tool_end', AGENT_EVENT_END = 'agent_end';\n` +
+  `const AppLogger = { forModule: () => ({ error() {} }) }, stringifyJsonCompat = JSON.stringify, parseJsonCompat = JSON.parse;\n` +
+  `const AtomicTextWriter = { async writeChecked(storage, path, text, check) { if (!check()) throw new Error('check failed'); await storage.writeAtomic(path, text); } };\n` +
+  `const normalizeAgentAuditRecord = (...args) => globalThis.__normalizeAgentAudit(...args);\n` + auditWriterSource + '\n' + auditSubscriberSource, { mode: 'strip' });
+const { SandboxAuditWriter, AuditEventSubscriber } = await import(`data:text/javascript;base64,${Buffer.from(auditCode).toString('base64')}`);
+let auditMigrationSource = await fs.readFile(new URL('../entry/src/main/ets/domain/agent/AgentAuditMigration.ets', import.meta.url), 'utf8');
+auditMigrationSource = auditMigrationSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { normalizeAgentAuditRecord } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(auditMigrationSource, { mode: 'strip' })).toString('base64')}`);
+globalThis.__normalizeAgentAudit = normalizeAgentAuditRecord;
+let agentTraceSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/AgentTraceFormatter.ets', import.meta.url), 'utf8');
+agentTraceSource = agentTraceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { formatAgentTraceLog } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const ArkJSON = JSON;\n' + agentTraceSource, { mode: 'strip' })).toString('base64')}`);
+let shareNavigationSource = await fs.readFile(new URL('../entry/src/main/ets/services/share/ShareImageNavigationCoordinator.ets', import.meta.url), 'utf8');
+let settingsBootstrapSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/platform/MainSettingsBootstrap.ets', import.meta.url), 'utf8');
+settingsBootstrapSource = settingsBootstrapSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const settingsBootstrapCode = stripTypeScriptTypes(`const PersistentStorage = globalThis.__settingsBootstrapStorage;\n` +
+  `const FIRST_LAUNCH_ONBOARDING_STORAGE_KEY = 'firstLaunchOnboardingVersion', SYNC_REMINDER_SUPPRESSED_KEY = 'syncReminderSuppressed', SYNC_REMINDER_FIRST_OPENED_AT_KEY = 'syncReminderFirstOpenedAt';\n` +
+  `const DEFAULT_ENDPOINT_CONFIG = globalThis.__settingsBootstrapDefaults; const CHAT_CONTEXT_COMPRESSION_THRESHOLD_PERCENT_DEFAULT = 80, CHAT_CONTEXT_RECENT_ROUNDS_DEFAULT = 6;\n` +
+  `const initializeChatCloudConfigStorage = () => globalThis.__settingsBootstrapCloud();\n` + settingsBootstrapSource, { mode: 'strip' });
+globalThis.__settingsBootstrapStorage = { persistProp(key, value) { globalThis.__settingsBootstrapCalls.push([key, value]); } };
+globalThis.__settingsBootstrapDefaults = new Proxy({}, { get: (_target, key) => String(key) });
+globalThis.__settingsBootstrapCloud = () => globalThis.__settingsBootstrapCalls.push(['cloud-init']);
+const { initializeMainSettingsStorage: testSettingsBootstrap } = await import(`data:text/javascript;base64,${Buffer.from(settingsBootstrapCode).toString('base64')}`);
+let mainSettingsSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/platform/MainSettingsAdapter.ets', import.meta.url), 'utf8');
+mainSettingsSource = mainSettingsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const mainSettingsCode = stripTypeScriptTypes(`const AppStorage = globalThis.__mainSettingsStorage, DEFAULT_ENDPOINT_CONFIG = globalThis.__mainSettingsDefaults;\n` +
+  `const configuredEndpointValueOrDefault = (value, fallback) => value.trim() || fallback;\n` +
+  `const configuredEndpointSecretOrDefault = (value, fallback) => value.trim() || fallback; const normalizeVoiceTtsPreset = value => value;\n` +
+  `const CHAT_CONTEXT_COMPRESSION_THRESHOLD_PERCENT_DEFAULT = 85, CHAT_CONTEXT_RECENT_ROUNDS_DEFAULT = 8;\n` +
+  `const buildChatContextBudgetSettings = (threshold, rounds) => ({ threshold, rounds });\n` + mainSettingsSource, { mode: 'strip' });
+globalThis.__mainSettingsStorage = { values: new Map(), get(key) { return this.values.get(key); } };
+globalThis.__mainSettingsDefaults = { voiceTtsBaseUrl: 'voice-url', voiceTtsApiKey: 'voice-key', voiceTtsModel: 'voice-model',
+  voiceTtsVoice: 'voice', voiceTtsStylePrompt: 'style', voiceTtsStreamingEnabled: true, avatarImageModel: 'avatar-model',
+  avatarImageBaseUrl: 'avatar-url', avatarImageApiKey: 'avatar-key', avatarImageSize: 'size',
+  avatarImageResponseFormat: 'response', avatarImageOutputFormat: 'output', avatarImageWatermark: true };
+const { MainSettingsAdapter: TestMainSettingsAdapter } = await import(`data:text/javascript;base64,${Buffer.from(mainSettingsCode).toString('base64')}`);
+shareNavigationSource = shareNavigationSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { ShareImageNavigationCoordinator } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('class ShareImageNavigationPort {}\n' + shareNavigationSource, { mode: 'strip' })).toString('base64')}`);
+let knockAdapterSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/platform/ProfileKnockShareAdapter.ets', import.meta.url), 'utf8');
+knockAdapterSource = knockAdapterSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const knockAdapterCode = stripTypeScriptTypes(`const window = globalThis.__knockWindow;\n` + knockAdapterSource, { mode: 'strip' });
+globalThis.__knockWindow = { getLastWindow: () => globalThis.__knockWindowPending() };
+const { ProfileKnockShareAdapter: TestKnockAdapter } = await import(`data:text/javascript;base64,${Buffer.from(knockAdapterCode).toString('base64')}`);
+let shareBridgeSource = await fs.readFile(new URL('../entry/src/main/ets/utils/ShareImageBridge.ets', import.meta.url), 'utf8');
+shareBridgeSource = shareBridgeSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+shareBridgeSource = shareBridgeSource.replace(/export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const shareBridgeCode = stripTypeScriptTypes(`const AppStorage = globalThis.__shareBridgeStorage, AppLogger = { info() {}, warnCause() {} };\n` +
+  `const PENDING_SHARE_IMAGE_REQUEST_KEY = 'pendingShareImageRequest';\n` +
+  `const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify, systemShare = {}, wantConstant = {};\n` + shareBridgeSource, { mode: 'strip' });
+globalThis.__shareBridgeStorage = { values: new Map(), get(key) { return this.values.get(key); }, setOrCreate(key, value) { this.values.set(key, value); } };
+const { ShareImageBridge: TestShareImageBridge } = await import(`data:text/javascript;base64,${Buffer.from(shareBridgeCode).toString('base64')}`);
+let shareRouteSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/platform/ShareImageRouteAdapter.ets', import.meta.url), 'utf8');
+shareRouteSource = shareRouteSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const shareRouteCode = stripTypeScriptTypes(`const AppStorage = globalThis.__shareBridgeStorage; const PENDING_SHARE_IMAGE_REQUEST_KEY = 'pendingShareImageRequest';\n` +
+  `const ShareImageBridge = globalThis.__shareRouteBridge, router = globalThis.__shareRouteRouter, AppLogger = { errorCause() {} };\n` + shareRouteSource, { mode: 'strip' });
+globalThis.__shareRouteBridge = TestShareImageBridge;
+globalThis.__shareRouteRouter = { pushUrl: async () => {} };
+const { ShareImageRouteAdapter: TestShareImageRoute } = await import(`data:text/javascript;base64,${Buffer.from(shareRouteCode).toString('base64')}`);
+let agentConcurrencySource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/orchestration/ConcurrencyController.ts', import.meta.url), 'utf8');
+agentConcurrencySource = agentConcurrencySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const agentConcurrencyCode = stripTypeScriptTypes(runtimeCancellationSource + '\n' + agentConcurrencySource, { mode: 'strip' });
+const { ConcurrencyController: TestAgentConcurrency, RunCancellationToken: TestRunCancellationToken } =
+  await import(`data:text/javascript;base64,${Buffer.from(agentConcurrencyCode).toString('base64')}`);
+let sourceSyncSource = await fs.readFile(new URL('../entry/src/main/ets/services/data/MainSourceSyncService.ets', import.meta.url), 'utf8');
+sourceSyncSource = sourceSyncSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+sourceSyncSource = `class CalendarMemoryStore { constructor(dir) { globalThis.__sourceSyncTest.reads.push(['calendar', dir]); } settings() { return globalThis.__sourceSyncTest.calendar; } snapshot() { return globalThis.__sourceSyncTest.snapshot; } shouldOfferConsent() { return globalThis.__sourceSyncTest.offer; } markConfigured() { globalThis.__sourceSyncTest.configured++; } consentChoice() { return { ...globalThis.__sourceSyncTest.choice }; } saveConsentChoice(choice) { globalThis.__sourceSyncTest.choice = choice; } saveSettings(settings) { globalThis.__sourceSyncTest.calendar = settings; } }\n` +
+  `class SyncCancelledError extends Error { constructor() { super('同步已取消'); } }\n` +
+  `class MailStore { constructor(dir) { globalThis.__sourceSyncTest.reads.push(['mail', dir]); } settings() { return globalThis.__sourceSyncTest.mail; } }\n` +
+  `class StartupSourceSync { constructor(dir) { this.dir = dir; } markSynced(source, at) { globalThis.__sourceSyncTest.marks.push([this.dir, source, at]); } markAttempted(source) { globalThis.__sourceSyncTest.attempts.push(source); } markFailed(source) { globalThis.__sourceSyncTest.failures.push(source); } }\n` +
+  `const MailService = { refresh: (...args) => globalThis.__sourceSyncTest.refresh(...args) }; const CalendarMemoryService = { refresh: (...args) => globalThis.__sourceSyncTest.calendarRefresh(...args) }; const MAIL_SOCKET_CLOSE_FAILED = 'mail_socket_close_failed';\n` + sourceSyncSource;
+const sourceSyncCode = stripTypeScriptTypes(sourceSyncSource, { mode: 'strip' });
+const { MainSourceSyncService } = await import(`data:text/javascript;base64,${Buffer.from(sourceSyncCode).toString('base64')}`);
+let startupSyncSource = await fs.readFile(new URL('../entry/src/main/ets/utils/StartupSourceSync.ets', import.meta.url), 'utf8');
+startupSyncSource = startupSyncSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+startupSyncSource = startupSyncSource.replace(/export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+startupSyncSource = `export class SyncCancelledError extends Error { constructor() { super('同步已取消'); } }\n` +
+  `class DataManagerStorage { join(...parts) { return parts.join('/'); } exists() { return false; } readJson(path, fallback) { return globalThis.__startupSyncTest[path] || fallback; } writeJsonAtomic(path, value) { globalThis.__startupSyncTest[path] = structuredClone(value); } }\n` +
+  `const dataManagerInfo = () => {}; const dataManagerWarn = () => {};\n` + startupSyncSource;
+const startupSyncCode = stripTypeScriptTypes(startupSyncSource, { mode: 'strip' });
+const { StartupSourceSync: TestStartupSourceSync, SyncCancelledError: TestSyncCancelledError } = await import(`data:text/javascript;base64,${Buffer.from(startupSyncCode).toString('base64')}`);
+let mailAnalysisSource = await fs.readFile(new URL('../entry/src/main/ets/utils/mail/MailAnalysis.ets', import.meta.url), 'utf8');
+mailAnalysisSource = mailAnalysisSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+mailAnalysisSource = `const AppLogger = { info() {} }; const AI_LOGIN_REQUIRED_MESSAGE = 'login required';\n` + mailAnalysisSource;
+const mailAnalysisCode = stripTypeScriptTypes(mailAnalysisSource, { mode: 'strip' });
+const { MailAnalysis } = await import(`data:text/javascript;base64,${Buffer.from(mailAnalysisCode).toString('base64')}`);
+const collectionSceneSource = await fs.readFile(new URL('../entry/src/main/ets/utils/WorkflowSceneConfig.ets', import.meta.url), 'utf8');
+let collectionSpecSource = await fs.readFile(new URL('../entry/src/main/ets/domain/collection/CollectionTabSpec.ets', import.meta.url), 'utf8');
+let collectionInitialSource = await fs.readFile(new URL('../entry/src/main/ets/domain/collection/CollectionInitialState.ets', import.meta.url), 'utf8');
+collectionSpecSource = collectionSpecSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+collectionInitialSource = collectionInitialSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const collectionInitialCode = stripTypeScriptTypes(collectionSceneSource + '\n' + collectionSpecSource + '\n' + collectionInitialSource, { mode: 'strip' });
+const { collectionTabSpecs, createEmptyCollectionViewModels, collectionViewModelByTabIndex } = await import(`data:text/javascript;base64,${Buffer.from(collectionInitialCode).toString('base64')}`);
+let imapSource = await fs.readFile(new URL('../entry/src/main/ets/utils/mail/MailImapClient.ets', import.meta.url), 'utf8');
+imapSource = imapSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+imapSource = `const socket = { constructTLSSocketInstance: () => globalThis.__imapTest.socket, Protocol: { TLSv12: 1, TLSv13: 2 } }; class ImapFrames {}\n` +
+  `const AppRequests = { registerExternalRequest: () => () => {} }; const AppLogger = { info() {}, warn() {} };\n` + imapSource;
+const imapCode = stripTypeScriptTypes(imapSource, { mode: 'strip' });
+const { MailImapClient } = await import(`data:text/javascript;base64,${Buffer.from(imapCode).toString('base64')}`);
+let mailServiceSource = await fs.readFile(new URL('../entry/src/main/ets/utils/mail/MailService.ets', import.meta.url), 'utf8');
+mailServiceSource = mailServiceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+mailServiceSource = `const AppLogger = { info() {}, warn() {} }; const mailDay = () => 'today';\n` +
+  `const MAIL_SOCKET_CLOSE_FAILED = 'mail_socket_close_failed'; class MailStore { settings() { return { enabled: false }; } }\n` +
+  `const mailAnalysisFailure = () => ({ code: 'failed', message: 'failed' });\n` +
+  `const MailAnalysis = { analyze: (...args) => globalThis.__mailCancelTest.analyze(...args) };\n` + mailServiceSource;
+const mailServiceCode = stripTypeScriptTypes(mailServiceSource, { mode: 'strip' });
+const { MailService } = await import(`data:text/javascript;base64,${Buffer.from(mailServiceCode).toString('base64')}`);
+let voiceServiceSource = await fs.readFile(new URL('../entry/src/main/ets/services/voice/MainVoiceService.ets', import.meta.url), 'utf8');
+voiceServiceSource = voiceServiceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+voiceServiceSource = `class MainVoicePort {}\n` + voiceServiceSource;
+const voiceServiceCode = stripTypeScriptTypes(voiceServiceSource, { mode: 'strip' });
+const { MainVoiceService } = await import(`data:text/javascript;base64,${Buffer.from(voiceServiceCode).toString('base64')}`);
+let shareInsightSource = await fs.readFile(new URL('../entry/src/main/ets/utils/ShareInsightService.ets', import.meta.url), 'utf8');
+shareInsightSource = shareInsightSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+shareInsightSource = `const AppLogger = { warn() {}, warnCause() {} }; const parseJsonCompat = JSON.parse;\n` + shareInsightSource;
+const shareInsightCode = stripTypeScriptTypes(shareInsightSource, { mode: 'strip' });
+const { ShareInsightService } = await import(`data:text/javascript;base64,${Buffer.from(shareInsightCode).toString('base64')}`);
+let galleryAnalyzerSource = await fs.readFile(new URL('../entry/src/main/ets/utils/gallery/GalleryAnalyzer.ets', import.meta.url), 'utf8');
+galleryAnalyzerSource = galleryAnalyzerSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const galleryQueueSource = await fs.readFile(new URL('../entry/src/main/ets/utils/gallery/GalleryWorkQueue.ets', import.meta.url), 'utf8');
+galleryAnalyzerSource = `class GalleryOcrService { async release() {} } class GalleryReverseGeocoder {} const fileIo = { OpenMode: { READ_ONLY: 0 }, open: (...args) => globalThis.__galleryAnalyzerTest.open(...args), close: (...args) => globalThis.__galleryAnalyzerTest.close(...args) }; const image = { createImageSource: (...args) => globalThis.__galleryAnalyzerTest.imageSource(...args) }; const GalleryExifUtils = { isValidLocation: () => true }; const GalleryImageStore = { persist: (...args) => globalThis.__galleryAnalyzerTest.persist(...args) }; const GalleryStorage = { loadResults: () => [], loadResult: () => null, formatDate: () => '2026-01-01', locationCacheKey: () => 'location', loadLocationCache: () => ({}), saveLocationCacheRecord: (...args) => globalThis.__galleryAnalyzerTest.saveLocation(...args) };\n` + galleryQueueSource + '\n' + galleryAnalyzerSource;
+const galleryAnalyzerCode = stripTypeScriptTypes(galleryAnalyzerSource, { mode: 'strip' });
+const { GalleryAnalyzer } = await import(`data:text/javascript;base64,${Buffer.from(galleryAnalyzerCode).toString('base64')}`);
+let avatarServiceSource = await fs.readFile(new URL('../entry/src/main/ets/services/avatar/MainAvatarService.ets', import.meta.url), 'utf8');
+avatarServiceSource = avatarServiceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const avatarServiceCode = stripTypeScriptTypes(`const MANAGED_CONCURRENCY_BUSY = 'operation_busy'; const AVATAR_ROLLBACK_FAILED = 'avatar_rollback_failed'; class AvatarCommandPort {}\n` + source + '\n' + avatarServiceSource, { mode: 'strip' });
+const { MainAvatarService } = await import(`data:text/javascript;base64,${Buffer.from(avatarServiceCode).toString('base64')}`);
+let avatarDomainSource = await fs.readFile(new URL('../entry/src/main/ets/datamanager/avatar/AvatarService.ets', import.meta.url), 'utf8');
+avatarDomainSource = avatarDomainSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+avatarDomainSource = `class AvatarStorage {} class AvatarForegroundService {} class AvatarPromptBuilder {} class SeedreamAvatarProvider {} const nowIsoLocal = () => 'now'; const AVATAR_ROLLBACK_FAILED = 'avatar_rollback_failed';\n` + avatarDomainSource;
+const avatarDomainCode = stripTypeScriptTypes(avatarDomainSource, { mode: 'strip' });
+const { AvatarService } = await import(`data:text/javascript;base64,${Buffer.from(avatarDomainCode).toString('base64')}`);
+let knockSource = await fs.readFile(new URL('../entry/src/main/ets/utils/ProfileKnockShareService.ets', import.meta.url), 'utf8');
+knockSource = knockSource.slice(knockSource.indexOf('export class ProfileKnockShareService'));
+knockSource = `const harmonyShare = globalThis.__knockTest.platform; const AppLogger = { info() {}, warnCause() {} }; const PROFILE_KNOCK_SHARE_UTD = 'profile'; const ProfileShareLaunchBridge = { removeListener() {} };\n` + knockSource;
+globalThis.__knockTest = { platform: {} };
+const knockCode = stripTypeScriptTypes(knockSource, { mode: 'strip' });
+const { ProfileKnockShareService } = await import(`data:text/javascript;base64,${Buffer.from(knockCode).toString('base64')}`);
+
+const chatSourceUrl = new URL('../entry/src/main/ets/usecases/home/HomeComfortChatUseCase.ets', import.meta.url);
+const comfortRulesUrl = new URL('../entry/src/main/ets/usecases/home/HomeEmotionalSupport.ets', import.meta.url);
+let comfortRules = await fs.readFile(comfortRulesUrl, 'utf8');
+comfortRules = comfortRules.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+let chatSource = await fs.readFile(chatSourceUrl, 'utf8');
+chatSource = chatSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+chatSource = `const cachedUserProfilePromptBlock = () => '';\n` +
+  `const stringifyJsonCompat = (value, space) => JSON.stringify(value, null, space);\n` +
+  `const parseJsonCompat = text => JSON.parse(text);\n` +
+  `const unexpectedAttribution = () => { throw new Error('unexpected attribution dependency'); };\n` +
+  `const chatAttributionFingerprint = unexpectedAttribution, chatPersonTitle = unexpectedAttribution, chatSubjectKinds = unexpectedAttribution, verifiedChatPersonName = unexpectedAttribution;\n` +
+  comfortRules + '\n' + chatSource;
+const chatCode = stripTypeScriptTypes(chatSource, { mode: 'strip' });
+const { HomeComfortChatUseCase } = await import(`data:text/javascript;base64,${Buffer.from(chatCode).toString('base64')}`);
+const summaryUrl = new URL('../entry/src/main/ets/usecases/chat/ChatContextSummaryUseCase.ets', import.meta.url);
+let summarySource = await fs.readFile(summaryUrl, 'utf8');
+summarySource = summarySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const summaryCode = stripTypeScriptTypes(summarySource, { mode: 'strip' });
+const { ChatContextSummaryUseCase } = await import(`data:text/javascript;base64,${Buffer.from(summaryCode).toString('base64')}`);
+const plannerTestUrl = new URL('../entry/src/main/ets/usecases/model/PlannerConnectionTestUseCase.ets', import.meta.url);
+let plannerTestSource = await fs.readFile(plannerTestUrl, 'utf8');
+plannerTestSource = plannerTestSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const plannerTestCode = stripTypeScriptTypes(plannerTestSource, { mode: 'strip' });
+const { PlannerConnectionTestUseCase } = await import(`data:text/javascript;base64,${Buffer.from(plannerTestCode).toString('base64')}`);
+const chatRunStateUrl = new URL('../entry/src/main/ets/services/chat/MainChatRunStateService.ets', import.meta.url);
+let chatRunStateSource = await fs.readFile(chatRunStateUrl, 'utf8');
+chatRunStateSource = chatRunStateSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const chatRunStateCode = stripTypeScriptTypes(source + '\nclass ChatRunStatePort {}\n' + chatRunStateSource, { mode: 'strip' });
+const { MainChatRunStateService } = await import(`data:text/javascript;base64,${Buffer.from(chatRunStateCode).toString('base64')}`);
+let chatSessionVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/MainChatSessionViewModel.ets', import.meta.url), 'utf8');
+chatSessionVmSource = chatSessionVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+let chatSnapshotSource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatSessionSnapshot.ets', import.meta.url), 'utf8');
+chatSnapshotSource = chatSnapshotSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const chatSessionVmCode = stripTypeScriptTypes("const CHAT_MESSAGE_KIND_CHAT = 'chat', CHAT_MESSAGE_KIND_TASK_RESULT = 'task_result', CHAT_IMAGE_ATTACHMENT_ONLY_PROMPT = '请分析这张图片。'; const normalizeChatImageAttachments = paths => [...new Set(paths.map(p => p.trim()).filter(Boolean))].slice(0, 9); const createChatMessage = (id, role, kind, content, createdAt, trace, imagePath, imagePaths, voice) => ({ id, role, kind, content, createdAt, trace, imagePath, imagePaths, voice });\n" + chatSnapshotSource + '\n' + chatSessionVmSource, { mode: 'strip' });
+const { MainChatSessionViewModel } = await import(`data:text/javascript;base64,${Buffer.from(chatSessionVmCode).toString('base64')}`);
+const scriptedModelUrl = new URL('../entry/src/main/ets/adapters/agent/ScriptedModelPort.ets', import.meta.url);
+let scriptedModelSource = await fs.readFile(scriptedModelUrl, 'utf8');
+scriptedModelSource = scriptedModelSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const scriptedModelCode = stripTypeScriptTypes(scriptedModelSource, { mode: 'strip' });
+const { ScriptedModelPort, scriptedToolCall } = await import(`data:text/javascript;base64,${Buffer.from(scriptedModelCode).toString('base64')}`);
+const appRequestsUrl = new URL('../entry/src/main/ets/utils/AppRequests.ets', import.meta.url);
+let appRequestsSource = await fs.readFile(appRequestsUrl, 'utf8');
+appRequestsSource = appRequestsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+appRequestsSource = `const http = { createHttp: () => ({ destroy() { this.destroyCount = (this.destroyCount || 0) + 1; } }) };\n` + appRequestsSource;
+const appRequestsCode = stripTypeScriptTypes(appRequestsSource, { mode: 'strip' });
+const { AppRequests } = await import(`data:text/javascript;base64,${Buffer.from(appRequestsCode).toString('base64')}`);
+let geocoderSource = await fs.readFile(new URL('../entry/src/main/ets/utils/gallery/GalleryReverseGeocoder.ets', import.meta.url), 'utf8');
+geocoderSource = geocoderSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+geocoderSource = `const AppRequests = globalThis.__geocoderRequests; const http = { RequestMethod: { GET: 'GET' }, HttpDataType: { STRING: 1 } }; const ArkJSON = JSON;\n` + geocoderSource;
+globalThis.__geocoderRequests = AppRequests;
+const geocoderCode = stripTypeScriptTypes(geocoderSource, { mode: 'strip' });
+const { GalleryReverseGeocoder } = await import(`data:text/javascript;base64,${Buffer.from(geocoderCode).toString('base64')}`);
+let poiSource = await fs.readFile(new URL('../entry/src/main/ets/utils/AmapPoiSearch.ets', import.meta.url), 'utf8');
+poiSource = poiSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+poiSource = `const AppRequests = globalThis.__geocoderRequests; const http = { RequestMethod: { GET: 'GET' }, HttpDataType: { STRING: 1 } }; const ArkJSON = JSON;\n` + poiSource;
+const { AmapPoiSearch } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(poiSource, { mode: 'strip' })).toString('base64')}`);
+let seedreamSource = await fs.readFile(new URL('../entry/src/main/ets/datamanager/avatar/SeedreamAvatarProvider.ets', import.meta.url), 'utf8');
+seedreamSource = seedreamSource.slice(seedreamSource.indexOf('class AvatarHttpResource'));
+seedreamSource = `const AppRequests = globalThis.__seedreamTest.requests; const AiServiceAccess = { requireAllowed() {} }; const http = { RequestMethod: { GET: 'GET', POST: 'POST' }, HttpDataType: { ARRAY_BUFFER: 1, STRING: 2 } }; const createSeedreamRequestBody = () => ({}); const ArkJSON = JSON;\n` + seedreamSource;
+globalThis.__seedreamTest = { requests: AppRequests };
+const seedreamCode = stripTypeScriptTypes(seedreamSource, { mode: 'strip' });
+const { SeedreamAvatarProvider } = await import(`data:text/javascript;base64,${Buffer.from(seedreamCode).toString('base64')}`);
+const requestGroupsUrl = new URL('../entry/src/main/ets/ports/model/RequestGroupRegistry.ets', import.meta.url);
+const requestGroupsCode = stripTypeScriptTypes(await fs.readFile(requestGroupsUrl, 'utf8'), { mode: 'strip' });
+const { RequestGroupRegistry } = await import(`data:text/javascript;base64,${Buffer.from(requestGroupsCode).toString('base64')}`);
+const pacerUrl = new URL('../entry/src/main/ets/domain/chat/ChatStreamDisplayPacer.ets', import.meta.url);
+const flushPolicyUrl = new URL('../entry/src/main/ets/domain/chat/ChatStreamUpdatePolicy.ets', import.meta.url);
+const persistenceUrl = new URL('../entry/src/main/ets/services/chat/MainChatStreamPersistenceService.ets', import.meta.url);
+const pacerSource = await fs.readFile(pacerUrl, 'utf8');
+const flushPolicySource = await fs.readFile(flushPolicyUrl, 'utf8');
+let persistenceSource = await fs.readFile(persistenceUrl, 'utf8');
+persistenceSource = persistenceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const streamSource =
+  pacerSource + '\n' + flushPolicySource + '\nclass ChatStreamPersistencePort {}\n' + persistenceSource;
+const streamCode = stripTypeScriptTypes(streamSource, { mode: 'strip' });
+const { MainChatStreamPersistenceService } = await import(`data:text/javascript;base64,${Buffer.from(streamCode).toString('base64')}`);
+const sessionMutationPolicySource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatSessionMutationPolicy.ets', import.meta.url), 'utf8');
+const { chatSessionMutationIsBusy } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(sessionMutationPolicySource, { mode: 'strip' })).toString('base64')}`);
+let cloudLogVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/CloudLogViewModel.ets', import.meta.url), 'utf8');
+cloudLogVmSource = cloudLogVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+let traceFormatterSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/AgentTraceFormatter.ets', import.meta.url), 'utf8');
+traceFormatterSource = traceFormatterSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const cloudOutputSource = await fs.readFile(new URL('../entry/src/main/ets/utils/CloudLogOutput.ets', import.meta.url), 'utf8');
+const cloudLogCode = stripTypeScriptTypes('const ArkJSON = JSON;\n' + cloudOutputSource + '\n' + traceFormatterSource + '\n' + cloudLogVmSource, { mode: 'strip' });
+const { CloudLogViewModel } = await import(`data:text/javascript;base64,${Buffer.from(cloudLogCode).toString('base64')}`);
+let startupSettingSource = await fs.readFile(new URL('../entry/src/main/ets/services/data/StartupSyncSettingViewModel.ets', import.meta.url), 'utf8');
+startupSettingSource = startupSettingSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { StartupSyncSettingViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(startupSettingSource, { mode: 'strip' })).toString('base64')}`);
+let syncReminderSource = await fs.readFile(new URL('../entry/src/main/ets/services/data/SyncReminderViewModel.ets', import.meta.url), 'utf8');
+syncReminderSource = syncReminderSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { SyncReminderViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(syncReminderSource, { mode: 'strip' })).toString('base64')}`);
+let pageWindowSource = await fs.readFile(new URL('../entry/src/main/ets/services/home/PageWindowViewModel.ets', import.meta.url), 'utf8');
+pageWindowSource = pageWindowSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { PageWindowViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(pageWindowSource, { mode: 'strip' })).toString('base64')}`);
+const agentRouteTargetSource = await fs.readFile(new URL('../entry/src/main/ets/domain/agent/AgentRouteTarget.ets', import.meta.url), 'utf8');
+let agentRouteVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/AgentRouteViewModel.ets', import.meta.url), 'utf8');
+agentRouteVmSource = agentRouteVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { AgentRouteViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentRouteTargetSource + '\n' + agentRouteVmSource, { mode: 'strip' })).toString('base64')}`);
+const streamTestClock = { nowMs: () => Date.now() };
+const streamTestScheduler = { schedule(delay, callback) {
+  const id = globalThis.__streamTestTimers.schedule(callback, delay);
+  return { cancel() { globalThis.__streamTestTimers.clear(id); } };
+} };
+let shareStreamSource = await fs.readFile(new URL('../entry/src/main/ets/services/share/ProfileShareStreamService.ets', import.meta.url), 'utf8');
+shareStreamSource = shareStreamSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const shareStreamCode = stripTypeScriptTypes(`class ProfileShareStreamPort {}\n` + streamSource + '\n' + shareStreamSource, { mode: 'strip' });
+const { ProfileShareStreamService } = await import(`data:text/javascript;base64,${Buffer.from(shareStreamCode).toString('base64')}`);
+const chatDomainRoot = new URL('../entry/src/main/ets/domain/chat/', import.meta.url);
+const chatModeSource = await fs.readFile(new URL('ChatMode.ets', chatDomainRoot), 'utf8');
+const voiceTypesSource = await fs.readFile(new URL('VoiceInteractionTypes.ets', chatDomainRoot), 'utf8');
+let sessionTypesSource = await fs.readFile(new URL('ChatSessionTypes.ets', chatDomainRoot), 'utf8');
+sessionTypesSource = sessionTypesSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '')
+  .replace(/export\s*\{\s*CHAT_MODE_CLOUD_AGENT\s*,\s*CHAT_MODE_LOCAL_INFERENCE\s*\};/, '');
+const chatDomainCode = stripTypeScriptTypes(chatModeSource + '\n' + voiceTypesSource + '\n' + sessionTypesSource, { mode: 'strip' });
+const { createChatMessage, CHAT_MESSAGE_KIND_CHAT } = await import(`data:text/javascript;base64,${Buffer.from(chatDomainCode).toString('base64')}`);
+let chatStorageSource = await fs.readFile(new URL('../entry/src/main/ets/utils/ChatSessionStorage.ets', import.meta.url), 'utf8');
+chatStorageSource = chatStorageSource.replace(/import\s+fs\s+from\s+['"][^'"]+['"];\s*/g, '')
+  .replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const chatStorageFakes = `const fs = {}; class DataManagerStorage {} class MemoryChangeJournal { mark() {} }\n` +
+  `const parseJsonCompat = JSON.parse; const stringifyJsonCompat = (value, spaces) => JSON.stringify(value, null, spaces);\n`;
+const chatStorageCode = stripTypeScriptTypes(chatStorageFakes + chatModeSource + '\n' + voiceTypesSource + '\n' +
+  sessionTypesSource + '\n' + chatStorageSource, { mode: 'strip' });
+const { ChatSessionStorage: TestChatSessionStorage } = await import(`data:text/javascript;base64,${Buffer.from(chatStorageCode).toString('base64')}`);
+let streamViewModelSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/MainChatStreamViewModel.ets', import.meta.url), 'utf8');
+let projectionSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatMessageProjection.ets', import.meta.url), 'utf8');
+let avatarImageSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/avatar/PrepareAvatarImageUseCase.ets', import.meta.url), 'utf8');
+const homeStartupSource = await fs.readFile(new URL('../entry/src/main/ets/services/home/HomeStartupViewModel.ets', import.meta.url), 'utf8');
+const pageLifecycleSource = await fs.readFile(new URL('../entry/src/main/ets/services/home/MainPageLifecycleViewModel.ets', import.meta.url), 'utf8');
+const { MainPageLifecycleViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(pageLifecycleSource, { mode: 'strip' })).toString('base64')}`);
+let mainPageVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/home/MainPageViewModel.ets', import.meta.url), 'utf8');
+mainPageVmSource = mainPageVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const mainTabSource = await fs.readFile(new URL('../entry/src/main/ets/domain/home/MainTabIndex.ets', import.meta.url), 'utf8');
+const { MainPageViewModel: TestMainPageViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(mainTabSource + '\n' + pageLifecycleSource + '\n' + mainPageVmSource, { mode: 'transform' })).toString('base64')}`);
+let concernCacheSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/home/HomeComfortConcernStore.ets', import.meta.url), 'utf8');
+concernCacheSource = concernCacheSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { HomeComfortConcernStore } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const homeComfortConcernTitle = title => title;\n` + concernCacheSource, { mode: 'strip' })).toString('base64')}`);
+const settingsNavigationSource = await fs.readFile(new URL('../entry/src/main/ets/services/settings/MainSettingsNavigationViewModel.ets', import.meta.url), 'utf8');
+const settingsPolicySource = await fs.readFile(new URL('../entry/src/main/ets/domain/settings/SettingsNavigationPolicy.ets', import.meta.url), 'utf8');
+const settingsPolicy = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(settingsPolicySource, { mode: 'transform' })).toString('base64')}`);
+const { MainSettingsNavigationViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(settingsNavigationSource, { mode: 'strip' })).toString('base64')}`);
+const { HomeStartupViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(homeStartupSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, ''), { mode: 'strip' })).toString('base64')}`);
+let chatImageSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/chat/ChatImageContextUseCase.ets', import.meta.url), 'utf8');
+let chatImagePolicySource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatImagePolicy.ets', import.meta.url), 'utf8');
+const chatCopyStorageSource = await fs.readFile(new URL('../entry/src/main/ets/utils/ChatSessionStorage.ets', import.meta.url), 'utf8');
+const copyFileMethod = chatCopyStorageSource.slice(chatCopyStorageSource.indexOf('  private static copyFile('),
+  chatCopyStorageSource.indexOf('  private static childPath(')).replace('private static', 'static');
+globalThis.__chatCopyFs = {};
+const { CopyFileTest } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const fs = globalThis.__chatCopyFs; export class CopyFileTest {\n${copyFileMethod}\n}`, { mode: 'strip' })).toString('base64')}`);
+chatImagePolicySource = chatImagePolicySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+chatImageSource = chatImageSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { ChatImageContextUseCase } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  `const chatMessageImagePaths = message => message.imagePaths || [];\n` + chatImagePolicySource + chatImageSource, { mode: 'strip' })).toString('base64')}`);
+avatarImageSource = avatarImageSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { PrepareAvatarImageUseCase } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(avatarImageSource, { mode: 'strip' })).toString('base64')}`);
+projectionSource = projectionSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const projectionCode = stripTypeScriptTypes(`const createEmptyChatStreamDisplaySnapshot = () => ({ sessionId: '', messageId: '', active: false });\n` +
+  `const chatMessageImagePaths = message => message.imagePaths || [];\n` +
+  `const splitAssistantThinkingContent = text => ({ content: text, thinkingContent: '' });\n` + projectionSource, { mode: 'strip' });
+const { projectChatMessages, ChatDisplayViewModel } = await import(`data:text/javascript;base64,${Buffer.from(projectionCode).toString('base64')}`);
+streamViewModelSource = streamViewModelSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const streamViewModelCode = stripTypeScriptTypes(chatModeSource + '\n' + voiceTypesSource + '\n' + sessionTypesSource + '\n' + chatRunProjectionSource + '\n' + streamViewModelSource, { mode: 'strip' });
+const { MainChatStreamViewModel, MainChatStreamRun } = await import(`data:text/javascript;base64,${Buffer.from(streamViewModelCode).toString('base64')}`);
+let contextBudgetSource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatContextBudget.ets', import.meta.url), 'utf8');
+contextBudgetSource = contextBudgetSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+let composerSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatContextComposer.ets', import.meta.url), 'utf8');
+composerSource = composerSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const composerCode = stripTypeScriptTypes(chatModeSource + '\n' + voiceTypesSource + '\n' + sessionTypesSource + '\n' + contextBudgetSource + '\n' + composerSource, { mode: 'strip' });
+const { ChatContextComposer, normalizeChatContextBudgetSettings } = await import(`data:text/javascript;base64,${Buffer.from(composerCode).toString('base64')}`);
+let summaryFallbackSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/chat/ChatContextSummaryFallbackUseCase.ets', import.meta.url), 'utf8');
+summaryFallbackSource = summaryFallbackSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const summaryFallbackCode = stripTypeScriptTypes(chatModeSource + '\n' + voiceTypesSource + '\n' + sessionTypesSource + '\n' + contextBudgetSource + '\n' + summaryFallbackSource, { mode: 'strip' });
+const { ChatContextSummaryFallbackUseCase } = await import(`data:text/javascript;base64,${Buffer.from(summaryFallbackCode).toString('base64')}`);
+let sessionControllerSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/chat/ChatSessionController.ets', import.meta.url), 'utf8');
+sessionControllerSource = sessionControllerSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '')
+  .replace(/export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+globalThis.__sessionControllerStorage = {};
+const sessionControllerFakes = `const ChatSessionStorage = globalThis.__sessionControllerStorage;\n` +
+  `const DebugSettings = { isEnabled: () => true };\n`;
+const sessionControllerCode = stripTypeScriptTypes(sessionControllerFakes + chatModeSource + '\n' + voiceTypesSource + '\n' +
+  sessionTypesSource + '\n' + sessionControllerSource, { mode: 'strip' });
+const { ChatSessionController } = await import(`data:text/javascript;base64,${Buffer.from(sessionControllerCode).toString('base64')}`);
+const cloudConfigUrl = new URL('../entry/src/main/ets/ports/model/CloudModelConfig.ets', import.meta.url);
+const cloudConfigCode = stripTypeScriptTypes(await fs.readFile(cloudConfigUrl, 'utf8'), { mode: 'strip' });
+const { cloudPlannerApiKey, cloudDeciderApiKey } = await import(`data:text/javascript;base64,${Buffer.from(cloudConfigCode).toString('base64')}`);
+let cloudConfigAdapterSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/model/CloudConfigAdapter.ets', import.meta.url), 'utf8');
+cloudConfigAdapterSource = cloudConfigAdapterSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const cloudConfigAdapterCode = stripTypeScriptTypes(`const readChatCloudConfig = () => globalThis.__cloudConfigAdapterValue;\n` +
+  cloudConfigCode + '\n' + cloudConfigAdapterSource, { mode: 'strip' });
+const { CloudConfigAdapter: TestCloudConfigAdapter } = await import(`data:text/javascript;base64,${Buffer.from(cloudConfigAdapterCode).toString('base64')}`);
+let cloudSettingsSource = await fs.readFile(new URL('../entry/src/main/ets/utils/CloudSettingsConfig.ets', import.meta.url), 'utf8');
+cloudSettingsSource = cloudSettingsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const endpointDefaultsSource = await fs.readFile(new URL('../entry/src/main/ets/config/DefaultEndpointConfig.ets', import.meta.url), 'utf8');
+const endpointHelpers = endpointDefaultsSource.slice(endpointDefaultsSource.indexOf('export function configuredEndpointValueOrDefault'));
+const sensitiveSource = await fs.readFile(new URL('../entry/src/main/ets/utils/SensitiveValueUtils.ets', import.meta.url), 'utf8');
+const visibilitySource = await fs.readFile(new URL('../entry/src/main/ets/utils/DefaultSettingVisibility.ets', import.meta.url), 'utf8');
+const cloudApiSource = await fs.readFile(new URL('../entry/src/main/ets/utils/CloudApiCompatibility.ets', import.meta.url), 'utf8');
+const cloudSettingsCode = stripTypeScriptTypes(sensitiveSource + '\n' + endpointHelpers + '\n' + visibilitySource + '\n' + cloudApiSource + '\n' + cloudSettingsSource, { mode: 'strip' });
+const { resolveCloudSettings: testResolveCloudSettings, updateUnifiedCloudSetting: testUpdateUnifiedCloudSetting } = await import(`data:text/javascript;base64,${Buffer.from(cloudSettingsCode).toString('base64')}`);
+const syncViewModelUrl = new URL('../entry/src/main/ets/services/home/MainDataSyncViewModel.ets', import.meta.url);
+let syncViewModelSource = await fs.readFile(syncViewModelUrl, 'utf8');
+syncViewModelSource = syncViewModelSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const syncViewModelCode = stripTypeScriptTypes('export class SyncCancelledError extends Error {}\n' + syncViewModelSource, { mode: 'strip' });
+const { MainDataSyncViewModel, SyncCancelledError } = await import(`data:text/javascript;base64,${Buffer.from(syncViewModelCode).toString('base64')}`);
+const homeViewModelUrl = new URL('../entry/src/main/ets/services/home/MainHomeViewModel.ets', import.meta.url);
+let homeViewModelSource = await fs.readFile(homeViewModelUrl, 'utf8');
+homeViewModelSource = homeViewModelSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+homeViewModelSource = `const HOME_TASK_SOURCE_EVENT_LIMIT = 72, HOME_COMFORT_CHAT_WINDOW_DAYS = 7;\n` +
+  `class HomeComfortReadError extends Error {}\n` +
+  `const homeComfortInputIdentity = (events, day) => day + ':' + events.length;\n` +
+  `const formatLocalDateKey = date => date.toISOString().slice(0, 10);\n` +
+  `const offsetLocalDate = (date, days) => new Date(date.getTime() + days * 86400000);\n` +
+  `const AppLogger = { warnCause() {} };\n` + homeViewModelSource;
+const homeViewModelCode = stripTypeScriptTypes(homeViewModelSource, { mode: 'strip' });
+const { MainHomeViewModel } = await import(`data:text/javascript;base64,${Buffer.from(homeViewModelCode).toString('base64')}`);
+const homeTimerUrl = new URL('../entry/src/main/ets/services/home/HomeDateRefreshTimer.ets', import.meta.url);
+let homeTimerSource = await fs.readFile(homeTimerUrl, 'utf8');
+homeTimerSource = homeTimerSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const homeTimerCode = stripTypeScriptTypes(homeTimerSource, { mode: 'strip' });
+const { HomeDateRefreshTimer } = await import(`data:text/javascript;base64,${Buffer.from(homeTimerCode).toString('base64')}`);
+const syncTimerUrl = new URL('../entry/src/main/ets/services/data/SyncProgressTimer.ets', import.meta.url);
+let syncTimerSource = await fs.readFile(syncTimerUrl, 'utf8');
+syncTimerSource = syncTimerSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const syncTimerCode = stripTypeScriptTypes(syncTimerSource, { mode: 'strip' });
+const { SyncProgressTimer } = await import(`data:text/javascript;base64,${Buffer.from(syncTimerCode).toString('base64')}`);
+const cameraAdapterUrl = new URL('../entry/src/main/ets/adapters/platform/ChatCameraAdapter.ets', import.meta.url);
+let cameraAdapterSource = await fs.readFile(cameraAdapterUrl, 'utf8');
+cameraAdapterSource = cameraAdapterSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '')
+  .replace(/import\s+fs\s+from\s+['"][^'"]+['"];\s*/g, '');
+cameraAdapterSource = `const fs = globalThis.__cameraTest.fs, fileUri = globalThis.__cameraTest.fileUri;\n` +
+  `const camera = globalThis.__cameraTest.camera, cameraPicker = globalThis.__cameraTest.cameraPicker;\n` + cameraAdapterSource;
+globalThis.__cameraTest = {
+  calls: [], outcome: null,
+  fs: { OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4 },
+    openSync(path) { globalThis.__cameraTest.calls.push(['open', path]); return { fd: 1 }; },
+    closeSync() { globalThis.__cameraTest.calls.push(['close']); },
+    unlinkSync(path) { globalThis.__cameraTest.calls.push(['unlink', path]); } },
+  fileUri: { getUriFromPath(path) { return 'file://' + path; } },
+  camera: { CameraPosition: { CAMERA_POSITION_BACK: 1 } },
+  cameraPicker: { PickerMediaType: { PHOTO: 1 }, async pick() {
+    const outcome = globalThis.__cameraTest.outcome;
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
+  } }
+};
+const cameraAdapterCode = stripTypeScriptTypes(cameraAdapterSource, { mode: 'strip' });
+const { ChatCameraAdapter } = await import(`data:text/javascript;base64,${Buffer.from(cameraAdapterCode).toString('base64')}`);
+const recCoordinatorUrl = new URL('../entry/src/main/ets/services/recommend/RecommendationCoordinatorService.ets', import.meta.url);
+let recCoordinatorSource = await fs.readFile(recCoordinatorUrl, 'utf8');
+recCoordinatorSource = recCoordinatorSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+globalThis.__recManagedOperation = ManagedOperation;
+const recCoordinatorCode = stripTypeScriptTypes(`class RecommendationCoordinatorPort {}\nconst ManagedOperation = globalThis.__recManagedOperation;\n` + recCoordinatorSource, { mode: 'strip' });
+const { RecommendationCoordinatorService } = await import(`data:text/javascript;base64,${Buffer.from(recCoordinatorCode).toString('base64')}`);
+const recTimeSource = await fs.readFile(new URL('../entry/src/main/ets/recommend/RecTime.ets', import.meta.url), 'utf8');
+let recPolicySource = await fs.readFile(new URL('../entry/src/main/ets/recommend/RecommendationTriggerPolicy.ets', import.meta.url), 'utf8');
+recPolicySource = recPolicySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const recPolicyConstants = `const MEAL_SCENARIO_ID = 'meal', EXPRESS_SCENARIO_ID = 'express', TRIP_SCENARIO_ID = 'trip';\n` +
+  `const REC_TRIGGER_MEAL_LOGGED = 'meal_logged', REC_TRIGGER_EXPRESS_DETECTED = 'express_detected', ` +
+  `REC_TRIGGER_TRIP_PLANNED = 'trip_planned', REC_TRIGGER_TIME_WINDOW = 'time_window';\n`;
+const recPolicyCode = stripTypeScriptTypes(recPolicyConstants + recTimeSource + '\n' + recPolicySource, { mode: 'strip' });
+const { buildRecommendationTriggers } = await import(`data:text/javascript;base64,${Buffer.from(recPolicyCode).toString('base64')}`);
+let tripProbeSource = await fs.readFile(new URL('../entry/src/main/ets/services/recommend/TripProbeService.ets', import.meta.url), 'utf8');
+tripProbeSource = tripProbeSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+tripProbeSource = `const REC_TRIGGER_LOCATION_FENCE = 'location_fence', TRIP_SCENARIO_ID = 'trip';\n` +
+  `const emptyTripFencePayload = () => ({ fenceLabel: '', fenceChanged: false, arrivedCity: '', pois: [] });\n` +
+  `const normalizeCityName = value => value.replace(/市$/, ''), stringifyTripFencePayload = JSON.stringify;\n` + tripProbeSource;
+const tripProbeCode = stripTypeScriptTypes(tripProbeSource, { mode: 'strip' });
+const { TripProbeService } = await import(`data:text/javascript;base64,${Buffer.from(tripProbeCode).toString('base64')}`);
+let scenarioAdapterSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/recommend/RecommendationScenarioAdapter.ets', import.meta.url), 'utf8');
+scenarioAdapterSource = scenarioAdapterSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+scenarioAdapterSource = `const fixture = globalThis.__recScenarioTest;\n` +
+  `const USER_PROFILE_FIELDS = [{key:'hobbies',label:'爱好'},{key:'private',label:'隐私'},{key:'personality',label:'性格'}];\n` +
+  `const UserProfileStore = { load: () => fixture.profile };\n` +
+  `const TRIP_SCENARIO_ID = 'trip', REC_SIGNALS_FILE_TRIP = 'trip.json', REC_SIGNALS_FILE_EXPRESS = 'express.json';\n` +
+  `class RecSignals { constructor(_dir, _storage, name) { this.name = name; } load() { return [this.name]; } }\n` +
+  `const formatLocalDateKey = date => [date.getFullYear(), date.getMonth()+1, date.getDate()].join('-');\n` +
+  `const offsetLocalDate = (date, days) => new Date(date.getFullYear(), date.getMonth(), date.getDate()+days);\n` +
+  `const mapEatEventToSummary = (id, date, text, domains, keywords) => ({id,date,text,domains,keywords});\n` +
+  `const summarizeText = (text, limit) => text.slice(0, limit);\n` +
+  `const RecLocationService = { cachedLabel: () => 'home' }, AppLogger = { warnCause() {} };\n` + scenarioAdapterSource;
+globalThis.__recScenarioTest = { profile: {} };
+const scenarioAdapterCode = stripTypeScriptTypes(scenarioAdapterSource, { mode: 'strip' });
+const { RecommendationScenarioAdapter } = await import(`data:text/javascript;base64,${Buffer.from(scenarioAdapterCode).toString('base64')}`);
+let chatRunServiceSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/MainChatRunService.ets', import.meta.url), 'utf8');
+chatRunServiceSource = chatRunServiceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+chatRunServiceSource = `class MainChatRunPort {}\n` +
+  `class ChatToolRuntimeAdapter { constructor(tool) { this.tool = tool; } }\n` +
+  `class MainAgentModule { createRuntimeSpec() { return {}; } }\n` +
+  `const cloudMessagesToRuntime = messages => messages;\n` + chatRunServiceSource;
+const chatRunServiceCode = stripTypeScriptTypes(chatRunServiceSource, { mode: 'strip' });
+const { MainChatRunService } = await import(`data:text/javascript;base64,${Buffer.from(chatRunServiceCode).toString('base64')}`);
+let homePlannerSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/model/HomePlannerAdapter.ets', import.meta.url), 'utf8');
+let homeAiSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/model/HomeAiAdapter.ets', import.meta.url), 'utf8');
+let modelRunnerSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/model/ScopedModelOperationRunner.ets', import.meta.url), 'utf8');
+let concurrencySource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/OperationConcurrency.ts', import.meta.url), 'utf8');
+homePlannerSource = homePlannerSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+homeAiSource = homeAiSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+modelRunnerSource = modelRunnerSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+concurrencySource = concurrencySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const homeAiFakes = `const cloudPlannerApiKey = config => config.key;\n` +
+  `class HomeTaskSuggestionUseCase { constructor(planner) { this.planner = planner; } generate() { return this.planner.completePrompt('suggest'); } }\n` +
+  `class HomeComfortConcernUseCase { constructor(planner) { this.planner = planner; } generate() { return this.planner.completePrompt('concerns'); } }\n` +
+  `class HomeComfortChatUseCase { constructor(planner) { this.planner = planner; } send() { return this.planner.completeMessages([]); } }\n`;
+const homeAiCode = stripTypeScriptTypes(homeAiFakes + source + '\n' + concurrencySource + '\n' + modelRunnerSource + '\n' + homePlannerSource + '\n' + homeAiSource, { mode: 'strip' });
+const { HomeAiAdapter, ScopedModelOperationRunner, ManagedConcurrencyLimiter, ManagedResourceRegistry: ModelResourceRegistry } = await import(`data:text/javascript;base64,${Buffer.from(homeAiCode).toString('base64')}`);
+const permissiveLimiter = () => new ManagedConcurrencyLimiter({ global: 8, user: 8, agent: 8 });
+let shareAnalysisSource = await fs.readFile(new URL('../entry/src/main/ets/services/share/ProfileShareAnalysisService.ets', import.meta.url), 'utf8');
+shareAnalysisSource = shareAnalysisSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+shareAnalysisSource = shareAnalysisSource.replace(/export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const shareAnalysisCode = stripTypeScriptTypes(`class ProfileShareAnalysisPort {}\n` + shareAnalysisSource, { mode: 'strip' });
+const { ProfileShareAnalysisService } = await import(`data:text/javascript;base64,${Buffer.from(shareAnalysisCode).toString('base64')}`);
+let shareViewModelSource = await fs.readFile(new URL('../entry/src/main/ets/services/share/ProfileShareViewModel.ets', import.meta.url), 'utf8');
+shareViewModelSource = shareViewModelSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const shareViewModelCode = stripTypeScriptTypes("const CHAT_MESSAGE_KIND_CHAT = 'chat', CHAT_MESSAGE_KIND_CONTEXT_NOTICE = 'context_notice'; const createChatMessage = (id, role, kind, content, createdAt) => ({ id, role, kind, content, createdAt });\n" + shareViewModelSource, { mode: 'strip' });
+const { ProfileShareViewModel } = await import(`data:text/javascript;base64,${Buffer.from(shareViewModelCode).toString('base64')}`);
+const shareTextSource = await fs.readFile(new URL('../entry/src/main/ets/services/share/ProfileShareTextService.ets', import.meta.url), 'utf8');
+let shareContextSource = await fs.readFile(new URL('../entry/src/main/ets/services/share/ProfileShareContextService.ets', import.meta.url), 'utf8');
+let shareSnapshotSource = await fs.readFile(new URL('../entry/src/main/ets/services/share/ProfileShareSnapshotService.ets', import.meta.url), 'utf8');
+shareContextSource = shareContextSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+shareSnapshotSource = shareSnapshotSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+shareSnapshotSource = shareSnapshotSource.replace(/export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const shareSnapshotFakes = `class ProfileShareSnapshotPort {} const PROFILE_KNOCK_SHARE_UTD = 'profile', getAppBundleName = () => 'app';\n` +
+  `const ensureAiGeneratedTextNotice = text => text, createAiGeneratedContentMetadata = (id, at) => ({id, at});\n`;
+const shareSnapshotCode = stripTypeScriptTypes(shareSnapshotFakes + shareTextSource + '\n' + shareContextSource + '\n' + shareSnapshotSource, { mode: 'strip' });
+const { ProfileShareSnapshotService, ProfileShareTextService, ProfileShareContextService } = await import(`data:text/javascript;base64,${Buffer.from(shareSnapshotCode).toString('base64')}`);
+let comfortStoreSource = await fs.readFile(new URL('../entry/src/main/ets/pages/home/HomeComfortChatStore.ets', import.meta.url), 'utf8');
+comfortStoreSource = comfortStoreSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '')
+  .replace('@Observed', '');
+const comfortStoreCode = stripTypeScriptTypes(comfortStoreSource, { mode: 'strip' });
+const { HomeComfortChatStore } = await import(`data:text/javascript;base64,${Buffer.from(comfortStoreCode).toString('base64')}`);
+const syncLifecycleUrl = new URL('../entry/src/main/ets/services/data/DataSyncLifecycleService.ets', import.meta.url);
+let syncLifecycleSource = await fs.readFile(syncLifecycleUrl, 'utf8');
+const stripDependencies = text => text.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '')
+  .replace(/export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const syncLifecycleCode = stripTypeScriptTypes(source + '\n' + stripDependencies(syncLifecycleSource), { mode: 'strip' });
+const { DataSyncLifecycleService } = await import(`data:text/javascript;base64,${Buffer.from(syncLifecycleCode).toString('base64')}`);
+
+const tests = [
+  ['REC-RACE-01 concurrent context assembly reads the latest recommendation pool', async () => {
+    let releases = {}, current = { scenario_hashes: {}, items: [] };
+    const store = { loadPool: () => structuredClone(current), readScenarioHash: () => '', save: pool => { current = pool; } };
+    const scenarios = {};
+    for (const id of ['first', 'second']) scenarios[id] = { id, match: () => ({}),
+      assemble: () => new Promise(resolve => { releases[id] = resolve; }) };
+    const service = new RecommendationTriggerTest(store, scenarios);
+    const first = service.onTrigger({ kind: 'first' });
+    const second = service.onTrigger({ kind: 'second' });
+    releases.first({ timeSlot: 'slot', businessDate: 'day', contextHash: 'hash' });
+    await first;
+    current.items.push('feedback-preserved');
+    releases.second({ timeSlot: 'slot', businessDate: 'day', contextHash: 'hash' });
+    await second;
+    assert.deepEqual(current.items, ['first', 'feedback-preserved', 'second']);
+  }],
+  ['REC-RACE-02 invalidated trigger does not read or write pool after assembly', async () => {
+    let release, active = true, reads = 0, writes = 0;
+    const store = { loadPool() { reads++; return { scenario_hashes: {}, items: [] }; },
+      readScenarioHash: () => '', save() { writes++; } };
+    const service = new RecommendationTriggerTest(store, { one: { id: 'one', match: () => ({}),
+      assemble: () => new Promise(resolve => { release = resolve; }) } });
+    const pending = service.onTrigger({ kind: 'one' }, () => active);
+    active = false;
+    release({ timeSlot: 'slot', businessDate: 'day', contextHash: 'hash' });
+    assert.equal((await pending).reason, 'cancelled');
+    assert.equal(reads, 0);
+    assert.equal(writes, 0);
+  }],
+  ['REC-LOCATION-01 invalidated location cannot update fence baseline or cache', async () => {
+    let release, started, active = true;
+    const locating = new Promise(resolve => { started = resolve; });
+    globalThis.__recLocationTest = { writes: 0, cache: 0, locate: () => { started(); return new Promise(resolve => { release = resolve; }); } };
+    const pending = TestRecLocation.probe({ context: { applicationInfo: { accessTokenId: 1 } }, filesDir: '/data',
+      amapKey: '', hasActiveTripSignal: false, nowMs: 1, canContinue: () => active });
+    await locating;
+    active = false;
+    release({ latitude: 1, longitude: 2 });
+    assert.equal((await pending).ok, false);
+    assert.equal(globalThis.__recLocationTest.writes, 0);
+    assert.equal(globalThis.__recLocationTest.cache, 0);
+  }],
+  ['REC-LOCATION-02 cleared location cache rejects late reverse geocoding', async () => {
+    let release, started;
+    const reverseStarted = new Promise(resolve => { started = resolve; });
+    globalThis.__recLocationTest = { writes: 0, cache: 0, locate: async () => ({ latitude: 1, longitude: 2 }),
+      reverse: () => { started(); return new Promise(resolve => { release = resolve; }); } };
+    const pending = TestRecLocation.probe({ context: { applicationInfo: { accessTokenId: 1 } }, filesDir: '/data',
+      amapKey: 'key', hasActiveTripSignal: true, nowMs: 1 });
+    await reverseStarted;
+    globalThis.__recLocationTest.current = false;
+    release({ city: 'old', province: '', amapLatitude: 1, amapLongitude: 2 });
+    assert.equal((await pending).ok, false);
+  }],
+  ['REC-LOCATION-03 cancelled provider remains tracked until late location settles', async () => {
+    let release, started;
+    const locating = new Promise(resolve => { started = resolve; });
+    const alerts = [];
+    const operation = new ManagedOperation('location-pending', 'trace', null, { resourceLeak(...args) { alerts.push(args); } });
+    operation.start();
+    globalThis.__recLocationTest = { writes: 0, cache: 0, locate: () => { started(); return new Promise(resolve => { release = resolve; }); } };
+    const pending = TestRecLocation.probe({ context: { applicationInfo: { accessTokenId: 1 } }, filesDir: '/data',
+      amapKey: '', hasActiveTripSignal: false, nowMs: 1, canContinue: () => !operation.cancellation.cancelled,
+      cancellation: operation.cancellation, resources: operation.resources });
+    await locating;
+    await operation.abort('cancelled');
+    assert.equal(operation.resources.activeCount(), 1);
+    assert.equal(alerts.length, 1);
+    release({ latitude: 1, longitude: 2 });
+    assert.equal((await pending).ok, false);
+    assert.equal(operation.resources.activeCount(), 0);
+    assert.equal(globalThis.__recLocationTest.writes, 0);
+  }],
+  ['REC-LOCATION-04 cancellation during permission check prevents location request', async () => {
+    let release, locations = 0;
+    const operation = new ManagedOperation('location-permission', 'trace');
+    operation.start();
+    globalThis.__recLocationTest = { writes: 0, cache: 0, permission: () => new Promise(resolve => { release = resolve; }),
+      locate: () => { locations++; return Promise.resolve({ latitude: 1, longitude: 2 }); } };
+    const pending = TestRecLocation.probe({ context: { applicationInfo: { accessTokenId: 1 } }, filesDir: '/data',
+      amapKey: '', hasActiveTripSignal: false, nowMs: 1, canContinue: () => !operation.cancellation.cancelled,
+      cancellation: operation.cancellation, resources: operation.resources });
+    await operation.abort('cancelled');
+    assert.equal(operation.resources.activeCount(), 1);
+    release(1);
+    assert.equal((await pending).ok, false);
+    assert.equal(operation.resources.activeCount(), 0);
+    assert.equal(locations, 0);
+  }],
+  ['SYNC-SINGLE-01 source failures and cancellation stop later work and progress', async () => {
+    let active = true, release, progressCallback, memoryCalls = 0, progressCalls = 0, receivedToken;
+    const sources = { async executeMail(_dir, _config, _message, _progress, token) { receivedToken = token; return { ok: false, error: 'mail failed' }; },
+      executeCalendarRead(_dir, onProgress) { progressCallback = onProgress; return new Promise(resolve => { release = resolve; }); } };
+    const memory = { async refresh(_config, chat, calendar) { assert.equal(chat, false); assert.equal(calendar, true); memoryCalls++; } };
+    const useCase = new SingleSourceSyncUseCase(sources, memory);
+    const cancellation = { cancelled: false };
+    const bindings = { filesDir: '/files', cancellation, config: () => ({}), canContinue: () => active, onProgress: () => { progressCalls++; } };
+    await assert.rejects(useCase.mail(bindings), /mail failed/);
+    assert.equal(receivedToken, cancellation);
+    const pending = useCase.calendar(true, bindings);
+    active = false;
+    progressCallback({ percent: 10 });
+    release({ ok: true });
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(memoryCalls, 0);
+    assert.equal(progressCalls, 0);
+    active = true;
+    await useCase.calendar(false, bindings);
+    assert.equal(memoryCalls, 1);
+  }],
+  ['STARTUP-CONSENT-06 reminder and notification ports provide startup decisions', async () => {
+    const calls = [];
+    const reminder = { shouldOfferStartupConsent: () => true, isEnabled: () => true,
+      markStartupConsentPrompted: () => calls.push('prompted'), enable: async () => calls.push('enabled') };
+    const bindings = new StartupConsentBindings({ prepareCalendarConsent: () => false,
+      offerReminder: async () => true, syncSources: async () => calls.push('sync') },
+      { isEnabled: async () => false }, reminder);
+    await new StartupConsentUseCase(bindings).run(() => true);
+    assert.deepEqual(calls, ['prompted', 'enabled', 'sync']);
+  }],
+  ['PAGE-CLEANUP-01 failures and reporting errors do not block later resources', async () => {
+    const calls = [];
+    runPageCleanup([{ name: 'first', run() { calls.push('first'); throw new Error('failed'); } },
+      { name: 'second', run() { calls.push('second'); throw new Error('failed'); } },
+      { name: 'last', run() { calls.push('last'); } }], name => { calls.push('report:' + name); throw new Error('log failed'); });
+    assert.deepEqual(calls, ['first', 'report:first', 'second', 'report:second', 'last']);
+  }],
+  ['SETTINGS-SNAPSHOT-01 voice and avatar settings preserve fallbacks and switches', async () => {
+    const values = globalThis.__mainSettingsStorage.values;
+    values.clear();
+    values.set('voiceTtsBaseUrl', ''); values.set('voiceTtsStreamingEnabled', false);
+    values.set('avatarTextToImageModel', 'custom'); values.set('avatarImageToImageModel', '');
+    values.set('avatarImageWatermark', false); values.set('avatarImageTimeoutMs', -1);
+    const settings = new TestMainSettingsAdapter();
+    assert.equal(settings.voiceTts().baseUrl, 'voice-url');
+    assert.equal(settings.voiceTts().streamingEnabled, false);
+    assert.equal(settings.avatar().imageToImageModel, 'custom');
+    assert.equal(settings.avatar().watermark, false);
+    assert.equal(settings.avatar().timeoutMs, 60000);
+    assert.deepEqual(settings.chatContextBudget(), { threshold: '85', rounds: '8' });
+    values.set('chatContextCompressionThresholdPercent', '72'); values.set('chatContextRecentRounds', '4');
+    assert.deepEqual(settings.chatContextBudget(), { threshold: '72', rounds: '4' });
+    values.clear();
+  }],
+  ['SETTINGS-BOOTSTRAP-01 registers model voice and avatar defaults before page use', async () => {
+    globalThis.__settingsBootstrapCalls = [];
+    testSettingsBootstrap();
+    const calls = globalThis.__settingsBootstrapCalls;
+    assert.deepEqual(calls.slice(0, 4), [['firstLaunchOnboardingVersion', ''],
+      ['syncReminderSuppressed', false], ['syncReminderFirstOpenedAt', ''], ['cloud-init']]);
+    const entries = new Map(calls.filter(call => call.length === 2));
+    assert.equal(entries.size, 43);
+    assert.equal(entries.get('voiceTtsBaseUrl'), 'voiceTtsBaseUrl');
+    assert.equal(entries.get('avatarImageTimeoutMs'), 60000);
+    assert.equal(entries.get('chatContextRecentRounds'), '6');
+    assert.equal(entries.get('endpointDefault.cloudApiKey'), '');
+    assert.equal(entries.get('endpointDefault.avatarImageOutputFormat'), '');
+  }],
+  ['AGENT-RECOVERY-02 direct recovery unregisters the application callback', async () => {
+    const recovery = new TestAgentRecoveryRegistry();
+    const resources = new ResourceScope();
+    let fail = true, attempts = 0;
+    resources.add({ async dispose() { attempts++; if (fail) throw new Error('close failed'); } });
+    const runtime = new LifecycleTestRuntime({ model: { beginRun() {}, async drain() {} }, emit() {},
+      pluginHost: { async afterRun() {}, async dispose() {}, async onError() {} },
+      onCleanupBlocked: retry => recovery.track(retry) });
+    const scope = { agentId: 'health', userId: 'u', sessionNamespace: 'ns', runId: 'run', traceId: 'trace',
+      parentRunId: '', resources };
+    await assert.rejects(runtime.runPrepared([], { text: '', scope }, { tools: [] }), /resource_cleanup_failed/);
+    assert.equal(recovery.pending.length, 1);
+    await assert.rejects(recovery.recoverAll(), /resource_cleanup_failed/);
+    assert.equal(recovery.pending.length, 1);
+    fail = false;
+    assert.equal(await runtime.retryResourceCleanup(), true);
+    assert.equal(recovery.pending.length, 0);
+    await recovery.recoverAll();
+    assert.equal(attempts, 3);
+  }],
+  ['CHAT-RECOVERY-02 nested cleanup failure recovers before next chat acquires budget', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: 1 });
+    const resources = new ResourceScope();
+    const recovery = new TestAgentRecoveryRegistry();
+    const state = new MainChatRunStateService(null, limiter, null, null, () => recovery.recoverAll());
+    let fail = true, secondStarted = false;
+    resources.add({ async dispose() { if (fail) throw new Error('close failed'); } });
+    const runtime = new LifecycleTestRuntime({ model: { beginRun() {}, async drain() {} }, emit() {},
+      pluginHost: { async afterRun() {}, async dispose() {}, async onError() {} },
+      concurrency: new TestAgentConcurrencyAdapter(limiter), onCleanupBlocked: retry => recovery.track(retry) });
+    await state.run(async () => {
+      const scope = { agentId: 'health', userId: 'local-user', sessionNamespace: 'ns',
+        runId: 'child', traceId: state.operationId, parentRunId: state.operationId, resources };
+      await assert.rejects(runtime.runPrepared([], { text: '', scope }, { tools: [] }), /resource_cleanup_failed/);
+    });
+    assert.equal(limiter.activeCount(), 2);
+    fail = false;
+    assert.equal(await state.run(async () => { secondStarted = true; }), true);
+    assert.equal(secondStarted, true);
+    assert.equal(limiter.activeCount(), 0);
+  }],
+  ['CHAT-RECOVERY-03 cancellation on acceptance skips recovery', async () => {
+    let recovered = 0, started = false;
+    const state = new MainChatRunStateService(null, null, null, null, async () => { recovered++; });
+    assert.equal(await state.run(async () => { started = true; }, () => { state.requestCancel(); }), false);
+    assert.equal(recovered, 0);
+    assert.equal(started, false);
+  }],
+  ['CHAT-RECOVERY-01 cancellation during agent recovery never acquires budget', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1 });
+    let release, started = false;
+    const state = new MainChatRunStateService(null, limiter, null, null,
+      () => new Promise(resolve => { release = resolve; }));
+    const pending = state.run(async () => { started = true; });
+    assert.equal(state.requestCancel(), true);
+    release();
+    assert.equal(await pending, false);
+    assert.equal(started, false);
+    assert.equal(limiter.activeCount(), 0);
+    assert.equal(limiter.pendingCount(), 0);
+    assert.equal(state.isRunning, false);
+  }],
+  ['PERF-AGENT-01 production adapter shares parent and standalone budgets', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: 2 });
+    const parent = new ManagedOperation('parent', 'trace');
+    const root = await limiter.acquire('local-user', 'main-chat', parent.cancellation, 'parent');
+    const adapter = new TestAgentConcurrencyAdapter(limiter);
+    const childToken = new LoopCancellationToken();
+    const childRelease = await adapter.acquire('local-user', 'health', childToken, 'child', 'parent');
+    await assert.rejects(adapter.acquire('local-user', 'health', new LoopCancellationToken(), 'other', 'parent'), /operation_busy/);
+    const queuedToken = new LoopCancellationToken();
+    const queued = adapter.acquire('local-user', 'travel', queuedToken, 'standalone');
+    queuedToken.cancel();
+    await assert.rejects(queued, /cancelled/);
+    assert.equal(limiter.pendingCount(), 0);
+    root.release();
+    assert.equal(limiter.activeCount(), 2);
+    childRelease();
+    assert.equal(limiter.activeCount(), 0);
+  }],
+  ['PERF-PARENT-02 nested descendants retain all ancestors until released', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: 1 });
+    const token = new ManagedOperation('token', 'trace').cancellation;
+    const root = await limiter.acquire('user', 'main', token, 'root');
+    const child = await limiter.acquireChild('user', 'health', 'root', token, 'child');
+    const grandchild = await limiter.acquireChild('user', 'travel', 'child', token, 'grandchild');
+    await assert.rejects(limiter.acquireChild('user', 'other', 'root', token, 'grandchild'), /duplicate operation/);
+    root.release();
+    await assert.rejects(limiter.acquireChild('user', 'other', 'child', token, 'late'), /parent concurrency/);
+    child.release();
+    assert.equal(limiter.activeCount(), 3);
+    grandchild.release();
+    assert.equal(limiter.activeCount(), 0);
+  }],
+  ['PERF-PARENT-01 child lease inherits root budget and retains it until drained', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: 1 });
+    const parent = new ManagedOperation('parent-budget', 'trace');
+    const child = new ManagedOperation('child-budget', 'trace');
+    const rootLease = await limiter.acquire('user', 'main-chat', parent.cancellation, 'parent-budget');
+    await assert.rejects(limiter.acquireChild('other', 'health', 'parent-budget', child.cancellation), /parent concurrency/);
+    const childLease = await limiter.acquireChild('user', 'health', 'parent-budget', child.cancellation);
+    await assert.rejects(limiter.acquireChild('user', 'health', 'parent-budget', child.cancellation), /operation_busy/);
+    let granted = false;
+    const queued = limiter.acquire('other', 'other', child.cancellation).then(lease => { granted = true; return lease; });
+    rootLease.release();
+    await Promise.resolve();
+    assert.equal(granted, false);
+    await assert.rejects(limiter.acquireChild('user', 'travel', 'parent-budget', child.cancellation), /parent concurrency/);
+    childLease.release();
+    const next = await queued;
+    assert.equal(granted, true);
+    next.release();
+    assert.equal(limiter.activeCount(), 0);
+  }],
+  ['AGENT-PARENT-01 tool handoff preserves run trace and user identity', async () => {
+    let captured;
+    const runtime = { setEventSink() {}, async retryResourceCleanup() {},
+      async prompt(request) { captured = request.scope; return { content: 'ok', finishReason: 'stop', iterations: 1, toolCallCount: 0 }; } };
+    const target = new TestRuntimeAgentTarget({ id: 'health', displayName: 'Health', description: '', sessionStore: {} },
+      { model: 'm', tools: [] }, runtime, { create: input => input }, { now: () => 123 });
+    const tool = createAskAgentTool({ list: () => [target], get: () => target });
+    const adapter = new TestChatToolRuntimeAdapter(tool, { filesDir: '/files', sessionId: 's', userMessage: 'q' });
+    adapter.setContext({ filesDir: '/files', sessionId: 's', userMessage: 'q', imageDataUrls: [],
+      runId: 'parent', traceId: 'trace', userId: 'user' });
+    const result = await adapter.execute('call', '{"agent_id":"health","task":"q"}', new LoopCancellationToken());
+    assert.equal(JSON.parse(result.content).ok, true);
+    assert.equal(captured.parentRunId, 'parent');
+    assert.equal(captured.traceId, 'trace');
+    assert.equal(captured.userId, 'user');
+    assert.equal(captured.namespaceUserId, 'agent-user:health');
+    await target.prompt('direct');
+    assert.equal(captured.parentRunId, undefined);
+    assert.equal(captured.userId, 'local-user');
+    assert.equal(captured.namespaceUserId, 'agent-user:health');
+    const factory = new TestAgentScopeFactory();
+    const nested = factory.create({ agentId: 'health', userId: 'user', namespaceUserId: 'agent-user:health',
+      sessionId: 'agent-session:health', runId: 'child', parentRunId: 'parent', traceId: 'trace' });
+    const standalone = factory.create({ agentId: 'health', userId: 'agent-user:health',
+      sessionId: 'agent-session:health', runId: 'direct' });
+    assert.equal(nested.sessionNamespace, standalone.sessionNamespace);
+    assert.equal(nested.memoryNamespace, standalone.memoryNamespace);
+    assert.equal(nested.auditNamespace, standalone.auditNamespace);
+    assert.equal(nested.permissionScope, standalone.permissionScope);
+  }],
+  ['SHARE-KNOCK-02 service cleanup waits for event work and cancels scans', async () => {
+    let release, fired = false;
+    const service = new ProfileKnockShareService();
+    service.track(() => new Promise(resolve => { release = resolve; }));
+    service.scanTimers.push(setTimeout(() => { fired = true; }, 10));
+    service.dispose();
+    let settled = false;
+    const cleanup = service.settleCleanup().then(value => { settled = true; return value; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    release();
+    assert.equal(await cleanup, true);
+    assert.equal(fired, false);
+    assert.equal(service.scanTimers.length, 0);
+  }],
+  ['SHARE-KNOCK-01 disposed adapter ignores a late window result', async () => {
+    let release, configured = 0, disposed = 0;
+    globalThis.__knockWindowPending = () => new Promise(resolve => { release = resolve; });
+    const adapter = new TestKnockAdapter(() => ({}), { configure() { configured++; }, dispose() { disposed++; },
+      async settleCleanup() { return true; } });
+    const pending = adapter.initialize('/files', {});
+    adapter.dispose();
+    let settled = false;
+    const cleanup = adapter.settleCleanup().then(value => { settled = true; return value; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    release({ getWindowProperties: () => ({ id: 1 }) });
+    await pending;
+    assert.equal(await cleanup, true);
+    adapter.dispose();
+    assert.equal(configured, 0);
+    assert.equal(disposed, 1);
+  }],
+  ['SHARE-ROUTE-01 failed route preserves newer pending request', async () => {
+    const storage = globalThis.__shareBridgeStorage;
+    const original = JSON.stringify({ uris: ['one.jpg'], token: 'one' });
+    const newer = JSON.stringify({ uris: ['two.jpg'], token: 'two' });
+    storage.setOrCreate('pendingShareImageRequest', original);
+    globalThis.__shareRouteRouter.pushUrl = async () => { storage.setOrCreate('pendingShareImageRequest', newer); throw new Error('route failed'); };
+    const route = new TestShareImageRoute();
+    await assert.rejects(route.open(original), /route failed/);
+    assert.equal(route.readPending(), newer);
+    storage.values.clear();
+  }],
+  ['SYNC-SINGLE-02 cancellation during config prevents source work', async () => {
+    let active = true, calls = 0;
+    const useCase = new SingleSourceSyncUseCase({ executeMail: async () => { calls++; return { ok: true }; } },
+      { refresh: async () => { calls++; } });
+    const bindings = { filesDir: '/files', canContinue: () => active, onProgress() {},
+      config: () => { active = false; return {}; } };
+    await assert.rejects(useCase.mail(bindings), /cancelled/i);
+    assert.equal(calls, 0);
+    active = true;
+    await assert.rejects(useCase.calendar(false, bindings), /cancelled/i);
+    assert.equal(calls, 0);
+  }],
+  ['SYNC-SINGLE-COORDINATE-03 suppresses success after cleanup changes page', async () => {
+    let current = true, ended = 0;
+    const vm = new MainDataSyncViewModel();
+    vm.runSingleSource = async () => true;
+    const completed = await vm.coordinateSingleSource({ source: 'mail', readCalendar: false, isCurrent: () => current,
+      recover: async () => true, begin: () => 7, bindings: () => ({}), end: () => { ended++; current = false; } });
+    assert.equal(completed, false);
+    assert.equal(ended, 1);
+  }],
+  ['SYNC-SINGLE-COORDINATE-02 ends when binding construction fails', async () => {
+    const events = [], vm = new MainDataSyncViewModel();
+    await assert.rejects(vm.coordinateSingleSource({ source: 'mail', readCalendar: false, isCurrent: () => true,
+      recover: async () => true, begin: () => 7, bindings: () => { throw new Error('bindings failed'); },
+      end: epoch => events.push(epoch) }), /bindings failed/);
+    assert.deepEqual(events, [7]);
+  }],
+  ['SYNC-SINGLE-COORDINATE-01 recovers before starting and suppresses stale work', async () => {
+    let release, current = true;
+    const events = [], vm = new MainDataSyncViewModel();
+    vm.runSingleSource = async (epoch, source, read, bindings) => {
+      events.push(['run', epoch, source, read]); return true;
+    };
+    const options = { source: 'mail', readCalendar: false, isCurrent: () => current,
+      recover: () => new Promise(resolve => { release = resolve; }),
+      begin: () => { events.push('begin'); return 7; },
+      bindings: () => ({}), end: epoch => events.push(['ended', epoch]) };
+    const stale = vm.coordinateSingleSource(options);
+    current = false; release(true);
+    assert.equal(await stale, false); assert.deepEqual(events, []);
+    current = true;
+    const work = vm.coordinateSingleSource(options); release(true);
+    assert.equal(await work, true);
+    assert.deepEqual(events, ['begin', ['run', 7, 'mail', false], ['ended', 7]]);
+  }],
+  ['SYNC-SINGLE-STALE-01 invalidated operation never starts source work', async () => {
+    let calls = 0;
+    const source = { async mail() { calls++; }, async calendar() { calls++; } };
+    const vm = new MainDataSyncViewModel(null, null, null, null, null, null, null, null, source);
+    const completed = await vm.runSingleSource(42, 'mail', false, {
+      filesDir: '/files', config: () => ({}), onProgress() {}, completed() {}, failed() {}
+    });
+    assert.equal(completed, false);
+    assert.equal(calls, 0);
+  }],
+  ['SYNC-RECOVERY-PAGE-01 stale recovery never starts new work', async () => {
+    let release, available = true;
+    const service = { recoverMailConnection: () => new Promise(resolve => { release = resolve; }) };
+    const vm = new MainDataSyncViewModel(null, { settlePrevious: async () => available },
+      null, null, null, null, null, service);
+    const page = new SyncRecoveryPageTest(service, vm);
+    const stale = page.recoverSyncResources();
+    page.pageLifecycleState.visible = false; page.pageLifecycle.generation++; page.pageLifecycleState.visible = true;
+    release();
+    assert.equal(await stale, false);
+    const blocked = page.recoverSyncResources();
+    available = false; release();
+    await assert.rejects(blocked, /资源尚未释放/);
+    const ready = page.recoverSyncResources();
+    available = true; release();
+    assert.equal(await ready, true);
+  }],
+  ['SYNC-RECOVERY-02 invalidation during drain suppresses stale recovery result', async () => {
+    let release, current = true;
+    const lifecycle = { settlePrevious: () => new Promise(resolve => { release = resolve; }) };
+    const vm = new MainDataSyncViewModel(null, lifecycle, null, null, null, null, null,
+      { recoverMailConnection: async () => {} });
+    const pending = vm.recoverResources(() => current);
+    await Promise.resolve();
+    current = false;
+    release(false);
+    assert.equal(await pending, false);
+  }],
+  ['SYNC-STARTUP-ORCHESTRATION-01 stale preparation or recovery cannot start an operation', async () => {
+    const vm = new MainDataSyncViewModel();
+    let current = true, release, started = 0, reloaded = 0;
+    vm.prepareStartupSync = async () => ({ token: 1, calendarUnavailable: true, hasDue: true });
+    const bindings = { filesDir: '/files', retry: false, aiAllowed: true, isCurrent: () => current,
+      calendarUnavailable: () => { reloaded++; }, recover: () => new Promise(resolve => { release = resolve; }),
+      begin: () => { started++; return null; },
+      run: async () => {}, end: () => {} };
+    const pending = vm.coordinateStartupSync(bindings);
+    await Promise.resolve();
+    current = false;
+    release(true);
+    await pending;
+    assert.equal(reloaded, 1);
+    assert.equal(started, 0);
+    current = true;
+    vm.prepareStartupSync = async () => { current = false; return { token: 2, calendarUnavailable: true, hasDue: true }; };
+    await vm.coordinateStartupSync(bindings);
+    assert.equal(reloaded, 1);
+    assert.equal(started, 0);
+  }],
+  ['SYNC-STARTUP-ORCHESTRATION-02 started operation ends when execution fails', async () => {
+    const vm = new MainDataSyncViewModel(), events = [];
+    vm.prepareStartupSync = async () => ({ token: 7, calendarUnavailable: false, hasDue: true });
+    await assert.rejects(vm.coordinateStartupSync({ filesDir: '/files', retry: false, aiAllowed: true,
+      isCurrent: () => true, calendarUnavailable() {}, recover: async () => true,
+      begin: () => { events.push('begin'); return 3; },
+      run: async (epoch, token) => { events.push([epoch, token]); throw new Error('failed'); },
+      end: epoch => events.push(['end', epoch]) }), /failed/);
+    assert.deepEqual(events, ['begin', [3, 7], ['end', 3]]);
+  }],
+  ['SYNC-STARTUP-EXECUTION-01 publishes only current outcomes and actionable errors', async () => {
+    const vm = new MainDataSyncViewModel(), events = [];
+    let active = true;
+    vm.acceptsProgress = () => active;
+    const bindings = { completed: value => events.push(value), failed: error => events.push(error.message) };
+    vm.runStartupSync = async () => ({ failed: false, stage: 'done', message: '', percent: 100 });
+    await vm.executeStartupSync(1, 2, false, {}, bindings);
+    assert.equal(events.length, 1);
+    vm.runStartupSync = async () => { active = false; return { failed: false }; };
+    await vm.executeStartupSync(1, 2, false, {}, bindings);
+    assert.equal(events.length, 1);
+    active = true;
+    vm.runStartupSync = async () => { throw new Error('offline'); };
+    await vm.executeStartupSync(1, 2, false, {}, bindings);
+    assert.equal(events[1], 'offline');
+    vm.runStartupSync = async () => { throw new SyncCancelledError('cancelled'); };
+    await vm.executeStartupSync(1, 2, false, {}, bindings);
+    assert.equal(events.length, 2);
+  }],
+  ['SYNC-STARTUP-PAGE-02 replaced page cannot start prepared synchronization', async () => {
+    let release;
+    const preparation = { prepare() { return new Promise(resolve => { release = resolve; }); } };
+    const page = new StartupPageTest(preparation, new MainDataSyncViewModel());
+    const pending = page.syncDailyStartupSources();
+    page.pageLifecycle.instance++;
+    release({ calendarUnavailable: true, hasDue: true, scheduler: { isEnabled: () => true } });
+    await pending;
+    assert.equal(page.starts, 0); assert.equal(page.reloads, 0);
+  }],
+  ['SYNC-STARTUP-PAGE-01 old readiness cannot cross page or account lifecycle changes', async () => {
+    let release;
+    const preparation = { prepare() { return new Promise(resolve => { release = resolve; }); } };
+    const page = new StartupPageTest(preparation, new MainDataSyncViewModel());
+    const result = { calendarUnavailable: true, hasDue: true, scheduler: { isEnabled: () => true } };
+    const hidden = page.syncDailyStartupSources();
+    page.pageLifecycleState.visible = false; page.pageLifecycle.generation++; page.pageLifecycleState.visible = true;
+    release(result);
+    await hidden;
+    assert.equal(page.starts, 0);
+    assert.equal(page.reloads, 0);
+    const changedAccount = page.syncDailyStartupSources();
+    page.pageLifecycle.accountGeneration += 2;
+    release(result);
+    await changedAccount;
+    assert.equal(page.starts, 0);
+    assert.equal(page.reloads, 0);
+    const current = page.syncDailyStartupSources();
+    release(result);
+    await current;
+    assert.equal(page.starts, 1);
+    assert.equal(page.reloads, 1);
+  }],
+  ['SYNC-STARTUP-PREP-01 filters configured sources and rejects stale readiness', async () => {
+    let enabled = true, active = true, release, candidates;
+    const scheduler = { isEnabled: () => enabled, pendingSelection(selection) { candidates = selection; return selection; },
+      hasDue(selection) { return selection.mail || selection.calendar || selection.chat; } };
+    const sources = { isMailBusy: () => false, startupScheduler: () => scheduler,
+      mailConfiguration: () => ({ enabled: true, aiAllowed: true }), calendarEnabled: () => true,
+      readiness: () => new Promise(resolve => { release = resolve; }) };
+    const useCase = new StartupSourcePreparationUseCase(sources, { nowMs: () => 123 });
+    const pending = useCase.prepare('/files', false, false, () => active);
+    assert.deepEqual(candidates, { mail: false, calendar: true, chat: false });
+    active = false; release([true, true]);
+    assert.equal(await pending, null);
+    active = true;
+    const current = useCase.prepare('/files', false, true, () => active);
+    release([false, true]);
+    const result = await current;
+    assert.deepEqual(result.selection, { mail: true, calendar: false, chat: true });
+    assert.equal(result.calendarUnavailable, true);
+    assert.equal(result.hasDue, true);
+    enabled = false;
+    assert.equal(await useCase.prepare('/files', false, true, () => true), null);
+    const retry = useCase.prepare('/files', true, true, () => true);
+    release([true, true]);
+    assert.equal((await retry).calendarReady, true);
+  }],
+  ['SYNC-STARTUP-RUN-01 injects clock and blocks late scheduler progress and results', async () => {
+    let active = true, resolve, callback, seen;
+    const scheduler = { isEnabled: () => false, run(selection, actions, now, onProgress, retry, canContinue) {
+      seen = { selection, actions, now, retry, canContinue }; callback = onProgress;
+      return new Promise(done => { resolve = done; });
+    } };
+    const selection = { mail: true, calendar: false, chat: false };
+    const preparation = { scheduler, selection, calendarReady: false };
+    const useCase = new StartupSourceActionsUseCase({}, {}, { nowMs: () => 1234 });
+    const progress = [];
+    const bindings = { filesDir: '/files', config: () => ({}), aiAllowed: () => true, canContinue: () => active,
+      onStage() {}, onProgress() {}, onSourceProgress: value => progress.push(value) };
+    const first = useCase.run(preparation, true, bindings);
+    assert.equal(seen.now, 1234);
+    assert.equal(seen.retry, true);
+    assert.equal(seen.selection, selection);
+    callback({ source: 'mail' });
+    active = false;
+    callback({ source: 'mail' });
+    resolve({ updated: ['mail'], failed: [] });
+    await assert.rejects(first, /cancelled/);
+    assert.equal(progress.length, 1);
+    active = true;
+    const second = useCase.run(preparation, false, bindings);
+    resolve({ updated: [], failed: [] });
+    assert.equal((await second).enabled, false);
+  }],
+  ['SYNC-STARTUP-ACTIONS-01 orchestrates source stages and gates late progress', async () => {
+    const calls = [], stages = [], progress = [];
+    let active = true, allowed = true, release, lateProgress;
+    const sources = { async executeMail(_dir, _config, _message, onProgress) {
+      calls.push('mail'); lateProgress = onProgress;
+      return new Promise(resolve => { release = resolve; });
+    }, async executeCalendarRead(_dir, onProgress) { calls.push('calendar'); onProgress({ percent: 50 }); return { ok: true }; } };
+    const memory = { async refresh(_config, chat, calendar, onProgress) {
+      calls.push(`memory:${chat}:${calendar}`); onProgress({ percent: 60 });
+    } };
+    const useCase = new StartupSourceActionsUseCase(sources, memory, { nowMs: () => 0 });
+    const bindings = { filesDir: '/files', selection: { mail: true, calendar: true, chat: false }, calendarReady: true,
+      config: () => ({}), aiAllowed: () => allowed, canContinue: () => active,
+      onStage: value => stages.push(value), onProgress: (_value, start, span) => progress.push([start, span]) };
+    const actions = useCase.build(bindings);
+    await actions.calendar();
+    assert.deepEqual(calls, ['calendar', 'memory:false:true']);
+    assert.deepEqual(progress, [[0, 25], [25, 75]]);
+    allowed = false;
+    await assert.rejects(actions.chat(), /登录/);
+    allowed = true;
+    const pending = actions.mail();
+    active = false;
+    lateProgress({ percent: 99 });
+    release({ ok: true });
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(progress.length, 2);
+    assert.deepEqual(stages, ['自动更新日历', '自动更新聊天', '自动更新邮件']);
+    active = true;
+    bindings.selection.chat = true;
+    await actions.calendar();
+    assert.deepEqual(progress.at(-1), [0, 100]);
+    assert.equal(calls.filter(call => call === 'memory:false:true').length, 1);
+    sources.executeMail = async () => ({ ok: false, error: 'mail failed' });
+    await assert.rejects(actions.mail(), /mail failed/);
+    await actions.chat();
+    assert.equal(calls.at(-1), 'memory:true:true');
+    let starts = 0;
+    sources.executeMail = async () => { starts++; return { ok: true }; };
+    const reentrant = useCase.build({ ...bindings, onStage: () => { active = false; } });
+    await assert.rejects(reentrant.mail(), /cancelled/);
+    assert.equal(starts, 0);
+  }],
+  ['SYNC-SOURCE-MEMORY-01 cancellation blocks startup and late progress', async () => {
+    let active = false, calls = 0, release, emit, received;
+    const useCase = new SourceMemoryRefreshUseCase({ refresh(config, chat, calendar, progress, canContinue) {
+      calls++; received = { config, chat, calendar, canContinue }; emit = progress;
+      return new Promise(resolve => { release = resolve; });
+    } });
+    const progress = [];
+    await assert.rejects(useCase.refresh({}, true, false, value => progress.push(value), () => active), /cancelled/);
+    assert.equal(calls, 0);
+    active = true;
+    const config = { model: 'test' };
+    const pending = useCase.refresh(config, true, false, value => progress.push(value), () => active);
+    const rejected = assert.rejects(pending, /cancelled/);
+    assert.equal(received.config, config);
+    assert.equal(received.chat, true);
+    assert.equal(received.calendar, false);
+    emit('current');
+    active = false;
+    emit('late');
+    release();
+    await rejected;
+    assert.deepEqual(progress, ['current']);
+  }],
+  ['STARTUP-CONSENT-01 stale notification check neither marks prompted nor opens dialog', async () => {
+    let active = true, release, calls = [];
+    const useCase = new StartupConsentUseCase({ prepareCalendarConsent: () => false, shouldOfferReminder: () => true,
+      reminderEnabled: () => true, notificationsEnabled: () => new Promise(resolve => { release = resolve; }),
+      markReminderPrompted() { calls.push('mark'); }, async offerReminder() { calls.push('dialog'); return true; },
+      async enableReminder() { calls.push('enable'); }, async syncSources() { calls.push('sync'); } });
+    const pending = useCase.run(() => active);
+    active = false;
+    release(false);
+    await pending;
+    assert.deepEqual(calls, []);
+  }],
+  ['STARTUP-CONSENT-02 stale dialog cannot enable reminder or start sync', async () => {
+    let active = true, release, calls = [];
+    const useCase = new StartupConsentUseCase({ prepareCalendarConsent: () => false, shouldOfferReminder: () => true,
+      reminderEnabled: () => false, markReminderPrompted() { calls.push('mark'); },
+      offerReminder: () => new Promise(resolve => { release = resolve; }),
+      async enableReminder() { calls.push('enable'); }, async syncSources() { calls.push('sync'); } });
+    const pending = useCase.run(() => active);
+    active = false;
+    release(true);
+    await pending;
+    assert.deepEqual(calls, ['mark']);
+  }],
+  ['STARTUP-CONSENT-03 current flow handles calendar and reminder before syncing', async () => {
+    const calls = [];
+    const useCase = new StartupConsentUseCase({ prepareCalendarConsent() { calls.push('prepare'); return true; },
+      async offerCalendarConsent() { calls.push('calendar'); }, shouldOfferReminder: () => true,
+      reminderEnabled: () => false, markReminderPrompted() { calls.push('mark'); },
+      async offerReminder() { calls.push('dialog'); return true; }, async enableReminder() { calls.push('enable'); },
+      async syncSources() { calls.push('sync'); } });
+    await useCase.run(() => true);
+    assert.deepEqual(calls, ['prepare', 'calendar', 'mark', 'dialog', 'enable', 'sync']);
+  }],
+  ['STARTUP-CONSENT-04 stale calendar dialog cannot request permission or save preference', async () => {
+    let release, skip, requests = 0, saved = 0;
+    globalThis.__calendarConsentTest = { dialog(_context, onSkip) { skip = onSkip; return new Promise(resolve => { release = resolve; }); } };
+    const page = new CalendarConsentTest({ setCalendarConsentReminder() { saved++; }, async requestCalendarAccess() { requests++; }, enableCalendar() {} });
+    try {
+      const pending = page.offerCalendarConsent(1);
+      page.pageLifecycle.generation++;
+      skip(true);
+      release(true);
+      await pending;
+      assert.equal(saved, 0);
+      assert.equal(requests, 0);
+    } finally { delete globalThis.__calendarConsentTest; }
+  }],
+  ['STARTUP-CONSENT-05 permission return preserves foreground roundtrip but rejects disposed instance', async () => {
+    let release, enabled = 0;
+    globalThis.__calendarConsentTest = { async dialog() { return true; } };
+    const page = new CalendarConsentTest({ setCalendarConsentReminder() {}, requestCalendarAccess() { return new Promise(resolve => { release = resolve; }); },
+      enableCalendar() { enabled++; } });
+    try {
+      let pending = page.offerCalendarConsent(1);
+      while (!release) await Promise.resolve();
+      page.pageLifecycleState.visible = false;
+      page.pageLifecycle.generation++;
+      release();
+      await pending;
+      assert.equal(enabled, 1);
+      release = undefined;
+      page.pageLifecycleState.visible = true;
+      pending = page.offerCalendarConsent(2);
+      while (!release) await Promise.resolve();
+      page.pageLifecycle.instance++;
+      release();
+      await pending;
+      assert.equal(enabled, 1);
+    } finally { delete globalThis.__calendarConsentTest; }
+  }],
+  ['MAIN-PAGE-VM-10 reentrant tab change stops old dispatch', () => {
+    const vm = new TestMainPageViewModel(() => ({})), events = [];
+    const actions = { cancelAgent() { events.push('cancel'); vm.tabChanged(3, false, actions); },
+      refreshReadiness: () => events.push('readiness'), refreshAgents: () => events.push('agents'),
+      refreshRecommendations: () => events.push('recommendations'), clearSettingsOrigin: () => events.push('settings'),
+      updateWindow: () => events.push('window') };
+    vm.tabChanged(1, true, actions);
+    assert.deepEqual(events, ['cancel', 'agents', 'settings']);
+  }],
+  ['MAIN-PAGE-VM-09 dispatches tab-specific work and visible window updates', () => {
+    const vm = new TestMainPageViewModel(() => ({})), events = [];
+    const actions = { cancelAgent: () => events.push('cancel'), refreshReadiness: () => events.push('readiness'),
+      refreshAgents: () => events.push('agents'), refreshRecommendations: () => events.push('recommendations'),
+      clearSettingsOrigin: () => events.push('settings'), updateWindow: () => events.push('window') };
+    vm.tabChanged(3, false, actions);
+    assert.deepEqual(events, ['agents', 'settings']);
+    events.length = 0;
+    vm.tabChanged(1, true, actions);
+    assert.deepEqual(events, ['cancel', 'readiness', 'settings', 'window']);
+    events.length = 0;
+    vm.tabChanged(4, true, actions);
+    assert.deepEqual(events, ['cancel', 'readiness', 'window']);
+    events.length = 0;
+    vm.tabChanged(0, true, actions);
+    assert.deepEqual(events, ['cancel', 'recommendations', 'settings', 'window']);
+  }],
+  ['MAIN-PAGE-VM-08 exposes isolated lifecycle visibility snapshots', () => {
+    const vm = new TestMainPageViewModel(() => ({ hide() {}, dispose() {} }));
+    assert.deepEqual(vm.viewSnapshot(), { visible: false });
+    vm.appear(); vm.show();
+    const snapshot = vm.viewSnapshot();
+    assert.equal(snapshot.visible, true);
+    snapshot.visible = false;
+    assert.equal(vm.viewSnapshot().visible, true);
+    vm.background(() => {}); assert.equal(vm.viewSnapshot().visible, false);
+    vm.show(); vm.destroy(() => {}); assert.equal(vm.viewSnapshot().visible, false);
+  }],
+  ['MAIN-PAGE-VM-07 foreground guard rejects hide, account change and replacement', () => {
+    const vm = new TestMainPageViewModel(() => ({ accountChanged() {} }));
+    vm.appear(); vm.show();
+    const hidden = vm.foregroundGuard();
+    assert.equal(hidden(), true);
+    vm.hide(); vm.show(); assert.equal(hidden(), false);
+    const account = vm.foregroundGuard();
+    vm.accountChanged(true, () => {}); assert.equal(account(), false);
+    const replaced = vm.foregroundGuard();
+    vm.appear(); assert.equal(replaced(), false);
+  }],
+  ['MAIN-PAGE-VM-01 orders lifecycle invalidation and resource cleanup', () => {
+    const calls = [];
+    const vm = new TestMainPageViewModel(() => ({ hide: () => calls.push('hide'), dispose: () => calls.push('dispose'),
+      accountChanged: allowed => calls.push(['account', allowed]) }));
+    vm.appear();
+    vm.show();
+    vm.background(() => { assert.equal(vm.visible, false); calls.push('before-hide'); });
+    vm.accountChanged(false, () => { assert.equal(vm.accountGeneration, 1); calls.push('before-account'); });
+    assert.equal(vm.destroy(() => { assert.equal(vm.disposed, true); calls.push('before-dispose'); }), true);
+    assert.equal(vm.destroy(() => calls.push('duplicate')), false);
+    assert.deepEqual(calls, ['before-hide', 'hide', 'before-account', ['account', false], 'before-dispose', 'dispose']);
+    const failing = new TestMainPageViewModel(() => ({ hide: () => calls.push('cleanup-after-error') }));
+    assert.throws(() => failing.background(() => { throw new Error('callback'); }), /callback/);
+    assert.equal(calls[calls.length - 1], 'cleanup-after-error');
+  }],
+  ['MAIN-PAGE-VM-03 snapshot owns tab and lifecycle projection', () => {
+    const vm = new TestMainPageViewModel(() => ({ waitForPendingCleanup: async () => true, hide() {}, dispose() {}, accountChanged() {}, settleKnown: async () => true }));
+    assert.deepEqual(vm.snapshot(), { tab: 0, lifecycle: { visible: false } });
+    assert.deepEqual(vm.setTab(3), { tab: 3, lifecycle: { visible: false } });
+    vm.appear(); vm.show();
+    assert.deepEqual(vm.snapshot(), { tab: 3, lifecycle: { visible: true } });
+  }],
+  ['MAIN-PAGE-VM-02 startup waits for cleanup and rejects stale foreground or account', async () => {
+    let release, started = 0;
+    const vm = new TestMainPageViewModel(() => ({ waitForPendingCleanup: () => new Promise(resolve => { release = resolve; }),
+      settleKnown: async () => false }));
+    vm.appear(); vm.show();
+    const old = vm.afterCleanup(() => { started++; });
+    vm.hide(); vm.show();
+    release(true);
+    assert.equal(await old, false);
+    const current = vm.afterCleanup(() => { started++; });
+    release(true);
+    assert.equal(await current, true);
+    assert.equal(started, 1);
+    const failed = vm.afterCleanup(() => { started++; });
+    release(false);
+    assert.equal(await failed, false);
+    assert.equal(started, 1);
+  }],
+  ['MAIN-PAGE-VM-03 retries incomplete cleanup and checks lifecycle before starting', async () => {
+    let release, starts = 0, retries = 0;
+    const resources = { waitForPendingCleanup: async () => false,
+      settleKnown: () => { retries++; return new Promise(resolve => { release = resolve; }); } };
+    const vm = new TestMainPageViewModel(() => resources);
+    vm.appear(); vm.show();
+    const stale = vm.afterCleanup(() => { starts++; });
+    await Promise.resolve();
+    vm.hide(); vm.show();
+    release(true);
+    assert.equal(await stale, false);
+    const current = vm.afterCleanup(() => { starts++; });
+    await Promise.resolve();
+    release(true);
+    assert.equal(await current, true);
+    assert.equal(retries, 2);
+    assert.equal(starts, 1);
+  }],
+  ['MAIN-PAGE-VM-04 foreground stops dispatching after a reentrant hide', () => {
+    const vm = new TestMainPageViewModel(() => ({})), calls = [];
+    vm.appear();
+    const actions = { visible: () => calls.push('visible'), share: () => { calls.push('share'); vm.hide(); },
+      refreshData: () => calls.push('data'), refreshActivities: () => calls.push('activities'),
+      resumeProgress: () => calls.push('progress'), openReminder: () => calls.push('reminder'),
+      updateTab: () => calls.push('tab'), refreshRecommendations: () => calls.push('recommendations'),
+      startServices: () => calls.push('services'), refreshDate: () => calls.push('date'),
+      startDateTimer: () => calls.push('timer'), offerConsent: () => calls.push('consent') };
+    assert.equal(vm.foreground(actions), false);
+    assert.deepEqual(calls, ['visible', 'share']);
+  }],
+  ['MAIN-PAGE-VM-05 foreground dispatches each action in order', () => {
+    const vm = new TestMainPageViewModel(() => ({})), calls = [];
+    const names = ['visible', 'share', 'refreshData', 'refreshActivities', 'resumeProgress', 'openReminder',
+      'updateTab', 'refreshRecommendations', 'startServices', 'refreshDate', 'startDateTimer', 'offerConsent'];
+    const actions = Object.fromEntries(names.map(name => [name, () => calls.push(name)]));
+    vm.appear();
+    assert.equal(vm.foreground(actions), true);
+    assert.deepEqual(calls, names);
+  }],
+  ['MAIN-PAGE-VM-06 initialization stops after reentrant disposal', () => {
+    const vm = new TestMainPageViewModel(() => ({})), calls = [];
+    const actions = { seed: () => calls.push('seed'), attachments: () => calls.push('attachments'),
+      context: () => { calls.push('context'); vm.dispose(); }, settings: () => calls.push('settings'),
+      debug: () => calls.push('debug'), data: () => calls.push('data'), agents: () => calls.push('agents'),
+      recommendations: () => calls.push('recommendations'), sessions: () => calls.push('sessions'),
+      profile: () => calls.push('profile'), share: () => calls.push('share'), timer: () => calls.push('timer') };
+    assert.equal(vm.initialize(actions), false);
+    assert.deepEqual(calls, ['seed', 'attachments', 'context']);
+  }],
+  ['SYNC-PROGRESS-STATE-01 progress snapshots preserve fields and isolate callers', () => {
+    const vm = new MainDataSyncViewModel();
+    vm.resetProgress('sync', 'starting');
+    const first = vm.updateProgress({ percent: 25, current: 1, total: 4 });
+    first.stage = 'changed';
+    assert.deepEqual(vm.progressSnapshot(), { operationId: '', stage: 'sync', message: 'starting',
+      percent: 25, current: 1, total: 4 });
+    const next = vm.updateProgress({ message: 'processing' });
+    assert.equal(next.percent, 25);
+    assert.equal(next.message, 'processing');
+  }],
+  ['SYNC-PROGRESS-STATE-02 startup progress publishes one guarded snapshot', () => {
+    const lifecycle = { begin: () => 1, isActive: epoch => epoch === 1, currentOperationId: () => 'sync-1' };
+    const projector = { project: p => ({ operationId: 'sync-1', stage: p.stage, message: p.message,
+      percent: p.percent, current: p.current, total: p.total }) };
+    const vm = new MainDataSyncViewModel(null, lifecycle, projector);
+    vm.begin('startup', '', '', {});
+    vm.resetProgress('start', 'initial');
+    const source = vm.recordStartupProgress(1, { source: 'calendar', completed: 1, total: 2, finished: false });
+    assert.equal(source.snapshot.message, '正在准备日历更新');
+    assert.equal(source.snapshot.percent, 50);
+    const work = vm.recordStartupWork(1, { stage: 'read', message: 'reading', percent: 40, current: 2, total: 5 }, 0, 100, false);
+    assert.equal(work.percent, 70);
+    assert.equal(work.message, '已关闭自动更新，当前项完成后停止。');
+    assert.equal(vm.recordStartupProgress(2, { source: 'mail', completed: 2, total: 2, finished: true }), null);
+    assert.equal(vm.progressSnapshot().percent, 70);
+  }],
+  ['SYNC-PROGRESS-STATE-03 rejects stale operation updates after invalidation', () => {
+    const lifecycle = { begin: () => 1, isActive: () => true, currentOperationId: () => 'sync-1' };
+    const vm = new MainDataSyncViewModel(null, lifecycle);
+    vm.begin('manual', '', '', {});
+    vm.resetProgress('current', '');
+    assert.equal(vm.updateOperationProgress(1, { percent: 20 }).percent, 20);
+    vm.invalidateCurrent();
+    assert.equal(vm.updateOperationProgress(1, { stage: 'stale' }), null);
+    assert.equal(vm.progressSnapshot().stage, 'current');
+  }],
+  ['SYNC-VIEW-STATE-01 lifecycle and failures are owned by the sync view model', () => {
+    const vm = new MainDataSyncViewModel();
+    vm.setRunning(true);
+    vm.setStartupRunning(true);
+    vm.setFailed(true);
+    const snapshot = vm.viewSnapshot();
+    assert.equal(snapshot.running, true);
+    assert.equal(snapshot.startupRunning, true);
+    assert.equal(snapshot.failed, true);
+    snapshot.progress.stage = 'changed';
+    assert.notEqual(vm.viewSnapshot().progress.stage, 'changed');
+    vm.resetProgress('new', 'start');
+    assert.equal(vm.viewSnapshot().failed, false);
+  }],
+  ['SYNC-VIEW-STATE-02 readiness and pending source belong to the sync snapshot', async () => {
+    let release;
+    const vm = new MainDataSyncViewModel(null, null, null, null, null, null,
+      { readiness: () => new Promise(resolve => { release = resolve; }) });
+    const pending = [], bindings = { isVisible: () => true,
+      onPending: () => pending.push(vm.viewSnapshot().sourcePending), onReadiness() {}, onUnavailable() {}, async run() {} };
+    const work = vm.runQuickSync('calendar', '/files', bindings);
+    assert.equal(vm.viewSnapshot().sourcePending, 'calendar');
+    release([true, false]);
+    await work;
+    assert.deepEqual(pending, ['calendar', '']);
+    assert.equal(vm.viewSnapshot().calendarReady, true);
+    assert.equal(vm.viewSnapshot().mailReady, false);
+  }],
+  ['COMPOSITION-PAGE-01 page bundle shares model and dependencies', async () => {
+    const start = compositionSource.indexOf('export class MainPageBundle {');
+    const end = compositionSource.indexOf('export class MainCompositionRoot', start);
+    assert.ok(start >= 0 && end > start, 'MainPageBundle must be provided by the composition root');
+    const code = stripTypeScriptTypes("const CHAT_MODE_CLOUD_AGENT = 'cloud_agent';\nconst MainCompositionRoot = globalThis.__pageBundleRoot;\n" +
+      compositionSource.slice(start, end), { mode: 'strip' });
+    const conversation = {}, context = () => ({}), bootstrapContext = () => ({}), uiContext = () => ({}),
+      attachmentContext = () => ({}), voiceHost = () => ({}), resources = () => ({}), dependencies = {}, data = {}, agent = {};
+    let routing = 'initial', memory = []; agent.routingPromptBlock = () => routing;
+    agent.memoryEntries = kind => { assert.equal(kind, 'health'); return memory; };
+    const model = { createDataBundle: (value, host) => { assert.equal(value, conversation); assert.equal(host, context); return data; },
+      createAgentViewModel: value => { assert.equal(value, dependencies); return agent; } };
+    const created = {};
+    const factories = ['SettingsNavigationViewModel', 'SyncProgressTimer', 'ImageEncoder', 'ShareImageNavigation',
+      'StartupSyncSettingViewModel', 'SyncReminderViewModel', 'AgentRouteViewModel', 'HomeStartupViewModel',
+      'ChatDisplayViewModel', 'CloudLogViewModel', 'PageBootstrap', 'PageWindowViewModel', 'MainSettings',
+      'AiAccess', 'CollectionReminder', 'ChatAttachmentViewModel', 'ProfileKnockShare',
+      'MainVoiceViewModel', 'MainAvatarViewModel', 'MainPageViewModel'];
+    const root = { createModelBundle: () => model, createPageDependencies: () => dependencies,
+      createHomeComfortChatStore: () => conversation };
+    for (const name of factories) root[`create${name}`] = (...args) => created[name] = { args };
+    let ready = false, avatarCreations = 0;
+    data.sourceSync = {}; data.dataManager = { isReady: () => ready };
+    data.createAvatarService = () => { avatarCreations++; return {}; };
+    data.createChatSystemPrompt = (host, readRouting) => created.prompt = { host, readRouting };
+    data.createRecommendationViewModel = (...args) => created.recommendation = { args };
+    data.createAvatarForeground = () => created.avatarForeground = {};
+    model.createPlannerTestViewModel = () => created.planner = {};
+    globalThis.__pageBundleRoot = root;
+    const { MainPageBundle } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+    const bundle = new MainPageBundle(context, bootstrapContext, uiContext, attachmentContext, voiceHost, resources);
+    assert.equal(bundle.homeComfortChatStore, conversation);
+    assert.equal(bundle.model, model);
+    assert.equal(bundle.data, data);
+    assert.equal(bundle.dependencies, dependencies);
+    assert.equal(bundle.agent, agent);
+    let voiceHostContract, currentSession = { activeSessionId: 'first' }, published;
+    root.createVoiceHost = (host, hostContext) => { voiceHostContract = host; assert.equal(hostContext, context); return host; };
+    bundle.mainSettings.voiceTts = () => ({ voice: 'current' });
+    const voiceChat = { get sessions() { return { snapshot: () => currentSession,
+      updateVoiceMetadata: (session, message, voice) => ({ session, message, voice }) }; } };
+    const voiceBindings = { filesDir: () => '/files', isBusy: () => false,
+      inputDraft: () => 'draft', setInputDraft: () => {}, publishSession: state => { published = state; },
+      onSnapshot: () => {}, showMessage: () => {}, onOperationEvent: () => {} };
+    bundle.createPageVoiceHost(() => voiceChat, context, voiceBindings);
+    assert.equal(voiceHostContract.activeSessionId(), 'first');
+    currentSession = { activeSessionId: 'second' };
+    assert.equal(voiceHostContract.activeSessionId(), 'second');
+    assert.equal(voiceHostContract.ttsConfig().voice, 'current');
+    voiceHostContract.updateMessageVoiceMetadata('second', 'm', { id: 'audio' });
+    assert.equal(published.session, 'second');
+    let resourceActions, creations = 0;
+    root.createPageResourceCoordinator = actions => { resourceActions = actions; creations++; return {}; };
+    const clean = async () => true;
+    const chat = { runState: { settlePrevious: clean }, persistence: {} };
+    const rec = { settleCleanup: clean }, profile = { settleCleanup: clean };
+    bundle.avatar.settleCleanup = clean; bundle.avatarForeground.settleCleanup = clean;
+    bundle.plannerTest.settleCleanup = clean; bundle.profileKnockShare.settleCleanup = clean;
+    const coordinator = bundle.pageResources(chat, rec, profile, {});
+    assert.equal(bundle.pageResources(chat, rec, profile, {}), coordinator);
+    assert.equal(creations, 1);
+    assert.equal(await resourceActions.settleChat(), true);
+    assert.equal(await resourceActions.settleAvatar(), true);
+    assert.equal(await resourceActions.settleShare(), true);
+    chat.runState.settlePrevious = async () => false;
+    assert.equal(await resourceActions.settleChat(), false);
+    assert.equal(bundle.chatSystemPrompt, created.prompt);
+    assert.equal(created.prompt.host, bootstrapContext);
+    routing = 'updated'; assert.equal(created.prompt.readRouting(), 'updated');
+    const key = () => 'key', publish = () => {}, log = () => {};
+    assert.equal(bundle.createRecommendation(key, publish, log), created.recommendation);
+    const [recDeps, recContext, readMemory, recKey, recPublish, recLog] = created.recommendation.args;
+    assert.equal(recDeps, dependencies); assert.equal(recContext, bootstrapContext);
+    memory = [{ id: 'new' }]; assert.equal(readMemory(), memory);
+    assert.equal(recKey, key); assert.equal(recPublish, publish); assert.equal(recLog, log);
+    assert.equal(bundle.settingsNavigation, created.SettingsNavigationViewModel);
+    assert.equal(bundle.syncProgressTimer, created.SyncProgressTimer);
+    assert.equal(bundle.imageEncoder, created.ImageEncoder);
+    assert.equal(bundle.shareImageNavigation, created.ShareImageNavigation);
+    assert.deepEqual(created.StartupSyncSettingViewModel.args, [data.sourceSync]);
+    assert.deepEqual(created.SyncReminderViewModel.args, [data.dataManager]);
+    assert.equal(bundle.avatarForeground, created.avatarForeground);
+    assert.equal(bundle.plannerTest, created.planner);
+    assert.equal(bundle.chatDisplay, created.ChatDisplayViewModel);
+    assert.equal(bundle.cloudLog, created.CloudLogViewModel);
+    assert.deepEqual(created.PageBootstrap.args, [bootstrapContext]);
+    assert.deepEqual(created.PageWindowViewModel.args, [uiContext]);
+    assert.deepEqual(created.AiAccess.args, [uiContext]);
+    assert.deepEqual(created.ChatAttachmentViewModel.args, [attachmentContext]);
+    assert.deepEqual(created.ProfileKnockShare.args, [context]);
+    assert.deepEqual(created.MainVoiceViewModel.args, [voiceHost]);
+    assert.deepEqual(created.MainPageViewModel.args, [resources]);
+    assert.equal(bundle.lifecycle, created.MainPageViewModel);
+    const [avatarService, avatarReady, encoder] = created.MainAvatarViewModel.args;
+    assert.equal(avatarReady(), false); assert.equal(avatarService(), null); assert.equal(avatarCreations, 0);
+    ready = true; assert.equal(avatarReady(), true); assert.ok(avatarService()); assert.equal(avatarCreations, 1);
+    assert.equal(encoder, bundle.imageEncoder);
+    assert.equal(bundle.mainSettings, created.MainSettings);
+    assert.equal(bundle.collectionReminder, created.CollectionReminder);
+    assert.match(indexConsentSource, /MainCompositionRoot\.createMainPageBundle\(/);
+  }],
+  ['COMPOSITION-CHAT-01 shares execution, persistence and current session', async () => {
+    const start = compositionSource.indexOf('export class MainChatBundle {');
+    const end = compositionSource.indexOf('export class MainPageBundle {', start);
+    assert.ok(start >= 0 && end > start, 'chat bundle must be assembled centrally');
+    const code = stripTypeScriptTypes('const MainCompositionRoot = globalThis.__chatBundleRoot;\n' +
+      compositionSource.slice(start, end), { mode: 'strip' });
+    const dependencies = {}, encoder = {}, runState = {}, execution = {}, persistence = {}, chat = {};
+    const sessions = [], received = [];
+    const prompt = {}, bindings = { filesDir: () => '/files', initialMode: 'cloud', settings: () => ({}),
+      onFlush() {}, onDisplay() {} };
+    globalThis.__chatBundleRoot = { createChatSessionViewModel: (dir, mode) => {
+      const session = { dir, mode, initialize: () => ({ dir, mode }) }; sessions.push(session); return session;
+    }, createChatStream: (flush, display) => {
+      assert.equal(flush, bindings.onFlush); assert.equal(display, bindings.onDisplay); return persistence;
+    } };
+    const model = { createChatExecution: (deps, filesDir) => {
+      assert.equal(deps, dependencies); assert.equal(filesDir, bindings.filesDir); return execution;
+    }, createChatRunState: () => runState, createMainChatViewModel: (...args) => { received.push(...args); return chat; } };
+    const { MainChatBundle } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+    const bundle = new MainChatBundle(model, dependencies, encoder, prompt, bindings);
+    assert.equal(bundle.runState, runState); assert.equal(bundle.persistence, persistence); assert.equal(bundle.chat, chat);
+    assert.equal(received[0], runState); assert.equal(received[1], persistence); assert.equal(received[3], execution);
+    assert.equal(received[5], prompt); assert.equal(received[6], encoder);
+    assert.doesNotMatch(indexConsentSource, /prompt:\s*this\.chatSystemPrompt/);
+    assert.equal(bundle.sessions, sessions[0]);
+    assert.deepEqual(bundle.initializeSessions('/files', 'local'), { dir: '/files', mode: 'local' });
+    assert.equal(bundle.sessions, sessions[1]); assert.equal(received[2](), sessions[1]);
+    assert.match(indexConsentSource, /pageBundle\.createChatBundle\(/);
+  }],
+  ['COMPOSITION-TOOLS-01 data initialization uses the shared registry', () => {
+    const dependencies = new TestMainPageDependencies();
+    let observed;
+    dependencies.initializeDataManager({ initialize: (dir, registry) => { observed = [dir, registry]; } }, '/files');
+    assert.equal(observed[0], '/files');
+    assert.equal(observed[1], dependencies.chatTools());
+  }],
+  ['MODEL-BUNDLE-01 all page capabilities share the same model gateway', async () => {
+    const gateway = {}, seen = [], root = globalThis.__modelBundleRoot;
+    root.createDataBundle = client => { seen.push(client); return {}; };
+    root.createChatRunState = client => { seen.push(client); return {}; };
+    let shareConfig;
+    root.createProfileShareViewModel = (client, _flush, _display, _active, readConfig) => {
+      seen.push(client); shareConfig = readConfig(); return {};
+    };
+    root.createPlannerConnectionTestUseCase = client => { seen.push(client); return {}; };
+    root.createChatContextComposer = client => { seen.push(client); return {}; };
+    const cloud = { read: () => ({ plannerBaseUrl: 'endpoint', plannerApiKey: 'key', plannerModel: 'model' }),
+      plannerReady: () => true, chatReady: () => false, syncModel: () => ({ model: 'sync' }) };
+    const bundle = new MainModelBundle(gateway, cloud);
+    bundle.createDataBundle({}, () => {});
+    bundle.createChatRunState();
+    bundle.createProfileShareViewModel(() => {}, () => {}, () => {});
+    bundle.createPlannerConnectionTest({});
+    bundle.createChatContextComposer({}, 'operation', {}, {}, () => false);
+    bundle.createAgentWorkspace({ createAgentWorkspace(_files, client) { seen.push(client); return {}; } },
+      '/files', () => ({}), () => true, {});
+    assert.equal(bundle.model, gateway);
+    assert.equal(bundle.plannerReady(), true);
+    assert.equal(bundle.chatReady(), false);
+    assert.deepEqual(shareConfig, { baseUrl: 'endpoint', apiKey: 'key', model: 'model' });
+    assert.equal(seen.length, 6);
+    assert.ok(seen.every(client => client === gateway));
+  }],
+  ['SHARE-STREAM-PORT-01 injected persistence receives only the active share', async () => {
+    const events = [];
+    const persistence = { reset() { events.push(['reset']); }, schedule(...args) { events.push(['schedule', ...args]); },
+      finish(...args) { events.push(['finish', ...args]); }, dispose() { events.push(['dispose']); } };
+    const stream = new ProfileShareStreamService(persistence);
+    stream.begin('session', 'message');
+    stream.schedule('stale', 'message', 'ignored');
+    stream.schedule('session', 'message', 'current');
+    stream.finish('session', 'message', 'complete');
+    stream.dispose();
+    assert.deepEqual(events.filter(event => event[0] === 'schedule'), [['schedule', 'session', 'message', 'current', []]]);
+    assert.deepEqual(events.filter(event => event[0] === 'finish'), [['finish', 'session', 'message', 'complete', []]]);
+    assert.equal(events.at(-1)[0], 'dispose');
+  }],
+  ['SHARE-VM-12 disposed during completion cannot publish a late result', async () => {
+    const logs = [];
+    let vm, started = false;
+    const analysis = { cancel() {}, async analyze() { return 'report'; } };
+    const stream = { begin() {}, finish() {}, cancel() {}, dispose() {} };
+    vm = new ProfileShareViewModel(analysis, stream, active => {
+      if (active) started = true;
+      else if (started) { started = false; vm.dispose(); }
+    }, null, () => ({}), { nextId: () => 'id' }, { nowMs: () => 0 });
+    await vm.receive({ source: 'Inbox', sourceUri: '', profileText: 'remote' }, {
+      openChat() {}, createSession: () => 's', append() {}, plannerReady: () => true,
+      update() {}, localProfile: () => 'local', log: value => logs.push(value)
+    });
+    assert.deepEqual(logs, []);
+  }],
+  ['SHARE-VM-11 reentrant cancellation cannot start or displace receive work', async () => {
+    const event = { source: 'Inbox', sourceUri: '', profileText: 'remote' };
+    const calls = [];
+    let vm, nested, reenter = true;
+    const actions = label => ({ openChat() { calls.push(label); }, createSession: () => '',
+      append() {}, plannerReady: () => false,
+      update() {}, localProfile: () => '', log() {} });
+    const analysis = { cancel() { if (reenter) nested = vm.receive(event, actions('during-cancel')); } };
+    const stream = { cancel() {}, dispose() {} };
+    vm = new ProfileShareViewModel(analysis, stream, active => {
+      if (!active && reenter) { reenter = false; nested = vm.receive(event, actions('new')); }
+    }, null, null, { nextId: () => 'id' }, { nowMs: () => 0 });
+    await vm.receive(event, actions('old'));
+    await nested;
+    assert.deepEqual(calls, ['new']);
+  }],
+  ['SHARE-VM-10 disposed or invalidated receive cannot create or continue a conversation', async () => {
+    const event = { source: 'Inbox', sourceUri: '', profileText: 'remote' };
+    const calls = [];
+    const makeVm = () => new ProfileShareViewModel({ cancel() {} }, { cancel() {}, dispose() {} }, () => {},
+      null, null, { nextId: () => { calls.push('id'); return 'id'; } }, { nowMs: () => 0 });
+    let vm = makeVm();
+    const actions = { openChat() { calls.push('open'); }, createSession() { calls.push('session'); return 's'; },
+      append(_session, message) { calls.push(message.role); vm.dispose(); }, plannerReady() { calls.push('planner'); return true; },
+      update() {}, localProfile: () => '', log() {} };
+    vm.dispose();
+    await vm.receive(event, actions);
+    assert.deepEqual(calls, []);
+    vm = makeVm();
+    await vm.receive(event, actions);
+    assert.deepEqual(calls, ['open', 'session', 'id', 'system']);
+    calls.length = 0;
+    vm = makeVm();
+    actions.openChat = () => { calls.push('open'); vm.dispose(); };
+    await vm.receive(event, actions);
+    assert.deepEqual(calls, ['open']);
+  }],
+  ['SHARE-VM-09 receive reads analysis configuration inside the model', async () => {
+    let request;
+    const analysis = { cancel() {}, analyze: async (local, remote, config) => {
+      request = [local, remote, config]; return 'report';
+    } };
+    const stream = { begin() {}, finish() {}, cancel() {}, dispose() {} };
+    const vm = new ProfileShareViewModel(analysis, stream, () => {}, null, () => ({ apiKey: 'key' }),
+      { nextId: () => 'id' }, { nowMs: () => 0 });
+    await vm.receive({ source: 'Inbox', sourceUri: '', profileText: 'remote' }, {
+      openChat() {}, createSession: () => 's', append() {},
+      plannerReady: () => true, update() {}, localProfile: () => 'local', log() {} });
+    assert.deepEqual(request, ['local', 'remote', { apiKey: 'key' }]);
+  }],
+  ['SHARE-VM-08 receive handles missing planner without starting analysis', async () => {
+    const calls = [];
+    const vm = new ProfileShareViewModel({ cancel() { calls.push('cancel'); } },
+      { cancel() {}, dispose() {} }, () => {}, null, null, { nextId: () => 'id' }, { nowMs: () => 0 });
+    await vm.receive({ source: 'Inbox', sourceUri: '', profileText: 'remote' }, {
+      openChat() { calls.push('open'); }, createSession() { calls.push('session'); return 's'; },
+      append(session, message) { calls.push([session, message.role]); }, plannerReady() { return false; },
+      update(session, id, content) { calls.push([session, id, content]); },
+      localProfile() { throw new Error('unexpected analysis'); }, log() {} });
+    assert.deepEqual(calls.slice(0, 6), ['cancel', 'open', 'session', ['s', 'system'], ['s', 'user'], ['s', 'assistant']]);
+    assert.equal(calls[6][1], 'profile-report-id');
+    assert.match(calls[6][2], /尚未配置/);
+  }],
+  ['SHARE-VM-07 writes ordered conversation messages and returns report id', () => {
+    const vm = new ProfileShareViewModel({}, {}, () => {});
+    const messages = [];
+    const draft = vm.conversationDraft('Inbox', '', 0);
+    const id = vm.writeConversation(draft, prefix => prefix + '-' + messages.length, () => 12,
+      message => messages.push(message));
+    assert.equal(id, 'profile-report-2');
+    assert.deepEqual(messages.map(message => [message.role, message.kind]),
+      [['system', 'context_notice'], ['user', 'chat'], ['assistant', 'chat']]);
+    assert.equal(messages[2].content, draft.pending);
+  }],
+  ['SHARE-VM-06 cleanup waits for cancelled analysis completion', async () => {
+    let finish;
+    const analysis = { cancel() {}, settleCleanup: async () => true,
+      analyze: () => new Promise(resolve => { finish = resolve; }) };
+    const stream = { begin() {}, schedule() {}, finish() {}, cancel() {}, dispose() {} };
+    const vm = new ProfileShareViewModel(analysis, stream, () => {});
+    const work = vm.run('session', 'message', () => ({ localProfile: '', remoteProfile: '', config: {} }));
+    vm.cancel();
+    let settled = false;
+    const cleanup = vm.settleCleanup().then(value => { settled = true; return value; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    finish('late');
+    assert.equal((await work).status, 'cancelled');
+    assert.equal(await cleanup, true);
+  }],
+  ['SHARE-VM-05 received profile creates a stable conversation draft', async () => {
+    const vm = new ProfileShareViewModel({ cancel() {} }, { cancel() {}, dispose() {} }, () => {});
+    const now = new Date(2025, 0, 2, 3, 4).getTime();
+    const knock = vm.conversationDraft('dataReceive', '/image', now);
+    assert.equal(knock.title, '一碰同频报告 01-02 03:04');
+    assert.match(knock.notice, /\/image/);
+    assert.equal(vm.conversationDraft('other', '', now).title, '分享同频报告 01-02 03:04');
+    assert.doesNotMatch(vm.conversationDraft('other', '', now).notice, /文件：/);
+  }],
+  ['SHARE-VM-04 snapshot port receives current input and returns its envelope', async () => {
+    let received;
+    const envelope = { profileText: 'profile' };
+    const vm = new ProfileShareViewModel({ cancel() {} }, { cancel() {}, dispose() {} }, () => {},
+      { buildEnvelope(input) { received = input; return envelope; } });
+    const input = { activeSessionId: 'session', activeMessages: [] };
+    assert.equal(vm.buildEnvelope(input), envelope);
+    assert.equal(received, input);
+  }],
+  ['SHARE-VM-01 cancellation blocks stale deltas and keeps later run isolated', async () => {
+    let pending = [], events = [];
+    const analysis = { cancel() { events.push('cancel-analysis'); }, analyze(_local, _remote, _config, delta) {
+      return new Promise((resolve, reject) => pending.push({ delta, resolve, reject }));
+    } };
+    const stream = { begin(s, m) { events.push(['begin', s, m]); }, schedule(s, m, text) { events.push(['delta', s, m, text]); },
+      finish(s, m, text) { events.push(['finish', s, m, text]); }, cancel() { events.push('cancel-stream'); }, dispose() {} };
+    const vm = new ProfileShareViewModel(analysis, stream, active => events.push(['active', active]));
+    const input = () => ({ localProfile: 'local', remoteProfile: 'remote', config: {} });
+    const first = vm.run('one', 'm1', input);
+    pending[0].delta('partial');
+    vm.cancel();
+    const second = vm.run('two', 'm2', input);
+    pending[0].delta('late'); pending[0].resolve('old');
+    assert.equal((await first).status, 'cancelled');
+    pending[1].delta('new'); pending[1].resolve('fallback');
+    assert.equal((await second).status, 'completed');
+    assert.deepEqual(events.filter(value => Array.isArray(value) && value[0] === 'finish'), [['finish', 'two', 'm2', 'new']]);
+    assert.equal(events.some(value => Array.isArray(value) && value.includes('late')), false);
+  }],
+  ['SHARE-VM-02 failure retains streamed content and clears active state', async () => {
+    let active = [], finished = [];
+    const analysis = { cancel() {}, async analyze(_local, _remote, _config, delta) { delta('partial'); throw new Error('offline'); } };
+    const stream = { begin() {}, schedule() {}, finish(s, m, text) { finished.push({ s, m, text }); }, cancel() {}, dispose() {} };
+    const vm = new ProfileShareViewModel(analysis, stream, value => active.push(value));
+    const result = await vm.run('one', 'message', () => ({ localProfile: '', remoteProfile: '', config: {} }));
+    assert.equal(result.status, 'failed');
+    assert.equal(result.error, 'offline');
+    assert.deepEqual(active, [true, false]);
+    assert.equal(finished[0].text, 'partial\n\n[错误] 同频报告生成失败：offline');
+  }],
+  ['SHARE-VM-03 overlapping and reentrant runs cannot displace the active run', async () => {
+    let pending = [], second, starts = 0;
+    const analysis = { cancel() {}, analyze() { starts++; return new Promise(resolve => pending.push(resolve)); } };
+    const stream = { begin() {}, schedule() {}, finish() {}, cancel() {}, dispose() {} };
+    const input = () => ({ localProfile: '', remoteProfile: '', config: {} });
+    let vm;
+    vm = new ProfileShareViewModel(analysis, stream, active => {
+      if (!active && second === undefined) second = vm.run('two', 'm2', input);
+    });
+    const first = vm.run('one', 'm1', input);
+    assert.equal((await vm.run('overlap', 'm0', input)).status, 'cancelled');
+    assert.equal(starts, 1);
+    pending[0]('first');
+    assert.equal((await first).status, 'completed');
+    assert.equal(starts, 2);
+    assert.equal((await vm.run('third', 'm3', input)).status, 'cancelled');
+    pending[1]('second');
+    assert.equal((await second).status, 'completed');
+  }],
+  ['SYNC-CALENDAR-05 readiness preserves cache on errors or invalidation and records confirmed denial', async () => {
+    let active = true, release;
+    globalThis.__calendarReadinessTest = { settings: { enabled: true }, saved: [],
+      check: async () => { throw new Error('provider unavailable'); } };
+    const run = () => TestCalendarReadiness.canAutoRefresh({ filesDir: '/data' }, () => active);
+    assert.equal(await run(), false);
+    assert.equal(globalThis.__calendarReadinessTest.saved.length, 0);
+    globalThis.__calendarReadinessTest.check = () => new Promise(resolve => { release = resolve; });
+    const pending = run();
+    active = false; release(0);
+    assert.equal(await pending, false);
+    assert.equal(globalThis.__calendarReadinessTest.saved.length, 0);
+    active = true;
+    globalThis.__calendarReadinessTest.check = async () => 0;
+    assert.equal(await run(), false);
+    assert.equal(globalThis.__calendarReadinessTest.saved.length, 1);
+    assert.equal(globalThis.__calendarReadinessTest.saved[0].available, false);
+  }],
+  ['SYNC-CALENDAR-06 shared readiness query respects each caller lifetime', async () => {
+    let release, calls = 0, firstActive = true;
+    globalThis.__readinessSharedTest = { saved: [], check: () => { calls++; return new Promise(resolve => { release = resolve; }); } };
+    const first = TestSharedReadiness.canAutoRefresh({ filesDir: '/data', applicationInfo: { accessTokenId: 1 } }, () => firstActive);
+    const second = TestSharedReadiness.canAutoRefresh({ filesDir: '/data', applicationInfo: { accessTokenId: 1 } }, () => true);
+    firstActive = false; release(0);
+    assert.deepEqual(await Promise.all([first, second]), [false, false]);
+    assert.equal(calls, 1);
+    assert.equal(globalThis.__readinessSharedTest.saved.length, 1);
+  }],
+  ['SYNC-CALENDAR-01 cancellation after provider query preserves prior snapshot', async () => {
+    let active = true, release;
+    globalThis.__calendarReadTest = { saves: 0, query: () => new Promise(resolve => { release = resolve; }) };
+    const pending = TestCalendarRead.read({ filesDir: '/data', applicationInfo: { accessTokenId: 1 } }, {}, undefined, () => active);
+    await Promise.resolve();
+    active = false;
+    release([]);
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(globalThis.__calendarReadTest.saves, 0);
+  }],
+  ['SYNC-CALENDAR-07 progress cancellation prevents calendar provider queries', async () => {
+    let active = true, queries = 0;
+    globalThis.__calendarReadTest = { saves: 0, query: () => { queries++; return Promise.resolve([]); } };
+    await assert.rejects(TestCalendarRead.read({ filesDir: '/data', applicationInfo: { accessTokenId: 1 } }, {},
+      () => { active = false; }, () => active), /cancelled/);
+    assert.equal(queries, 0);
+    assert.equal(globalThis.__calendarReadTest.saves, 0);
+    active = true;
+    const calendar = { getEvents: () => { queries++; return Promise.resolve([]); } };
+    await assert.rejects(TestCalendarRecheck.recheckMissing(calendar, { id: 'one' }, {}, {}, {}, [1],
+      { missingDefinitions: 0 }, {}, () => { active = false; }, 0, 1, () => active), /cancelled/);
+    assert.equal(queries, 0);
+  }],
+  ['SYNC-CALENDAR-04 permission check uses tracked deadline and rejects stale permission results', async () => {
+    let active = true, release, queries = 0, phases = [];
+    globalThis.__calendarReadTest = { saves: 0, permission: () => new Promise(resolve => { release = resolve; }),
+      query: () => { queries++; return Promise.resolve([]); } };
+    const scope = {};
+    globalThis.__calendarReadTest.onDeadline = (actualScope, phase) => { assert.equal(actualScope, scope); phases.push(phase); };
+    const pending = TestCalendarRead.read({ filesDir: '/data', applicationInfo: { accessTokenId: 1 } }, scope, undefined, () => active);
+    active = false;
+    release(1);
+    await assert.rejects(pending, /cancelled/);
+    assert.deepEqual(phases, ['permission']);
+    assert.equal(queries, 0);
+    assert.equal(globalThis.__calendarReadTest.saves, 0);
+  }],
+  ['SYNC-CALENDAR-02 timed-out provider keeps the operation busy until it settles', async () => {
+    let release, settled = false;
+    globalThis.__calendarDrainTest = { provider: new Promise(resolve => { release = resolve; }) };
+    const pending = TestCalendarRefresh.refresh({});
+    pending.catch(() => { settled = true; });
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(settled, false);
+    await assert.rejects(TestCalendarRefresh.refresh({}), /日历正在同步/);
+    release();
+    await assert.rejects(pending, /timeout/);
+    assert.equal(TestCalendarRefresh.running, null);
+  }],
+  ['SYNC-CALENDAR-03 timeout reports pending provider without leaking data', async () => {
+    let release, alerts = [];
+    globalThis.__calendarTimeoutTest = {};
+    const provider = new Promise(resolve => { release = resolve; });
+    const scope = new TestCalendarScope('calendar-1', { resourceLeak(id, trace, count, report) {
+      alerts.push({ id, trace, count, report });
+    } });
+    const pending = testCalendarDeadline(scope, provider, 'private calendar', 999);
+    globalThis.__calendarTimeoutTest.timer();
+    await assert.rejects(pending, /超时/);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].id, 'calendar-1');
+    assert.equal(alerts[0].count, 1);
+    assert.equal(alerts[0].report.failureDetails[0].kind, 'provider');
+    assert.doesNotMatch(JSON.stringify(alerts), /private calendar|999/);
+    release();
+    await scope.drain();
+    scope.reportTimeout();
+    assert.equal(alerts.length, 1);
+  }],
+  ['SYNC-CONSOLIDATION-01 invalidated model result cannot write group state or markdown', async () => {
+    let active = true, release, writes = 0;
+    const service = new ConsolidationTest({ paths: { outputStatePath: () => '/state', outputMarkdownPath: () => '/markdown' },
+      storage: { writeJsonAtomic() { writes++; }, writeTextAtomic() { writes++; } },
+      modelClient: { splitEntriesIntoFacts: () => new Promise(resolve => { release = resolve; }) } });
+    const pending = service.consolidateGroup({ month: '2026-01', fileName: 'a', entries: [{ source_ref: '1' }] },
+      {}, 5, undefined, 12, 55, () => active);
+    active = false;
+    release({ '1': [] });
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(writes, 0);
+  }],
+  ['SYNC-CHAT-01 cancelled model result cannot commit receipts or acknowledge changes', async () => {
+    let active = true, release, writes = 0;
+    globalThis.__chatSyncTest = { ready: 0, acknowledged: 0, exports: 0 };
+    const sync = new TestChatMemorySync({ filesDir: '/data', dailyLogRoot: '/logs' },
+      { writeJsonAtomic() { writes++; } }, { extractChatMemory: () => new Promise(resolve => { release = resolve; }) });
+    const pending = sync.sync({}, undefined, 0, false, () => active);
+    active = false;
+    release([{ source_ref: 'one', facts: [] }]);
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(writes, 0);
+    assert.equal(globalThis.__chatSyncTest.ready, 0);
+    assert.equal(globalThis.__chatSyncTest.acknowledged, 0);
+  }],
+  ['SYNC-PUBLISH-01 invalidated grouping and recommendation results do not persist', async () => {
+    let active = true, releaseGroup, releaseRecommendation, writes = 0;
+    const paths = { ensureBaseDirs() {}, collectionGroupsPath: () => '/groups', homeRecommendationsPath: () => '/home' };
+    const storage = { writeJsonAtomic() { writes++; } };
+    globalThis.__groupingTest = { build: () => new Promise(resolve => { releaseGroup = resolve; }) };
+    const grouping = new GroupingTest({ paths, storage, indexService: { query: () => ({ events: ['event'] }) } });
+    const groupPending = grouping.buildAll({}, undefined, false, () => active);
+    active = false;
+    releaseGroup([]);
+    await assert.rejects(groupPending, /cancelled/);
+    assert.equal(writes, 0);
+    active = true;
+    globalThis.__recommendationsTest = { build: () => new Promise(resolve => { releaseRecommendation = resolve; }) };
+    const recommendations = new RecommendationsTest({ paths, storage });
+    const recommendationPending = recommendations.build({}, undefined, false, () => active);
+    active = false;
+    releaseRecommendation([]);
+    await assert.rejects(recommendationPending, /cancelled/);
+    assert.equal(writes, 0);
+  }],
+  ['SYNC-INDEX-01 invalidation before publication discards prepared index batch', async () => {
+    let active = true, release;
+    globalThis.__indexBuildTest = { commits: 0, build: () => new Promise(resolve => { release = resolve; }) };
+    const index = new TestIndexBuild({ indexesRoot: '/indexes' }, {}, {});
+    const pending = index.build({}, undefined, undefined, () => active);
+    active = false;
+    release({});
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(globalThis.__indexBuildTest.commits, 0);
+    assert.equal(index.syncEvents, null);
+  }],
+  ['SYNC-MODEL-01 cancellation aborts only its request group and prevents late callbacks and retries', async () => {
+    globalThis.__pipelineLogTest = { logs: [] };
+    let rejectRequest, callback, operationId, calls = 0, cancelled = [], finished = [];
+    const client = { chatCompletionStream(options, callbacks) { calls++; operationId = options.operationId; callback = callbacks;
+      return new Promise((_resolve, reject) => { rejectRequest = reject; }); },
+      cancelOperation(id) { cancelled.push(id); rejectRequest(new Error('request cancelled')); },
+      finishOperation(id) { finished.push(id); return true; } };
+    const pipeline = new PipelineCallTest(client);
+    pipeline.startSyncScope('sync-1');
+    const pending = pipeline.callJson({ baseUrl: 'https://example.test', apiKey: 'key' }, 'enrich.batch', 's', 'u',
+      undefined, undefined, undefined, '', () => { throw new Error('late checkpoint'); });
+    assert.equal(operationId, 'sync-1');
+    pipeline.cancelSyncScope('other');
+    assert.deepEqual(cancelled, []);
+    pipeline.cancelSyncScope('sync-1');
+    assert.throws(() => callback.onDataProgress({ contentDelta: '{}' }), /cancelled/);
+    await assert.rejects(pending, /cancelled/);
+    await assert.rejects(pipeline.callJson({ baseUrl: '', apiKey: '' }, 'split.batch', 's', 'u'), /cancelled/);
+    assert.equal(calls, 1);
+    assert.deepEqual(cancelled, ['sync-1']);
+    assert.equal(pipeline.finishSyncScope('sync-1'), true);
+    assert.deepEqual(finished, ['sync-1']);
+  }],
+  ['MODEL-STREAM-01 scripted stream isolates observers and propagates critical callback failure', async () => {
+    const script = new ScriptedModelPort([{ content: 'abcd', toolCalls: [] }], { streamChunkSize: 2 });
+    const phases = [], deltas = [];
+    const result = await script.chatCompletionStream({}, { onContentDelta() { throw new Error('observer'); },
+      onProgress(value) { phases.push(value.phase); throw new Error('observer'); },
+      onDataProgress(value) { deltas.push(value.contentDelta); } });
+    assert.equal(result.content, 'abcd');
+    assert.deepEqual(phases, ['waiting', 'receiving', 'receiving', 'completed']);
+    assert.deepEqual(deltas, ['ab', 'cd']);
+    const failing = new ScriptedModelPort([{ content: 'abcd', toolCalls: [] }], { streamChunkSize: 2 });
+    let calls = 0;
+    await assert.rejects(failing.chatCompletionStream({}, { onDataProgress() { calls++; throw new Error('checkpoint'); } }), /checkpoint/);
+    assert.equal(calls, 1);
+  }],
+  ['SYNC-STREAM-02 actual transport rejects critical callbacks for SSE and buffered responses', async () => {
+    for (const body of ['data:payload\n', 'buffered payload']) {
+      let handlers = {}, destroys = 0;
+      const request = { on(name, callback) { handlers[name] = callback; }, off() {},
+        destroy() { destroys++; }, requestInStream() { return Promise.resolve(200); } };
+      globalThis.__streamTransportTest = { request };
+      const transport = new TestCloudTransport();
+      const pending = transport.chatCompletionStream({ baseUrl: 'https://example.test', apiKey: '', messages: [],
+        logResponseContent: false }, { onProgress() { throw new Error('observer failure'); },
+        onDataProgress() { throw new Error('checkpoint failure'); } });
+      await Promise.resolve();
+      handlers.dataReceive(new TextEncoder().encode(body).buffer);
+      if (body.startsWith('buffered')) handlers.dataEnd();
+      await assert.rejects(pending, /checkpoint failure/);
+      assert.ok(destroys >= 1);
+    }
+  }],
+  ['SYNC-STREAM-03 ordinary observer failure does not fail buffered transport', async () => {
+    const handlers = {};
+    const request = { on(name, callback) { handlers[name] = callback; }, off() {}, destroy() {},
+      requestInStream() { return Promise.resolve(200); } };
+    globalThis.__streamTransportTest = { request };
+    const pending = new TestCloudTransport().chatCompletionStream({ baseUrl: 'https://example.test', apiKey: '',
+      messages: [], logResponseContent: false }, { onProgress() { throw new Error('observer failure'); } });
+    await Promise.resolve();
+    handlers.dataReceive(new TextEncoder().encode('buffered payload').buffer);
+    handlers.dataEnd();
+    assert.equal((await pending).content, 'buffered payload');
+  }],
+  ['SYNC-STREAM-01 checkpoint failure interrupts model stream without retries', async () => {
+    globalThis.__pipelineLogTest = { logs: [] };
+    let calls = 0;
+    const pipeline = new PipelineCallTest({ async chatCompletionStream(_options, callbacks) {
+      calls++;
+      callbacks.onDataProgress({ contentDelta: '{"event_id":"1"}' });
+      return { content: '{}', finishReason: 'stop' };
+    } });
+    await assert.rejects(pipeline.callJson({ baseUrl: 'https://example.test', apiKey: 'key' },
+      'enrich.batch', 's', 'u', undefined, undefined, undefined, '', () => {
+        throw new Error('保存事件检查点失败：private detail');
+      }), error => error.message === '保存事件检查点失败');
+    assert.equal(calls, 1);
+    assert.doesNotMatch(globalThis.__pipelineLogTest.logs.join('\n'), /private detail/);
+  }],
+  ['SYNC-STAGE-02 setup and cleanup failures close each initialized scope and preserve the lock on leak', async () => {
+    let closed = [], failStart = true, failClose = false, recorded = 0, alerts = [];
+    const facade = new SourceRefreshTest({ paths: { indexesRoot: '/index' },
+      storage: { beginReadSession() {}, endReadSession() { closed.push('storage'); return 0; } },
+      indexService: { beginSyncRead() { if (failStart) throw new Error('start failed'); },
+        endSyncRead() { closed.push('index'); if (failClose) throw new Error('close failed'); },
+        selectedSourcesNeedRefresh: () => false },
+      modelClient: { resetSyncMetrics() {}, reportSyncMetrics() {}, startSyncScope() {}, finishSyncScope() { return true; } }, recordSuccessfulMemoryCheck() { recorded++; },
+      resourceAlerts: { resourceLeak(id, trace, count, report) { alerts.push({ id, trace, count, report }); } } });
+    await assert.rejects(facade.refreshSourceMemory({}, false, true), /start failed/);
+    assert.deepEqual(closed, ['index', 'storage']);
+    assert.equal(facade.syncRunning, false);
+    closed = []; failStart = false; failClose = true;
+    await assert.rejects(facade.refreshSourceMemory({}, false, true), /资源清理失败/);
+    assert.deepEqual(closed, ['index', 'storage']);
+    assert.equal(facade.syncRunning, true);
+    assert.equal(recorded, 0);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].id, alerts[0].trace);
+    assert.equal(alerts[0].count, 1);
+    assert.equal(alerts[0].report.failures, 1);
+    assert.doesNotMatch(JSON.stringify(alerts), /close failed/);
+    await assert.rejects(facade.refreshSourceMemory({}, false, true), /正在同步/);
+  }],
+  ['SYNC-MODEL-02 undrained request group retains sync lock and reports network resource', async () => {
+    let closed = 0, saved = 0, alert;
+    const facade = new SourceRefreshTest({ paths: { indexesRoot: '/index' },
+      storage: { beginReadSession() {}, endReadSession() { closed++; return 0; } },
+      indexService: { beginSyncRead() {}, endSyncRead() { closed++; }, selectedSourcesNeedRefresh: () => false },
+      modelClient: { resetSyncMetrics() {}, reportSyncMetrics() {}, startSyncScope() {}, finishSyncScope() { return false; } },
+      recordSuccessfulMemoryCheck() { saved++; },
+      resourceAlerts: { resourceLeak(_id, _trace, _count, report) { alert = report; } } });
+    await assert.rejects(facade.refreshSourceMemory({}, false, true), /资源清理失败/);
+    assert.equal(closed, 2);
+    assert.equal(saved, 0);
+    assert.equal(facade.syncRunning, true);
+    assert.equal(alert.failureDetails[0].kind, 'network');
+  }],
+  ['SYNC-STAGE-01 invalidation after index work prevents success record and releases lock', async () => {
+    let active = true, release, saved = 0, closed = 0;
+    const facade = new SourceRefreshTest({ paths: { indexesRoot: '/index' },
+      storage: { beginReadSession() {}, endReadSession() { closed++; } },
+      indexService: { beginSyncRead() {}, endSyncRead() { closed++; }, selectedSourcesNeedRefresh: () => true,
+        build: () => new Promise(resolve => { release = resolve; }) },
+      modelClient: { resetSyncMetrics() {}, reportSyncMetrics() {}, startSyncScope() {}, finishSyncScope() { return true; } }, recordSuccessfulMemoryCheck() { saved++; } });
+    const pending = facade.refreshSourceMemory({}, false, true, () => {}, () => active);
+    assert.equal(facade.syncRunning, true);
+    active = false;
+    release();
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(saved, 0);
+    assert.equal(closed, 2);
+    assert.equal(facade.syncRunning, false);
+  }],
+  ['SYNC-MANUAL-01 orchestrates login, no-data, refresh and invalidation', async () => {
+    let active = true, login = false, hasData = false, recorded = 0, refreshes = 0, sourceError = '';
+    const sources = { run: async () => ({ calendarEnabled: true, mailEnabled: false,
+      calendarError: sourceError, mailError: '' }) };
+    const memory = { hasDataToSync: () => hasData, recordSuccessfulMemoryCheck: () => { recorded++; },
+      run: async () => { refreshes++; return { message: 'done' }; } };
+    const useCase = new ManualMemorySyncUseCase(sources, memory, { sourceError: (calendar, mail) => calendar || mail });
+    const callbacks = { canContinue: () => active, config: () => ({}), onStage: () => {}, onMessage: () => {},
+      onProgress: () => {}, onSourcesRead: () => {}, ensureLogin: () => login };
+    const run = (fullCheck = false) => useCase.run('/data', true, false, fullCheck, callbacks);
+    assert.equal((await run()).status, 'login_required');
+    login = true;
+    sourceError = 'calendar failure';
+    assert.equal((await run()).status, 'no_data');
+    assert.equal(recorded, 0);
+    sourceError = '';
+    assert.equal((await run()).status, 'no_data');
+    assert.equal(recorded, 1);
+    assert.equal((await run(true)).status, 'refreshed');
+    assert.equal(refreshes, 1);
+    callbacks.onSourcesRead = () => { active = false; };
+    await assert.rejects(run(true), /cancelled/);
+    assert.equal(refreshes, 1);
+  }],
+  ['SYNC-MANUAL-02 metrics follow each operation and cannot alter its outcome', async () => {
+    let active = true, metricsEvents = [];
+    const sources = { async run(_dir, _config, _read, _collection, onStage) {
+      onStage('calendar'); return { calendarEnabled: true, mailEnabled: false, calendarError: '', mailError: '' };
+    } };
+    const memory = { hasDataToSync: () => true, recordSuccessfulMemoryCheck() {}, async run() { return { message: 'ok' }; } };
+    const factory = { create: () => ({ mark(stage) { metricsEvents.push(stage); }, finish(success) { metricsEvents.push(success); } }) };
+    const useCase = new ManualMemorySyncUseCase(sources, memory, { sourceError: () => '' }, factory);
+    const callbacks = { canContinue: () => active, config: () => ({}), onStage() {}, onMessage() {}, onProgress() {},
+      onSourcesRead() {}, ensureLogin: () => true };
+    assert.equal((await useCase.run('/data', true, false, false, callbacks)).status, 'refreshed');
+    assert.deepEqual(metricsEvents, ['calendar', '个人记忆', true]);
+    metricsEvents = [];
+    callbacks.onSourcesRead = () => { active = false; };
+    await assert.rejects(useCase.run('/data', true, false, false, callbacks), /cancelled/);
+    assert.deepEqual(metricsEvents, ['calendar', false]);
+    active = true; callbacks.onSourcesRead = () => {};
+    const broken = new ManualMemorySyncUseCase(sources, memory, { sourceError: () => '' },
+      { create: () => ({ mark() { throw new Error('metrics'); }, finish() { throw new Error('metrics'); } }) });
+    assert.equal((await broken.run('/data', true, false, false, callbacks)).status, 'refreshed');
+  }],
+  ['SEC-PIPELINE-01 malformed model output and validation errors stay out of diagnostics', async () => {
+    const secret = 'sensitive-test-value';
+    globalThis.__pipelineLogTest = { logs: [] };
+    let requests = 0;
+    const pipeline = new PipelineCallTest({ async chatCompletionStream(options) {
+      requests++;
+      assert.equal(options.logResponseContent, false);
+      return { content: JSON.stringify({ value: secret }), finishReason: 'stop' };
+    } });
+    await assert.rejects(pipeline.callJson({ baseUrl: 'https://example.test/' + secret, apiKey: secret },
+      'split.batch', 'system', 'user', () => { throw new Error(secret); }), error => {
+      assert.doesNotMatch(error.message, new RegExp(secret));
+      return true;
+    });
+    assert.equal(requests, 3);
+    assert.doesNotMatch(globalThis.__pipelineLogTest.logs.join('\n'), new RegExp(secret));
+  }],
+  ['SEC-PIPELINE-02 transport errors are sanitized while status and timeout remain actionable', async () => {
+    globalThis.__pipelineLogTest = { logs: [] };
+    let failure = 'transport sensitive-test-value';
+    const pipeline = new PipelineCallTest({ async chatCompletionStream() { throw new Error(failure); } });
+    const run = () => pipeline.callJson({ baseUrl: 'https://example.test', apiKey: 'key' }, 'split.batch', 's', 'u');
+    await assert.rejects(run(), error => !error.message.includes('sensitive-test-value'));
+    failure = 'Cloud HTTP 429';
+    await assert.rejects(run(), /Cloud HTTP 429/);
+    failure = 'network timed out sensitive-test-value';
+    await assert.rejects(run(), error => /超时/.test(error.message) && !error.message.includes('sensitive-test-value'));
+    assert.doesNotMatch(globalThis.__pipelineLogTest.logs.join('\n'), /sensitive-test-value/);
+  }],
+  ['SYNC-MEMORY-01 records outcomes and suppresses invalidated progress and results', async () => {
+    let active = true, release, progress, calls = [];
+    const scheduler = { markAttempted: () => calls.push('attempted'), markSynced: () => calls.push('synced'),
+      markFailed: () => calls.push('failed') };
+    const data = { refresh: (_config, callback) => { progress = callback; return new Promise((resolve, reject) => { release = { resolve, reject }; }); } };
+    const useCase = new MemoryRefreshUseCase(data, { startupScheduler: () => scheduler });
+    const run = () => useCase.run('/data', {}, false, () => calls.push('progress'), () => active);
+    let success = run();
+    progress({});
+    release.resolve({ message: 'done' });
+    assert.equal((await success).message, 'done');
+    assert.deepEqual(calls, ['attempted', 'progress', 'synced']);
+    calls = [];
+    let failed = run();
+    release.reject(new Error('failure'));
+    await assert.rejects(failed, /failure/);
+    assert.deepEqual(calls, ['attempted', 'failed']);
+    calls = [];
+    let cancelled = run();
+    active = false;
+    progress({});
+    release.resolve({ message: 'late' });
+    await assert.rejects(cancelled, /cancelled/);
+    assert.deepEqual(calls, ['attempted']);
+  }],
+  ['SYNC-SOURCE-08 cached calendar errors survive skipped reads and cancelled work cannot record success', async () => {
+    let cachedError = 'calendar unavailable', recorded = 0, active = true, release;
+    const sources = {
+      sourceConfiguration: () => ({ calendarEnabled: true, mailEnabled: false, calendarError: cachedError }),
+      executeConfiguredSources: async () => ({ calendarError: '', mailError: '' }),
+      recordCachedCalendarSync: () => { recorded++; }
+    };
+    const useCase = new ConfiguredSourceSyncUseCase(sources);
+    const run = () => useCase.run('/data', {}, false, false, () => {}, () => {}, () => {}, () => active);
+    assert.equal((await run()).calendarError, 'calendar unavailable');
+    assert.equal(recorded, 0);
+    cachedError = '';
+    assert.equal((await run()).calendarError, '');
+    assert.equal(recorded, 1);
+    sources.executeConfiguredSources = () => new Promise(resolve => { release = resolve; });
+    const pending = run();
+    active = false;
+    release({ calendarError: '', mailError: '' });
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(recorded, 1);
+  }],
+  ['AVATAR-FOREGROUND-01 serializes work, retries failure and ignores stale or disposed results', async () => {
+    let resolveWork, rejectWork, calls = 0, results = 0, errors = 0, current = true;
+    const data = { isReady: () => true, versions: () => ['version'], ensureForeground: () => {
+      calls++; return new Promise((resolve, reject) => { resolveWork = resolve; rejectWork = reject; });
+    } };
+    const vm = new AvatarForegroundViewModel(data);
+    const run = () => vm.ensure('v1', '', '', () => current, () => { results++; }, () => { errors++; });
+    let first = run();
+    await run();
+    assert.equal(calls, 1);
+    rejectWork(new Error('failed'));
+    await first;
+    assert.equal(errors, 1);
+    let retry = run();
+    current = false;
+    resolveWork({ avatarVersionId: 'v1', avatarForegroundUri: 'full', avatarMessageForegroundUri: 'message' });
+    await retry;
+    assert.equal(results, 0);
+    current = true;
+    let disposed = run();
+    vm.dispose();
+    resolveWork({ avatarVersionId: 'v1', avatarForegroundUri: 'full', avatarMessageForegroundUri: 'message' });
+    await disposed;
+    await run();
+    assert.equal(calls, 3);
+    assert.equal(results, 0);
+  }],
+  ['AVATAR-FOREGROUND-04 cleanup waits for disposed foreground work', async () => {
+    let finish, published = 0;
+    const vm = new AvatarForegroundViewModel({ isReady: () => true, versions: () => [],
+      ensureForeground: () => new Promise(resolve => { finish = resolve; }) });
+    const work = vm.ensure('v1', '', '', () => true, () => { published++; }, () => {});
+    vm.dispose();
+    let settled = false;
+    const cleanup = vm.settleCleanup().then(value => { settled = true; return value; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    finish({ avatarVersionId: 'v1', avatarForegroundUri: 'full', avatarMessageForegroundUri: 'message' });
+    await work;
+    assert.equal(await cleanup, true);
+    assert.equal(published, 0);
+  }],
+  ['AVATAR-FOREGROUND-02 complete foreground publishes once for the same version', async () => {
+    let calls = 0, published;
+    const avatar = { avatarVersionId: 'v1', avatarForegroundUri: 'full', avatarMessageForegroundUri: 'message' };
+    const vm = new AvatarForegroundViewModel({ isReady: () => true, ensureForeground: async () => { calls++; return avatar; },
+      versions: () => ['v1'] });
+    const run = () => vm.ensure('v1', '', '', () => true, (result, versions) => { published = [result, versions]; },
+      () => { throw new Error('unexpected failure'); });
+    await run();
+    await run();
+    assert.equal(calls, 1);
+    assert.deepEqual(published, [avatar, ['v1']]);
+  }],
+  ['AVATAR-FOREGROUND-03 processes the latest version after in-flight work', async () => {
+    let current = 'v1', calls = 0, resolveWork;
+    const published = [];
+    const vm = new AvatarForegroundViewModel({ isReady: () => true, versions: () => [],
+      ensureForeground: () => { calls++; return new Promise(resolve => { resolveWork = resolve; }); } });
+    const run = version => vm.ensure(version, '', '', () => current === version,
+      avatar => published.push(avatar.avatarVersionId), () => {});
+    const first = run('v1');
+    current = 'v2';
+    await run('v2');
+    current = 'v3';
+    await run('v3');
+    resolveWork({ avatarVersionId: 'v1', avatarForegroundUri: 'full', avatarMessageForegroundUri: 'message' });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(calls, 2);
+    resolveWork({ avatarVersionId: 'v3', avatarForegroundUri: 'full', avatarMessageForegroundUri: 'message' });
+    await first;
+    assert.deepEqual(published, ['v3']);
+  }],
+  ['CHAT-PROMPT-01 reads current context and tolerates indexed profile failure', async () => {
+    let profile = '  indexed profile  ';
+    let routing = 'routing A';
+    let reported = 0;
+    const prompt = new ChatSystemPromptUseCase({
+      userProfileBlock: () => 'user profile',
+      indexedProfileMarkdown: () => { if (profile === null) throw new Error('read failed'); return profile; },
+      routingBlock: () => routing,
+      reportProfileReadFailure: () => { reported++; }
+    });
+    const first = prompt.systemMessage();
+    assert.equal(first.role, 'system');
+    assert.match(first.content, /<user_profile>\nindexed profile\n<\/user_profile>/);
+    assert.match(first.content, /user profile/);
+    assert.match(first.content, /routing A/);
+    profile = null;
+    routing = 'routing B';
+    const second = prompt.systemMessage();
+    assert.equal(reported, 1);
+    assert.doesNotMatch(second.content, /<user_profile>/);
+    assert.match(second.content, /routing B/);
+  }],
+  ['REPLAY-02 snapshots isolate tool schemas and mismatches do not consume exchanges', async () => {
+    const recorder = new TestRunRecorder(), scope = { runId: 'isolation' };
+    const request = { model: 'm', maxTokens: 10, temperature: 0, messages: [{ role: 'user', content: 'q' }],
+      tools: [{ name: 'lookup', description: 'lookup', parameters: { properties: { city: { type: 'string' } } } }] };
+    await recorder.record({ sequence: 1, request, response: { content: 'answer', finishReason: 'stop', toolCalls: [] } }, scope);
+    request.tools[0].parameters.properties.city.type = 'number';
+    const snapshot = recorder.getExchanges(scope.runId);
+    assert.equal(snapshot[0].request.tools[0].parameters.properties.city.type, 'string');
+    const replay = new TestReplayModelPort(snapshot);
+    snapshot[0].response.content = 'changed';
+    snapshot[0].request.tools[0].parameters.properties.city.type = 'boolean';
+    await assert.rejects(replay.complete(request), /request mismatch/);
+    request.tools[0].parameters.properties.city.type = 'string';
+    const deltas = [];
+    const result = await replay.stream(request, { onContentDelta: value => deltas.push(value) });
+    assert.equal(result.content, 'answer');
+    assert.deepEqual(deltas, ['answer']);
+    await assert.rejects(replay.complete(request), /exhausted/);
+  }],
+  ['REPLAY-01 recorded agent loop reproduces tool sequence and rejects changed inputs', async () => {
+    const recorder = new TestRunRecorder(), recordedEvents = [], replayEvents = [];
+    const scope = { agentId: 'main', runId: 'fixed-run' };
+    const pluginHost = { async beforeToolCall(call) { return call; }, async afterToolCall(_call, result) { return result; } };
+    const tool = { definition: { name: 'lookup', description: 'lookup', parameters: {} },
+      async execute(_id, args) { return { content: 'result:' + args, success: true, terminal: false }; } };
+    const spec = { model: 'fixed', maxTokens: 10, temperature: 0, maxIterations: 3, stream: false, tools: [tool] };
+    const messages = [{ role: 'user', content: 'question', imageDataUrls: ['image-a'] }];
+    const replies = [{ content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'call-1', name: 'lookup', argumentsText: '{}' }] },
+      { content: 'answer', finishReason: 'stop', toolCalls: [] }];
+    const model = { async complete() { return replies.shift(); }, cancel() {} };
+    const run = async (port, events, record) => new AgentLoop({ model: port, pluginHost, emit: event => events.push(event), recorder: record })
+      .run(messages, spec, { scope }, new LoopCancellationToken(), {});
+    const original = await run(model, recordedEvents, recorder);
+    const exchanges = recorder.getExchanges(scope.runId);
+    assert.equal(exchanges[1].request.messages[1].toolCalls[0].id, 'call-1');
+    assert.equal(exchanges[1].request.messages[2].toolCallId, 'call-1');
+    const replay = await run(TestReplayModelPort.fromSnapshot({ schemaVersion: 1, exchanges }), replayEvents);
+    assert.deepEqual(replay, original);
+    assert.deepEqual(replayEvents.map(event => [event.kind, event.toolName, event.argumentsText, event.content]),
+      recordedEvents.map(event => [event.kind, event.toolName, event.argumentsText, event.content]));
+    const changed = { ...exchanges[0].request, messages: [{ role: 'user', content: 'question', imageDataUrls: ['image-b'] }] };
+    await assert.rejects(new TestReplayModelPort(exchanges).complete(changed), /request mismatch/);
+    const changedTool = structuredClone(exchanges[1].request);
+    changedTool.messages[2].toolCallId = 'different';
+    await assert.rejects(new TestReplayModelPort([exchanges[1]]).complete(changedTool), /request mismatch/);
+  }],
+  ['PAGE-RESOURCES-02 waits independently for chat and sync and reports incomplete cleanup', async () => {
+    let release, chatStarted = false, syncStarted = false;
+    const reports = [];
+    const resources = new PageResourceCoordinator({
+      settleChat() { chatStarted = true; return new Promise(resolve => { release = resolve; }); },
+      async settleSync() { syncStarted = true; return false; }, async settleAvatar() { return true; }, async settleVoice() { return true; },
+      async settleShare() { return true; }, async settleHome() { return true; }, async settleRecommendation() { return true; },
+      async settleAgent() { return true; },
+      report(phase, name, error) { reports.push([phase, name, error.message]); }
+    });
+    let done = false;
+    const pending = resources.settleKnown().then(result => { done = true; return result; });
+    await Promise.resolve();
+    assert.equal(chatStarted && syncStarted, true);
+    assert.equal(done, false);
+    release(true);
+    assert.equal(await pending, false);
+    assert.deepEqual(reports, [['settle', 'sync', 'resource_cleanup_incomplete']]);
+  }],
+  ['PAGE-RESOURCES-03 lifecycle cleanup is tracked and subsequent cleanup is serialized', async () => {
+    let release, active = 0, maxActive = 0, calls = 0;
+    const actions = new Proxy({ report() {}, settleChat() {
+      calls++; active++; maxActive = Math.max(maxActive, active);
+      if (calls === 1) return new Promise(resolve => { release = () => { active--; resolve(true); }; });
+      active--; return Promise.resolve(true);
+    }, async settleSync() { return true; }, async settleAvatar() { return true; }, async settleVoice() { return true; },
+      async settleShare() { return true; }, async settleHome() { return true; }, async settleRecommendation() { return true; },
+      async settleAgent() { return true; } }, { get(target, key) { return key in target ? target[key] : () => {}; } });
+    const resources = new PageResourceCoordinator(actions);
+    resources.hide();
+    resources.dispose();
+    let done = false;
+    const pending = resources.settleKnown().then(value => { done = true; return value; });
+    await Promise.resolve();
+    assert.equal(done, false);
+    assert.equal(calls, 1);
+    release();
+    assert.equal(await pending, true);
+    assert.equal(maxActive, 1);
+    assert.ok(calls >= 2);
+  }],
+  ['PAGE-RESOURCES-04 incomplete cleanup remains visible until a successful retry', async () => {
+    let clean = false;
+    const actions = new Proxy({ report() {}, async settleChat() { return clean; },
+      async settleSync() { return true; }, async settleAvatar() { return true; }, async settleVoice() { return true; },
+      async settleShare() { return true; }, async settleHome() { return true; }, async settleRecommendation() { return true; },
+      async settleAgent() { return true; } }, { get(target, key) { return key in target ? target[key] : () => {}; } });
+    const resources = new PageResourceCoordinator(actions);
+    resources.hide();
+    assert.equal(await resources.waitForPendingCleanup(), false);
+    await Promise.resolve();
+    assert.equal(await resources.waitForPendingCleanup(), false);
+    clean = true;
+    assert.equal(await resources.settleKnown(), true);
+    assert.equal(await resources.waitForPendingCleanup(), true);
+  }],
+  ['PAGE-RESOURCES-01 hide and dispose continue after individual cleanup failures', async () => {
+    const calls = [], errors = [];
+    const actions = new Proxy({ report(phase, name) { errors.push([phase, name]); },
+      async settleChat() { return true; }, async settleSync() { return true; }, async settleAvatar() { return true; },
+      async settleVoice() { return true; }, async settleShare() { return true; }, async settleHome() { return true; },
+      async settleRecommendation() { return true; }, async settleAgent() { return true; } }, {
+      get(target, key) { return key in target ? target[key] : () => { calls.push(key); if (key === 'mail') throw new Error('failed'); }; }
+    });
+    const resources = new PageResourceCoordinator(actions);
+    resources.hide();
+    assert.deepEqual(calls.slice(0, 4), ['shareHide', 'recommendationHide', 'readiness', 'syncInvalidate']);
+    assert.equal(calls.at(-1), 'homeTimer');
+    assert.deepEqual(errors, [['hide', 'mail']]);
+    calls.length = 0;
+    resources.dispose();
+    assert.equal(calls[0], 'shareDispose');
+    assert.equal(calls.at(-1), 'agentDispose');
+    assert.deepEqual(errors.at(-1), ['dispose', 'mail']);
+  }],
+  ['PAGE-LIFECYCLE-02 invalidates foreground and instance generations', async () => {
+    const vm = new MainPageLifecycleViewModel();
+    vm.appear();
+    assert.equal(vm.show(), true);
+    const instance = vm.instance, generation = vm.generation;
+    vm.hide();
+    assert.equal(vm.visible, false);
+    assert.equal(vm.generation, generation + 1);
+    assert.equal(vm.show(), true);
+    assert.equal(vm.dispose(), true);
+    assert.equal(vm.instance, instance + 1);
+    assert.equal(vm.dispose(), false);
+    assert.equal(vm.show(), false);
+    vm.appear();
+    assert.equal(vm.disposed, false);
+    assert.equal(vm.show(), true);
+  }],
+  ['HOME-CACHE-01 adapter saves bounded concerns and rejects stale or malformed snapshots', async () => {
+    let stored = null;
+    const storage = { join: (...parts) => parts.join('/'), dirname: () => '/files/home-comfort', ensureDir() {},
+      writeJsonAtomic(_path, value) { stored = structuredClone(value); }, readJson() { return structuredClone(stored); } };
+    const store = new HomeComfortConcernStore('/files', storage);
+    const concern = { id: 'c', title: 'title', summary: 'summary', opening: 'hello', category: 'other',
+      evidence: [], subject: 'self' };
+    store.save('today', 'input', [concern, concern, concern, concern]);
+    assert.equal(store.load('today').concerns.length, 3);
+    assert.equal(store.load('yesterday'), null);
+    stored.concerns[0].evidence = null;
+    assert.equal(store.load('today'), null);
+  }],
+  ['SETTINGS-NAV-05 selection commands return isolated snapshots for the page', () => {
+    const vm = new MainSettingsNavigationViewModel(section => section >= 0, () => -1, 4);
+    assert.deepEqual(vm.selectSection(7), { section: 7, scrollTarget: 0 });
+    const changed = vm.setScrollTarget(3);
+    assert.deepEqual(changed, { section: 7, scrollTarget: 3 });
+    changed.section = 99;
+    assert.deepEqual(vm.viewSnapshot(), { section: 7, scrollTarget: 3 });
+  }],
+  ['SETTINGS-NAV-04 back uses the linked selection owned by the view model', () => {
+    const vm = new MainSettingsNavigationViewModel(section => section >= 0, section => section === 7 ? 1 : -1, 4);
+    vm.open(1, 0, 3);
+    vm.selectSection(7);
+    assert.deepEqual(vm.back(4), { tab: 4, section: 1, scrollTarget: 3, handled: true });
+    assert.deepEqual(vm.back(4), { tab: 0, section: -1, scrollTarget: 0, handled: true });
+  }],
+  ['SETTINGS-NAV-03 tracks linked section changes in isolated snapshots', () => {
+    const vm = new MainSettingsNavigationViewModel(section => section >= 0, () => 1, 4);
+    assert.deepEqual(vm.viewSnapshot(), { section: -1, scrollTarget: 0 });
+    vm.open(1, 0, 3);
+    vm.selectSection(7);
+    const snapshot = vm.viewSnapshot();
+    assert.deepEqual(snapshot, { section: 7, scrollTarget: 3 });
+    snapshot.section = 99;
+    assert.equal(vm.viewSnapshot().section, 7);
+    vm.setScrollTarget(0);
+    assert.deepEqual(vm.viewSnapshot(), { section: 7, scrollTarget: 0 });
+    vm.setScrollTarget(3);
+    vm.back(4);
+    assert.deepEqual(vm.viewSnapshot(), { section: 1, scrollTarget: 3 });
+    vm.clearOrigin();
+    assert.deepEqual(vm.viewSnapshot(), { section: 1, scrollTarget: 0 });
+  }],
+  ['SETTINGS-NAV-01 restores origin and handles nested sections', async () => {
+    const vm = new MainSettingsNavigationViewModel(section => section >= 0, section => section === 7 ? 1 : -1, 4);
+    assert.deepEqual(vm.open(1, 0, 3), { tab: 4, section: 1, scrollTarget: 3, handled: true });
+    vm.selectSection(7);
+    assert.deepEqual(vm.back(4), { tab: 4, section: 1, scrollTarget: 3, handled: true });
+    assert.deepEqual(vm.back(4), { tab: 0, section: -1, scrollTarget: 0, handled: true });
+    assert.equal(vm.back(0).handled, false);
+    vm.open(7, 1, 0);
+    vm.clearOrigin();
+    assert.deepEqual(vm.back(4), { tab: 4, section: 1, scrollTarget: 0, handled: true });
+  }],
+  ['SETTINGS-NAV-02 section policy accepts only known sections and maps their parents', async () => {
+    for (const section of [0, 1, 2, 4, 5, 6, 7, 9, 10]) assert.equal(settingsPolicy.isSettingsSectionSelected(section), true);
+    for (const section of [-1, 3, 8, 11]) assert.equal(settingsPolicy.isSettingsSectionSelected(section), false);
+    for (const section of [6, 7, 9, 10]) assert.equal(settingsPolicy.settingsParentSection(section), 1);
+    assert.equal(settingsPolicy.settingsParentSection(5), 2);
+    assert.equal(settingsPolicy.settingsParentSection(1), -1);
+  }],
+  ['HOME-STARTUP-08 reentrant hide prevents starting the second refresh', async () => {
+    const vm = new HomeStartupViewModel(), calls = [];
+    let current = true;
+    await vm.start({ isCurrent: () => current, isAllowed: () => true, ready() {},
+      async refreshSuggestions() { calls.push('suggestions'); current = false; vm.hide(); },
+      async refreshComfort() { calls.push('comfort'); } });
+    assert.deepEqual(calls, ['suggestions']);
+    assert.equal(vm.servicesReady(), false);
+  }],
+  ['HOME-STARTUP-07 readiness belongs to startup lifecycle', async () => {
+    const vm = new HomeStartupViewModel();
+    let current = true, observed = false;
+    const callbacks = { isCurrent: () => current, isAllowed: () => false,
+      ready: () => { observed = vm.servicesReady(); }, async refreshSuggestions() {}, async refreshComfort() {} };
+    assert.equal(vm.servicesReady(), false);
+    await vm.start(callbacks);
+    assert.equal(observed, true);
+    vm.hide(); assert.equal(vm.servicesReady(), false);
+    const stale = vm.start(callbacks); current = false; await stale;
+    assert.equal(vm.servicesReady(), false);
+  }],
+  ['HOME-STARTUP-01 ignores invalidated startup and starts once per reset', async () => {
+    const vm = new HomeStartupViewModel(), calls = [];
+    let current = true;
+    const callbacks = { isCurrent: () => current, isAllowed: () => true, ready: () => calls.push('ready'),
+      async refreshSuggestions() { calls.push('suggestions'); }, async refreshComfort() { calls.push('comfort'); } };
+    const stale = vm.start(callbacks);
+    current = false;
+    await stale;
+    assert.deepEqual(calls, []);
+    current = true;
+    await Promise.all([vm.start(callbacks), vm.start(callbacks)]);
+    assert.deepEqual(calls, ['ready', 'suggestions', 'comfort', 'ready']);
+    vm.resetAutoStart();
+    await vm.start(callbacks);
+    assert.deepEqual(calls.slice(-3), ['ready', 'suggestions', 'comfort']);
+  }],
+  ['HOME-STARTUP-02 consent admission deduplicates and retries after lifecycle changes', () => {
+    const vm = new HomeStartupViewModel();
+    const ready = { visible: true, hasFilesDir: true, onboarding: false, reminderVisible: false,
+      syncing: false, syncFailed: false, reminderRequested: false, servicesReady: true, dataReady: true };
+    assert.equal(vm.beginConsent(1, ready), true);
+    assert.equal(vm.beginConsent(2, ready), false);
+    assert.equal(vm.finishConsent(2, false), 'reminder');
+    assert.equal(vm.beginConsent(2, ready), false);
+    assert.equal(vm.beginConsent(3, ready), true);
+    assert.equal(vm.finishConsent(4, true), 'retry');
+    assert.equal(vm.beginConsent(4, ready), true);
+    vm.resetConsent();
+    assert.equal(vm.beginConsent(4, ready), true);
+  }],
+  ['HOME-STARTUP-03 consent waits for all startup blockers to clear', () => {
+    const ready = { visible: true, hasFilesDir: true, onboarding: false, reminderVisible: false,
+      syncing: false, syncFailed: false, reminderRequested: false, servicesReady: true, dataReady: true };
+    for (const [key, value] of Object.entries({ visible: false, hasFilesDir: false, onboarding: true,
+      reminderVisible: true, syncing: true, syncFailed: true, reminderRequested: true,
+      servicesReady: false, dataReady: false })) {
+      const vm = new HomeStartupViewModel();
+      assert.equal(vm.beginConsent(1, { ...ready, [key]: value }), false, key);
+      assert.equal(vm.beginConsent(1, ready), true, key + ' does not consume epoch');
+    }
+  }],
+  ['HOME-STARTUP-04 consent runner is injected and receives the active lifecycle check', async () => {
+    const seen = [];
+    const vm = new HomeStartupViewModel(async (callbacks, current) => {
+      if (current()) await callbacks.syncSources();
+    });
+    const callbacks = { syncSources: async () => { seen.push('sync'); } };
+    await vm.runConsent(callbacks, () => false);
+    await vm.runConsent(callbacks, () => true);
+    assert.deepEqual(seen, ['sync']);
+  }],
+  ['HOME-STARTUP-05 old consent completion cannot affect a replacement instance', async () => {
+    const releases = [], events = [];
+    const vm = new HomeStartupViewModel(() => new Promise(resolve => releases.push(resolve)));
+    const ready = { visible: true, hasFilesDir: true, onboarding: false, reminderVisible: false,
+      syncing: false, syncFailed: false, reminderRequested: false, servicesReady: true, dataReady: true };
+    const lifecycle = { isCurrent: () => true, foregroundEpoch: () => 1, canPublish: () => true,
+      lifecycleChanged: () => false, retry: () => events.push('retry'), reminder: () => events.push('reminder'),
+      failed: () => events.push('failure') };
+    const old = vm.requestConsent(1, ready, {}, lifecycle);
+    vm.resetConsent();
+    const current = vm.requestConsent(1, ready, {}, lifecycle);
+    releases[0]();
+    await old;
+    assert.deepEqual(events, []);
+    releases[1]();
+    await current;
+    assert.deepEqual(events, ['reminder']);
+  }],
+  ['HOME-STARTUP-06 reset stops old consent side effects after an awaited dialog', async () => {
+    let release;
+    const events = [];
+    const useCase = new StartupConsentUseCase({ prepareCalendarConsent: () => true,
+      offerCalendarConsent: () => new Promise(resolve => { release = resolve; }),
+      shouldOfferReminder: () => { events.push('reminder'); return false; },
+      syncSources: async () => { events.push('sync'); } });
+    const vm = new HomeStartupViewModel((_callbacks, current) => useCase.run(current));
+    const ready = { visible: true, hasFilesDir: true, onboarding: false, reminderVisible: false,
+      syncing: false, syncFailed: false, reminderRequested: false, servicesReady: true, dataReady: true };
+    const lifecycle = { isCurrent: () => true, foregroundEpoch: () => 1, canPublish: () => true,
+      lifecycleChanged: () => false, retry() {}, reminder() {}, failed() {} };
+    const pending = vm.requestConsent(1, ready, {}, lifecycle);
+    vm.resetConsent();
+    release();
+    await pending;
+    assert.deepEqual(events, []);
+  }],
+  ['SESSION-IMAGE-01 failed copies close handles and remove partial targets', async () => {
+    const events = [];
+    const fake = globalThis.__chatCopyFs;
+    Object.assign(fake, { OpenMode: { READ_ONLY: 1, CREATE: 2, WRITE_ONLY: 4, TRUNC: 8 },
+      openSync(path) { events.push('open:' + path); if (path === 'target' && fake.failOpen) throw new Error('open'); return { fd: path }; },
+      statSync() { return { size: 1 }; }, readSync() {}, writeSync() { throw new Error('write'); },
+      closeSync(file) { events.push('close:' + file.fd); }, unlinkSync(path) { events.push('unlink:' + path); } });
+    fake.failOpen = true;
+    assert.throws(() => CopyFileTest.copyFile('source', 'target'), /open/);
+    assert.deepEqual(events, ['open:source', 'open:target', 'close:source']);
+    events.length = 0; fake.failOpen = false;
+    assert.throws(() => CopyFileTest.copyFile('source', 'target'), /write/);
+    assert.deepEqual(events, ['open:source', 'open:target', 'close:target', 'close:source', 'unlink:target']);
+  }],
+  ['MAIN-CHAT-BOUNDARY-01 send view model depends on a session command port', () => {
+    assert.doesNotMatch(mainChatVmSource, /MainChatSessionViewModel/);
+    assert.match(mainChatVmSource, /ChatSessionCommandPort/);
+    assert.doesNotMatch(mainChatVmSource, /ChatRequestPreparationUseCase|MainChatStreamRun/);
+    assert.match(mainChatVmSource, /ChatPreparationPort/);
+    assert.match(mainChatVmSource, /ChatTurnPort/);
+  }],
+  ['MAIN-CHAT-BOUNDARY-02 page keeps one session snapshot', () => {
+    assert.match(indexConsentSource, /@State\s+@Watch\('onChatAppearanceChanged'\)\s+chatSessionState:\s*ChatSessionViewState/);
+    assert.doesNotMatch(indexConsentSource, /@State[^\n]*(?:chatSessions|activeChatSessionId|activeChatMessages|chatMode):/);
+  }],
+  ['MAIN-CHAT-BOUNDARY-03 chat mode is a read-only page input', async () => {
+    const source = await fs.readFile(new URL('../entry/src/main/ets/pages/chat/ChatPage.ets', import.meta.url), 'utf8');
+    assert.match(source, /@Prop\s+chatMode:\s*string/);
+    assert.doesNotMatch(source, /@Link\s+chatMode/);
+  }],
+  ['VOICE-BOUNDARY-01 page renders the voice snapshot as one state', () => {
+    assert.match(indexConsentSource, /@State\s+voiceSnapshot:\s*VoiceViewSnapshot/);
+    assert.doesNotMatch(indexConsentSource, /@State[^\n]*(?:voiceStatus|voicePartialTranscript|voiceActiveMessageId):/);
+  }],
+  ['AI-ACCESS-BOUNDARY-01 page uses a replaceable access port', () => {
+    assert.doesNotMatch(indexConsentSource, /\b(?:AiServiceAccess|AiLoginGuard)\b/);
+    assert.match(indexConsentSource, /AiAccessPort/);
+  }],
+  ['HOME-BOUNDARY-01 index imports data projections from domain types', () => {
+    assert.doesNotMatch(indexConsentSource, /from ['"]\.\.\/datamanager\/(?:DataManagerTypes|ModelStreamActivity|avatar\/AvatarTypes)['"]/);
+  }],
+  ['VOICE-BOUNDARY-02 voice authorization is injected rather than a singleton', () => {
+    assert.doesNotMatch(voiceOrchestratorSource, /\bAiServiceAccess\b/);
+    assert.match(voiceOrchestratorSource, /AiAuthorizationPort/);
+  }],
+  ['VOICE-BOUNDARY-03 voice TTS storage is a replaceable port', () => {
+    assert.doesNotMatch(voiceOrchestratorSource, /\b(?:ChatSessionStorage|fs\.openSync|fs\.writeSync)\b/);
+    assert.match(voiceOrchestratorSource, /VoiceTtsAssetPort/);
+  }],
+  ['VOICE-BOUNDARY-04 speech recognition is injected through a port', () => {
+    assert.doesNotMatch(voiceOrchestratorSource, /HarmonySpeechRecognizerAsrProvider/);
+    assert.match(voiceOrchestratorSource, /VoiceRecognitionPort/);
+  }],
+  ['VOICE-BOUNDARY-05 playback implementations are injected through ports', () => {
+    assert.doesNotMatch(voiceOrchestratorSource, /Harmony(?:AudioPlayback|PcmStreamPlayback)/);
+    assert.match(voiceOrchestratorSource, /VoiceFilePlaybackPort/);
+    assert.match(voiceOrchestratorSource, /VoicePcmPlaybackPort/);
+  }],
+  ['VOICE-BOUNDARY-06 TTS transport is injected through a port', () => {
+    assert.doesNotMatch(voiceOrchestratorSource, /MimoVoiceClient/);
+    assert.match(voiceOrchestratorSource, /VoiceSynthesisPort/);
+  }],
+  ['VOICE-BOUNDARY-07 microphone permission uses a port', () => {
+    assert.doesNotMatch(voiceOrchestratorSource, /abilityAccessCtrl|@kit\.AbilityKit/);
+    assert.match(voiceOrchestratorSource, /MicrophonePermissionPort/);
+  }],
+  ['VOICE-BOUNDARY-08 voice timestamps use an injected clock', () => {
+    assert.doesNotMatch(voiceOrchestratorSource, /new\s+Date\s*\(|Date\.now\s*\(/);
+    assert.match(voiceOrchestratorSource, /WallClockPort/);
+  }],
+  ['VOICE-BOUNDARY-09 voice messages go through the host port', () => {
+    assert.doesNotMatch(voiceOrchestratorSource, /showToastSafely|PromptSafe/);
+    assert.match(voiceOrchestratorSource, /this\.host\.showMessage/);
+  }],
+  ['VOICE-BOUNDARY-10 voice host contracts do not expose Harmony context', async () => {
+    const source = await fs.readFile(new URL('../entry/src/main/ets/ports/voice/VoiceHostPort.ets', import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /@kit\.|UIAbilityContext|abilityContext/);
+    assert.match(source, /MicrophonePermissionPort/);
+  }],
+  ['VOICE-OWNER-04 session factory receives the host permission port', () => {
+    const permission = { request: async () => true }, session = {};
+    let received;
+    const service = new MainVoiceService(host => { received = host; return session; });
+    const host = { contract: {}, config: { readTtsConfig: () => ({}) }, microphonePermission: permission };
+    assert.equal(service.acquire('owner', host), session);
+    assert.equal(received.microphonePermission, permission);
+    assert.equal(received.contract.ttsConfig, host.config.readTtsConfig);
+  }],
+  ['VOICE-OWNER-05 concurrent cleanup callers share the same session drain', async () => {
+    let release, calls = 0;
+    const session = { dispose() {}, settleCleanup() { calls++; return new Promise(resolve => { release = resolve; }); } };
+    const service = new MainVoiceService(() => session);
+    service.acquire('owner', { contract: {}, config: { readTtsConfig: () => ({}) } });
+    service.release('owner');
+    const first = service.settleCleanup(), second = service.settleCleanup();
+    assert.equal(calls, 1);
+    release(true);
+    assert.equal(await first, true);
+    assert.equal(await second, true);
+    assert.equal(calls, 1);
+  }],
+  ['VOICE-OWNER-06 an empty cleanup cannot hide a newly released session', async () => {
+    let release, calls = 0;
+    const session = { dispose() {}, settleCleanup() { calls++; return new Promise(resolve => { release = resolve; }); } };
+    const service = new MainVoiceService(() => session);
+    const empty = service.settleCleanup();
+    service.acquire('owner', { contract: {}, config: { readTtsConfig: () => ({}) } });
+    service.release('owner');
+    assert.equal(calls, 1);
+    release(true);
+    assert.equal(await empty, true);
+    assert.equal(await service.settleCleanup(), true);
+  }],
+  ['VOICE-PERMISSION-01 handles granted, denied and failed permission requests', async () => {
+    globalThis.__voicePermissionMessages = [];
+    const granted = new VoicePermissionTest({ request: async () => true });
+    const denied = new VoicePermissionTest({ request: async () => false });
+    const failed = new VoicePermissionTest({ request: async () => { throw new Error('offline'); } });
+    assert.equal(await granted.ensureMicrophonePermission(), true);
+    assert.equal(await denied.ensureMicrophonePermission(), false);
+    assert.equal(await failed.ensureMicrophonePermission(), false);
+    assert.deepEqual(globalThis.__voicePermissionMessages, ['需要麦克风权限才能语音输入', '麦克风权限请求失败：offline']);
+    delete globalThis.__voicePermissionMessages;
+  }],
+  ['VOICE-ASSET-01 deleted session removes the completed TTS asset', () => {
+    const calls = [], deps = globalThis.__voiceAssetDeps;
+    let checks = 0;
+    Object.assign(deps.ChatSessionStorage, { sessionExists: () => ++checks < 3,
+      ensureSessionAssetsDir: () => calls.push('mkdir'), sessionAssetPath: () => '/voice.wav',
+      pathExists: () => true, deleteSessionAssetsDir: () => calls.push('delete-dir') });
+    Object.assign(deps.fs, { OpenMode: { CREATE: 1, WRITE_ONLY: 2, TRUNC: 4 },
+      openSync: () => ({ fd: 1 }), writeSync: () => calls.push('write'), closeSync: () => calls.push('close'),
+      unlinkSync: () => calls.push('unlink') });
+    assert.equal(new VoiceTtsAssetAdapter().saveBase64('/files', 's', 'm', 'audio'), '');
+    assert.deepEqual(calls, ['mkdir', 'write', 'close', 'unlink', 'delete-dir']);
+  }],
+  ['VOICE-ASSET-02 writes PCM and closes the file on write failure', () => {
+    const calls = [], deps = globalThis.__voiceAssetDeps;
+    Object.assign(deps.ChatSessionStorage, { sessionExists: () => true, ensureSessionAssetsDir: () => {},
+      sessionAssetPath: () => '/voice.wav' });
+    Object.assign(deps.fs, { OpenMode: { CREATE: 1, WRITE_ONLY: 2, TRUNC: 4 },
+      openSync: () => ({ fd: 1 }), writeSync: () => calls.push('write'), closeSync: () => calls.push('close') });
+    const adapter = new VoiceTtsAssetAdapter();
+    assert.equal(adapter.savePcm('/files', 's', 'm', [new Uint8Array([1])]), 'file:///voice.wav');
+    assert.deepEqual(calls, ['write', 'close']);
+    calls.length = 0;
+    deps.fs.writeSync = () => { throw new Error('write failed'); };
+    assert.throws(() => adapter.saveBase64('/files', 's', 'm', 'audio'), /write failed/);
+    assert.deepEqual(calls, ['close']);
+  }],
+  ['VOICE-AUTH-01 revoked access during permission request prevents recording', async () => {
+    let allowed = true, release;
+    const voice = new VoiceAuthorizationTest({ isAllowed: () => allowed },
+      () => new Promise(resolve => { release = resolve; }));
+    const pending = voice.startVoiceInput();
+    allowed = false;
+    release(true);
+    await pending;
+  }],
+  ['MAIN-CHAT-VM-07 old run cannot clear busy or report error for a newer run', async () => {
+    const events = [], state = { generation: 1, isDisposed: false,
+      async run(_action, accepted) { accepted(); this.generation = 2; throw new Error('old failure'); } };
+    const vm = new TestMainChatViewModel(state, {}, () => ({}), () => ({}), () => ({}));
+    await vm.send(() => 'ask', [], () => false, { publishSession() {}, onAccepted() {},
+      onBusy: value => events.push(['busy', value]), onError: error => events.push(['error', error.message]), log() {} });
+    assert.deepEqual(events, [['busy', true]]);
+  }],
+  ['MAIN-CHAT-VM-06 cancellation during user message save blocks stale publication', async () => {
+    let active = true;
+    const published = [], state = { operationId: 'op', generation: 1, isDisposed: false,
+      acceptsEvents: () => active, async run(action, accepted) { accepted(); await action(); } };
+    const sessions = { ensureActive: () => ({ activeSession: { id: 's' }, marker: 'initial' }),
+      prepareUserMessage: () => { active = false; return { state: { marker: 'stale' }, status: 'appended' }; } };
+    const vm = new TestMainChatViewModel(state, { clearPendingPersistence() {} }, () => sessions, () => ({}), () => ({}));
+    await vm.send(() => 'ask', [], () => false, { publishSession: value => published.push(value.marker),
+      onAccepted() {}, onBusy() {}, onError() {}, log() {} });
+    assert.deepEqual(published, ['initial']);
+  }],
+  ['MAIN-CHAT-VM-05 rejects late stream callbacks after cancellation', async () => {
+    let callbacks, finish, active = true;
+    const events = [], state = { operationId: 'op', generation: 1, isDisposed: false,
+      acceptsEvents: () => active, async run(action, accepted) { accepted(); await action(); } };
+    const sessions = { ensureActive: () => ({ activeSession: { id: 's' } }), nextMessageId: prefix => prefix,
+      nowMs: () => 0, prepareUserMessage: () => ({ state: {}, status: 'appended', message: {}, task: 'ask' }),
+      loadSession() { events.push('load'); return {}; }, updateContextSummary() { events.push('summary'); return {}; },
+      appendToSession() { events.push('append'); return {}; }, updateMessageInSession() { events.push('update'); return {}; } };
+    const vm = new TestMainChatViewModel(state, { clearPendingPersistence() {} }, () => sessions, () => ({}),
+      () => ({ runTurn: (_p, _m, _t, _thinking, value) => { callbacks = value; return new Promise(resolve => { finish = resolve; }); } }));
+    const work = vm.send(() => 'ask', [], () => false, { publishSession() {}, onAccepted() {}, onBusy() {}, onError() {},
+      log() { events.push('log'); } });
+    await Promise.resolve();
+    active = false;
+    assert.equal(callbacks.loadSession(), null);
+    callbacks.onSummary('summary', 'id', 1); callbacks.onNotice(); callbacks.append('text'); callbacks.update('text', []);
+    callbacks.log('late');
+    finish(); await work;
+    assert.deepEqual(events, []);
+  }],
+  ['MAIN-CHAT-VM-04 binds the run generation before session callbacks', async () => {
+    const state = { operationId: 'op', generation: 3, isDisposed: false,
+      acceptsEvents: generation => generation === state.generation,
+      async run(action, accepted) { accepted(); await action(); } };
+    let streamGeneration, preparationOperation, saved = false;
+    const sessions = { ensureActive: () => ({ activeSession: { id: 's' } }),
+      prepareUserMessage: () => { saved = true; return { state: {}, status: 'appended', task: 'ask', message: {} }; } };
+    const vm = new TestMainChatViewModel(state, { clearPendingPersistence() {} }, () => sessions,
+      operationId => { preparationOperation = operationId; return {}; },
+      (_thinking, _session, _message, generation) => { streamGeneration = generation; return { runTurn: async () => {} }; });
+    await vm.send(() => 'ask', [], () => false, { publishSession: () => { state.generation = 4; state.operationId = 'new'; },
+      nextId: prefix => prefix, now: () => 0, onAccepted() {}, onBusy() {}, onError: error => { throw error; }, log() {} });
+    assert.equal(streamGeneration, undefined);
+    assert.equal(preparationOperation, undefined);
+    assert.equal(saved, false);
+  }],
+  ['MAIN-CHAT-VM-03 reads current draft after operation recovery', async () => {
+    let release, draft = 'old', savedInput = '';
+    const state = { operationId: 'op', generation: 1, isDisposed: false, acceptsEvents: () => true,
+      async run(action, accepted) { accepted(); await new Promise(resolve => { release = resolve; }); await action(); } };
+    const sessions = { ensureActive: () => ({ activeSession: { id: 's' } }),
+      prepareUserMessage: (_id, input) => { savedInput = input; return { state: {}, status: 'failed' }; } };
+    const vm = new TestMainChatViewModel(state, { clearPendingPersistence() {} }, () => sessions, () => ({}), () => ({}));
+    const work = vm.send(() => draft, [], () => false, { publishSession() {}, nextId: () => 'id', now: () => 0,
+      onAccepted() {}, onBusy() {}, onError() {}, log() {} });
+    draft = 'new';
+    release();
+    await work;
+    assert.equal(savedInput, 'new');
+  }],
+  ['MAIN-CHAT-VM-02 publishes saved message before clearing draft and running turn', async () => {
+    const events = [];
+    const state = { operationId: 'op', generation: 7, isDisposed: false, acceptsEvents: () => true,
+      async run(action, accepted) { accepted(); await action(); return true; } };
+    const sessions = { ensureActive: () => ({ activeSession: { id: 's' }, marker: 'initial' }),
+      nextMessageId: prefix => prefix, nowMs: () => 0,
+      prepareUserMessage: () => ({ state: { marker: 'saved' }, status: 'appended', task: 'ask', message: { id: 'u' } }) };
+    const vm = new TestMainChatViewModel(state, { clearPendingPersistence: () => events.push('clear-pending') },
+      () => sessions, id => { assert.equal(id, 'op'); return {}; },
+      (_thinking, session, message, generation) => ({ runTurn: async (_preparation, user, task) => {
+        events.push([session, message, generation, user.id, task]);
+      } }));
+    await vm.send(() => 'ask', [], () => false, { publishSession: value => events.push(value.marker),
+      onAccepted: () => events.push('clear-draft'), onBusy: busy => events.push(busy),
+      onError: error => { throw error; }, log() {} });
+    assert.deepEqual(events, [true, 'initial', 'saved', 'clear-draft', ['s', 'assistant', 7, 'u', 'ask'], 'clear-pending', false]);
+  }],
+  ['MAIN-CHAT-VM-01 preserves draft when user message persistence fails', async () => {
+    const events = [];
+    const state = { operationId: 'op', generation: 1, isDisposed: false, acceptsEvents: () => true,
+      async run(action, accepted) { accepted(); await action(); return true; } };
+    const sessions = { ensureActive: () => ({ activeSession: { id: 's' } }),
+      prepareUserMessage: () => ({ state: {}, status: 'failed' }) };
+    const vm = new TestMainChatViewModel(state, { clearPendingPersistence: () => events.push('clear-pending') },
+      () => sessions, () => ({}), () => { throw new Error('unexpected stream'); });
+    await vm.send(() => 'hello', [], () => false, { publishSession() {}, nextId: () => 'id', now: () => 0,
+      onAccepted: () => events.push('clear-draft'), onBusy: busy => events.push(busy),
+      onError: error => events.push(error.message), log() {} });
+    assert.deepEqual(events, [true, 'clear-pending', '保存用户消息失败，请重试。', false]);
+  }],
+  ['CHAT-EXECUTION-01 binds current config, tools and isolated image context', async () => {
+    const client = {}, token = {}, tools = [{ name: 'tool' }], images = ['image'];
+    let captured;
+    const vm = new TestMainChatExecutionAdapter({ run: async options => { captured = options; return {}; } },
+      client, () => ({ plannerModel: 'current' }), () => ({ listTools: () => tools }), () => '/files');
+    await vm.run({ sessionId: 's', operationId: 'op', cancellation: token, messages: [], requestText: 'ask',
+      imageDataUrls: images, onPluginError() {}, onEvent() {} });
+    assert.equal(captured.client, client);
+    assert.equal(captured.cancellation, token);
+    assert.equal(captured.config.plannerModel, 'current');
+    assert.equal(captured.tools, tools);
+    assert.deepEqual(captured.toolContext.imageDataUrls, ['image']);
+    images.push('later');
+    assert.deepEqual(captured.toolContext.imageDataUrls, ['image']);
+  }],
+  ['CHAT-PREPARATION-BOUNDARY-01 preparation depends on replaceable ports', () => {
+    assert.doesNotMatch(chatPreparationSource, /ChatContextComposer|ChatImageContextUseCase/);
+    assert.match(chatPreparationSource, /ChatContextCompositionPort/);
+    assert.match(chatPreparationSource, /ChatImagePreparationPort/);
+  }],
+  ['CHAT-PREPARATION-02 cancellation during summary publication stops later work', async () => {
+    let active = true;
+    const events = [];
+    const context = { summaryUpdated: true, noticeNeeded: true, usingCompressedContext: true, messages: [] };
+    const useCase = new TestChatRequestPreparationUseCase({ compose: async () => context },
+      { prepare: async () => { events.push('images'); return {}; } });
+    await assert.rejects(useCase.prepare({}, {}, { requireActive() { if (!active) throw new Error('cancelled'); },
+      onSummary() { events.push('summary'); active = false; }, onNotice() { events.push('notice'); },
+      onCompression() { events.push('log'); } }), /cancelled/);
+    assert.deepEqual(events, ['summary']);
+  }],
+  ['CHAT-PREPARATION-01 cancellation prevents publishing composed context', async () => {
+    let finish, active = true;
+    const events = [];
+    const useCase = new TestChatRequestPreparationUseCase({ compose: () => new Promise(resolve => { finish = resolve; }) },
+      { prepare: async () => { events.push('images'); return {}; } });
+    const work = useCase.prepare({}, {}, { requireActive() { if (!active) throw new Error('cancelled'); },
+      onSummary() { events.push('summary'); }, onNotice() { events.push('notice'); }, onCompression() { events.push('log'); } });
+    active = false;
+    finish({ summaryUpdated: true, noticeNeeded: true, usingCompressedContext: true });
+    await assert.rejects(work, /cancelled/);
+    assert.deepEqual(events, []);
+  }],
+  ['SYNC-PREPARATION-VM-01 cleanup waits for stale readiness and startup preparation', async () => {
+    let finishReadiness, finishStartup;
+    const readiness = { readiness: () => new Promise(resolve => { finishReadiness = resolve; }) };
+    const startup = { prepare: () => new Promise(resolve => { finishStartup = resolve; }) };
+    const vm = new MainDataSyncViewModel(null, null, null, null, null, null, readiness, null, null, null, null, startup);
+    const read = vm.refreshReadiness('/files', () => true);
+    const prepare = vm.prepareStartupSync('/files', false, true, () => true);
+    vm.invalidateReadiness();
+    let settled = false;
+    const cleanup = vm.settleCleanup().then(value => { settled = true; return value; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    finishReadiness([true, true]);
+    assert.equal(await read, null);
+    assert.equal(settled, false);
+    finishStartup(null);
+    assert.equal(await prepare, null);
+    assert.equal(await cleanup, true);
+  }],
+  ['HOME-REPLY-VM-01 drops a reply invalidated during generation', async () => {
+    let finish;
+    const ai = { ensureReady() {}, cancelAll() {}, reply: () => new Promise(resolve => { finish = resolve; }) };
+    const vm = new MainHomeViewModel({ queryEvents: () => [] }, ai);
+    assert.equal(vm.nextSuggestionBatchId(1), '1-1');
+    assert.equal(vm.nextSuggestionBatchId(1), '1-2');
+    assert.equal(vm.nextComfortBatchId(1), '1-1');
+    const work = vm.replyToConcern({}, [], new Date('2026-01-01'), '2026-01-01');
+    vm.invalidateAi();
+    finish({ reply: 'late', contextMessageCount: 0 });
+    await assert.rejects(work, /请求已取消/);
+  }],
+  ['SYNC-STARTUP-VM-02 retains only the latest preparation', async () => {
+    const releases = [];
+    const preparation = { prepare: () => new Promise(resolve => releases.push(resolve)) };
+    const vm = new MainDataSyncViewModel(null, null, null, null, null, null, null, null, null, null, null, preparation);
+    const first = vm.prepareStartupSync('/files', false, true, () => true);
+    const second = vm.prepareStartupSync('/files', false, true, () => true);
+    const item = { scheduler: { isEnabled: () => true }, calendarUnavailable: false, hasDue: true };
+    releases[1](item);
+    const current = await second;
+    releases[0](item);
+    assert.equal(await first, null);
+    assert.equal(current.hasDue, true);
+    assert.equal(vm.startupPrepared, item);
+    vm.invalidateReadiness();
+    assert.equal(vm.startupPrepared, null);
+  }],
+  ['SYNC-STARTUP-VM-01 suppresses stale progress and outcome', async () => {
+    let finish, callbacks, active = true;
+    const events = [];
+    const lifecycle = { isActive: () => active, cancellation: () => null, resources: () => null };
+    const startup = { run: (_preparation, _retry, value) => {
+      callbacks = value; return new Promise(resolve => { finish = resolve; });
+    } };
+    const vm = new MainDataSyncViewModel(null, lifecycle, null, null, { project: () => ({ failed: false }) },
+      null, null, null, null, null, startup);
+    vm.operationEpoch = 1;
+    vm.startupPrepared = {};
+    const work = vm.runStartupSync(1, 0, false, { filesDir: '/files', config: () => ({}), aiAllowed: () => true,
+      onStage: value => events.push(value), onProgress() {}, onSourceProgress() {} });
+    callbacks.onStage('current');
+    active = false;
+    callbacks.onStage('stale');
+    finish({ result: { updated: [], failed: [] }, enabled: true });
+    assert.equal(await work, null);
+    assert.deepEqual(events, ['current']);
+  }],
+  ['SYNC-MANUAL-VM-01 gates callbacks and outcome after invalidation', async () => {
+    let finish, callbacks, active = true;
+    const events = [];
+    const lifecycle = { isActive: () => active, cancellation: () => null, resources: () => null };
+    const manual = { run: (_dir, _calendar, _collection, _full, value) => {
+      callbacks = value; return new Promise(resolve => { finish = resolve; });
+    } };
+    const vm = new MainDataSyncViewModel(null, lifecycle, null, null, null, { project: () => ({ success: true }) },
+      null, null, null, manual);
+    vm.operationEpoch = 1;
+    const work = vm.runManualSync(1, '/files', true, false, false, { config: () => ({}),
+      onStage: value => events.push(value), onMessage() {}, onProgress() {}, onSourcesRead() {}, ensureLogin: () => true });
+    callbacks.onStage('current');
+    active = false;
+    callbacks.onStage('stale');
+    finish({});
+    assert.equal(await work, null);
+    assert.deepEqual(events, ['current']);
+  }],
+  ['SYNC-SOURCE-VM-01 suppresses stale completion', async () => {
+    let finish, active = true;
+    const events = [];
+    const lifecycle = { isActive: () => active };
+    const vm = new MainDataSyncViewModel(null, lifecycle, null, null, null, null, null, null,
+      { mail: () => new Promise(resolve => { finish = resolve; }) });
+    vm.operationEpoch = 1;
+    const work = vm.runSingleSource(1, 'mail', false, { filesDir: '/files', config: () => ({}), onProgress() {},
+      completed: () => events.push('complete'), failed: () => events.push('failed') });
+    active = false;
+    finish();
+    assert.equal(await work, false);
+    assert.deepEqual(events, []);
+  }],
+  ['SYNC-SOURCE-VM-02 selects calendar and forwards operation resources', async () => {
+    const token = {}, resources = {}, calls = [];
+    const lifecycle = { isActive: () => true, cancellation: () => token, resources: () => resources };
+    const source = { calendar: async (read, bindings) => {
+      calls.push([read, bindings.filesDir, bindings.cancellation, bindings.parentResources, bindings.canContinue()]);
+    } };
+    const vm = new MainDataSyncViewModel(null, lifecycle, null, null, null, null, null, null, source);
+    vm.operationEpoch = 1;
+    const result = await vm.runSingleSource(1, 'calendar', true, { filesDir: '/files', config: () => ({}),
+      onProgress() {}, completed() { calls.push('complete'); }, failed() {} });
+    assert.equal(result, true);
+    assert.deepEqual(calls, [[true, '/files', token, resources, true], 'complete']);
+  }],
+  ['VOICE-VM-01 owns acquisition release and cleanup', async () => {
+    const calls = [];
+    const session = { toggleVoiceInput: async () => calls.push('toggle') };
+    let available = true;
+    const service = { acquire: (owner, host) => { calls.push([owner, host]); return available ? session : null; },
+      release: owner => calls.push(['release', owner]), settleCleanup: async () => false, viewSnapshot: () => null };
+    const vm = new TestMainVoiceViewModel(service, () => 'host', 'owner');
+    await vm.toggleInput();
+    vm.release();
+    assert.equal(await vm.settleCleanup(), false);
+    assert.deepEqual(calls, [['owner', 'host'], 'toggle', ['release', 'owner']]);
+    available = false;
+    assert.throws(() => vm.toggleInput(), /owned by another page/);
+  }],
+  ['PLANNER-VM-02 result observer failure does not emit a second result', async () => {
+    const events = [];
+    const runner = { cancelAll() {}, settleCleanup: async () => true, run: async () => 'ok' };
+    const vm = new TestPlannerTestViewModel(runner, async () => 'ok');
+    await vm.run(value => events.push(['busy', value]), (value, failed) => {
+      events.push(['result', value, failed]); throw new Error('observer failed');
+    });
+    assert.deepEqual(events, [['busy', true], ['result', 'ok', false], ['busy', false]]);
+    assert.equal(vm.isRunning(), false);
+  }],
+  ['PLANNER-VM-01 cancellation suppresses late results and targets its runner', async () => {
+    let finish, cancelled = 0;
+    const events = [];
+    const runner = { cancelAll() { cancelled++; }, settleCleanup: async () => true,
+      run: action => action('operation', () => true) };
+    const vm = new TestPlannerTestViewModel(runner, () => new Promise(resolve => { finish = resolve; }));
+    const work = vm.run(busy => events.push(busy), value => events.push(value));
+    vm.cancel();
+    finish('late');
+    await work;
+    assert.equal(cancelled, 1);
+    assert.equal(vm.isRunning(), false);
+    assert.deepEqual(events, [true]);
+  }],
+  ['HOME-DISPOSE-02 AI cancellation failure does not prevent conversation cancellation', () => {
+    let conversationCancelled = 0;
+    const ai = { cancelAll() { throw new Error('AI cancellation failure'); } };
+    const conversation = { cancelPending() { conversationCancelled++; } };
+    const vm = new MainHomeViewModel({}, ai, null, conversation);
+    assert.throws(() => vm.dispose(), /AI cancellation failure/);
+    assert.equal(conversationCancelled, 1);
+  }],
+  ['HOME-DISPOSE-01 timer failure does not prevent AI cancellation', () => {
+    let cancelled = 0;
+    const ai = { cancelAll() { cancelled++; } };
+    const timer = { start() {}, stop() { throw new Error('timer failure'); } };
+    const vm = new MainHomeViewModel({}, ai, null, null, null, timer);
+    assert.throws(() => vm.dispose(), /timer failure/);
+    assert.equal(cancelled, 1);
+  }],
+  ['HOME-DATE-02 view model owns timer and ignores callbacks after dispose', () => {
+    let callback, stops = 0, ticks = 0;
+    const timer = { start(fn) { callback = fn; }, stop() { stops++; } };
+    const vm = new MainHomeViewModel({}, null, null, null, null, timer);
+    vm.startDateRefresh(() => { ticks++; });
+    callback();
+    vm.dispose();
+    callback();
+    vm.startDateRefresh(() => { ticks++; });
+    assert.equal(ticks, 1);
+    assert.equal(stops, 1);
+  }],
+  ['HOME-DATE-01 profile refresh uses the injected date and retries unavailable data', () => {
+    let now = Date.UTC(2026, 0, 2), loads = 0, available = true, calendar = false;
+    const profile = { recommendations: [] };
+    const vm = new MainHomeViewModel({ loadHomeProjection: () => ({ home: profile, collections: [], avatarVersions: [] }),
+      loadHomeProfile: () => { loads++; return available ? profile : null; } }, null, null, null, { nowMs: () => now });
+    vm.load();
+    assert.equal(vm.refreshProfileForDate(() => calendar).status, 'unchanged');
+    calendar = true;
+    assert.equal(vm.refreshProfileForDate(() => calendar).status, 'refreshed');
+    calendar = false; now += 86400000; available = false;
+    assert.equal(vm.refreshProfileForDate(() => calendar).status, 'unavailable');
+    available = true;
+    assert.equal(vm.refreshProfileForDate(() => calendar).status, 'refreshed');
+    assert.equal(vm.refreshProfileForDate(() => calendar).status, 'unchanged');
+    assert.equal(loads, 3);
+  }],
+  ['HOME-CLOCK-01 suggestion date and batch share the injected operation time', async () => {
+    let reads = 0, seen;
+    const clock = { nowMs() { reads++; return Date.UTC(2026, 0, 2); } };
+    const ai = { ensureReady() {}, suggest: async (_events, _domains, _previous, day, nextId) => {
+      seen = [day, nextId(), nextId()]; return [];
+    } };
+    const vm = new MainHomeViewModel({ queryEvents: () => [] }, ai, null, null, clock);
+    await vm.runCurrentSuggestionRefresh([], () => {}, () => {});
+    assert.deepEqual(seen, ['2026-01-02', String(Date.UTC(2026, 0, 2)) + '-1', String(Date.UTC(2026, 0, 2)) + '-2']);
+    assert.equal(reads, 1);
+  }],
+  ['HOME-PROFILE-01 avatar merge uses the latest loaded profile', () => {
+    const profile = { totalEvents: 7, recommendations: ['current'], domains: ['health'] };
+    const vm = new MainHomeViewModel({ loadHomeProfile: () => profile });
+    assert.equal(vm.loadProfile(), profile);
+    const result = vm.applyAvatar({ avatarUri: 'new', avatarVersionId: 'v2' },
+      { totalEvents: 1, recommendations: ['stale'], domains: [] });
+    assert.equal(result.avatarUri, 'new');
+    assert.equal(result.avatarVersionId, 'v2');
+    assert.equal(result.totalEvents, 7);
+    assert.deepEqual(result.recommendations, ['current']);
+  }],
+  ['AVATAR-BOUNDARY-01 image preparation is a replaceable port', () => {
+    assert.doesNotMatch(avatarVmSource, /PrepareAvatarImageUseCase/);
+    assert.match(avatarVmSource, /AvatarImagePreparationPort/);
+  }],
+  ['AVATAR-PREFLIGHT-02 reentrant invalidation prevents confirmation and config reads', async () => {
+    let vm, confirms = 0, reads = 0;
+    vm = new TestMainAvatarViewModel(() => null, () => { vm.invalidate(); return true; }, {});
+    let result = await vm.prepareGeneration(() => true, async () => { confirms++; return true; }, () => { reads++; return {}; });
+    assert.equal(result.status, 'cancelled'); assert.equal(confirms, 0); assert.equal(reads, 0);
+    vm = new TestMainAvatarViewModel(() => null, () => true, {});
+    result = await vm.prepareGeneration(() => { vm.invalidate(); return true; }, async () => { confirms++; return true; },
+      () => { reads++; return {}; });
+    assert.equal(result.status, 'cancelled'); assert.equal(confirms, 0); assert.equal(reads, 0);
+  }],
+  ['AVATAR-PREFLIGHT-01 validates readiness, confirmation, cancellation and configuration', async () => {
+    let ready = false, resolveConfirm, reads = 0;
+    const vm = new TestMainAvatarViewModel(() => null, () => ready, {});
+    const config = () => { reads++; return { apiKey: ' key ' }; };
+    assert.equal((await vm.prepareGeneration(() => true, async () => true, config)).status, 'not_ready');
+    assert.equal(reads, 0);
+    ready = true;
+    assert.equal((await vm.prepareGeneration(() => true, async () => false, config)).status, 'cancelled');
+    const pending = vm.prepareGeneration(() => true, () => new Promise(resolve => { resolveConfirm = resolve; }), config);
+    vm.invalidate();
+    resolveConfirm(true);
+    assert.equal((await pending).status, 'cancelled');
+    assert.equal(reads, 0);
+    assert.equal((await vm.prepareGeneration(() => false, async () => true, () => ({ apiKey: ' ' }))).status, 'missing_key');
+    const result = await vm.prepareGeneration(() => false, async () => true, config);
+    assert.equal(result.status, 'ready');
+    assert.equal(result.config.apiKey, ' key ');
+    assert.equal(result.generation, vm.generation);
+  }],
+  ['AVATAR-VM-07 generation command owns preflight and stale outcomes', async () => {
+    let ready = false, finish, calls = 0;
+    const service = { generateFromPort: () => { calls++; return new Promise((resolve, reject) => { finish = { resolve, reject }; }); },
+      settlePrevious: async () => true };
+    const vm = new TestMainAvatarViewModel(() => service, () => ready, { prepare: async () => 'encoded' });
+    const args = [ 'image_to_image', 'source', () => false, async () => true,
+      () => ({ apiKey: 'key' }), () => {}, () => {} ];
+    assert.equal((await vm.runGeneration(...args)).status, 'not_ready');
+    ready = true;
+    assert.equal((await vm.runGeneration('image_to_image', 'source', () => false, async () => true,
+      () => ({ apiKey: '' }), () => {}, () => {})).status, 'missing_key');
+    let work = vm.runGeneration(...args);
+    await Promise.resolve(); await Promise.resolve();
+    finish.resolve({ avatarVersionId: 'v' });
+    assert.equal((await work).status, 'generated');
+    work = vm.runGeneration(...args);
+    await Promise.resolve(); await Promise.resolve();
+    finish.reject(new Error('offline'));
+    const failed = await work;
+    assert.equal(failed.status, 'failed'); assert.equal(failed.error.message, 'offline');
+    work = vm.runGeneration(...args);
+    await Promise.resolve(); await Promise.resolve();
+    vm.invalidate(); finish.reject(new Error('late'));
+    assert.equal((await work).status, 'stale');
+    assert.equal(calls, 3);
+  }],
+  ['AVATAR-VM-05 service acquisition invalidation prevents underlying operations', async () => {
+    let vm, calls = 0;
+    const service = { async saveReferencePhoto() { calls++; return {}; }, async generateFromPort() { calls++; return {}; } };
+    vm = new TestMainAvatarViewModel(() => { vm.invalidate(); return service; }, () => true,
+      { prepare: async () => 'encoded' });
+    await assert.rejects(vm.saveReferencePhoto('source'), /取消保存/);
+    assert.equal(calls, 0);
+    vm = new TestMainAvatarViewModel(() => { vm.invalidate(); return service; }, () => true,
+      { prepare: async () => 'encoded' });
+    assert.equal(await vm.generate('image_to_image', 'source', {}, vm.generation), null);
+    assert.equal(calls, 0);
+  }],
+  ['AVATAR-VM-04 generated avatar publishes only for current generation', async () => {
+    let finish, published = 0;
+    const vm = new TestMainAvatarViewModel(() => ({ generateFromPort: () => new Promise(resolve => { finish = resolve; }) }),
+      () => true, { prepare: async () => 'encoded' });
+    const stale = vm.generate('image_to_image', 'source', {}, vm.generation, () => { published++; });
+    await Promise.resolve(); vm.invalidate(); finish({ avatarVersionId: 'old' });
+    assert.equal(await stale, null); assert.equal(published, 0);
+    const current = vm.generate('image_to_image', 'source', {}, vm.generation, () => { published++; });
+    await Promise.resolve(); finish({ avatarVersionId: 'new' });
+    assert.equal((await current).avatarVersionId, 'new'); assert.equal(published, 1);
+  }],
+  ['AVATAR-VM-03 reference publication happens only while generation is current', async () => {
+    let finish, published = 0;
+    const service = { saveReferencePhoto: () => new Promise(resolve => { finish = resolve; }) };
+    const vm = new TestMainAvatarViewModel(() => service, () => true, {});
+    const stale = vm.saveReferencePhoto('source', () => { published++; });
+    vm.invalidate(); finish({ avatarReferencePhotoUri: 'stale' });
+    await assert.rejects(stale, /取消保存/); assert.equal(published, 0);
+    const current = vm.saveReferencePhoto('source', () => { published++; });
+    finish({ avatarReferencePhotoUri: 'saved' });
+    assert.equal((await current).avatarReferencePhotoUri, 'saved'); assert.equal(published, 1);
+  }],
+  ['AVATAR-VM-01 invalidation prevents late image preparation from starting generation', async () => {
+    let finishImage;
+    let calls = 0;
+    const vm = new TestMainAvatarViewModel(() => ({ generateFromPort: async () => { calls++; return {}; } }),
+      () => true, { prepare: () => new Promise(resolve => { finishImage = resolve; }) });
+    const work = vm.generate('image_to_image', 'source', {}, vm.generation);
+    vm.invalidate();
+    finishImage('encoded');
+    assert.equal(await work, null);
+    assert.equal(calls, 0);
+  }],
+  ['AVATAR-VM-06 reentrant cleanup waits for image preparation', async () => {
+    let vm, finishImage, cleanup, settled = false;
+    vm = new TestMainAvatarViewModel(() => ({ generateFromPort: async () => ({}), settlePrevious: async () => true }),
+      () => true, { prepare: () => {
+        cleanup = vm.settleCleanup().then(value => { settled = true; return value; });
+        return new Promise(resolve => { finishImage = resolve; });
+      } });
+    const work = vm.generate('image_to_image', 'source', {}, vm.generation);
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(settled, false);
+    finishImage('encoded');
+    await work;
+    assert.equal(await cleanup, true);
+  }],
+  ['AVATAR-VM-02 cleanup waits for pending image preparation and reference save', async () => {
+    let finishImage, finishSave;
+    const service = { saveReferencePhoto: () => new Promise(resolve => { finishSave = resolve; }),
+      settlePrevious: async () => true };
+    const vm = new TestMainAvatarViewModel(() => service, () => true,
+      { prepare: () => new Promise(resolve => { finishImage = resolve; }) });
+    const work = vm.generate('image_to_image', 'source', {}, vm.generation);
+    const save = vm.saveReferencePhoto('source');
+    vm.invalidate();
+    let settled = false;
+    const cleanup = vm.settleCleanup().then(value => { settled = true; return value; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    finishImage('encoded');
+    await work;
+    assert.equal(settled, false);
+    finishSave({});
+    await assert.rejects(save, /已取消保存参考照片/);
+    assert.equal(await cleanup, true);
+  }],
+  ['CHAT-RUN-PROJECTION-01 formats cancellation and extracts snapshots', () => {
+    assert.equal(cancelledChatContent('', true), '本次回复已超时。');
+    assert.equal(cancelledChatContent(' <THINK>partial ', false), '<THINK>partial\n</think>\n\n已取消本次回复。');
+    assert.equal(cancelledChatContent('<think>x</think>done', true), '<think>x</think>done\n\n本次回复已超时。');
+    assert.equal(chatSnapshotImageFromLog('<img>file:///tmp/a.jpg<hw>', '/data'), 'file:///tmp/a.jpg');
+    assert.equal(chatSnapshotImageFromLog('agent_snapshot_123.jpg', '/data'), 'file:///data/agent_snapshot_123.jpg');
+    assert.equal(chatSnapshotImageFromLog('no image', '/data'), '');
+  }],
+  ['AGENT-VM-05 disposed view model does not read released workspace', () => {
+    const calls = [];
+    const workspace = { dispose() {}, routingPromptBlock() { calls.push('routing'); return 'old'; },
+      targetCount() { calls.push('count'); return 1; }, overviews() { calls.push('overviews'); return []; },
+      memoryEntries() { calls.push('memory'); return []; }, detail() { calls.push('detail'); return {}; } };
+    const vm = new TestMainAgentViewModel(() => workspace); vm.initialize('/files'); vm.dispose();
+    assert.equal(vm.routingPromptBlock(), ''); assert.equal(vm.targetCount(), 0);
+    assert.deepEqual(vm.overviews(), []); assert.deepEqual(vm.memoryEntries('a'), []);
+    assert.deepEqual(vm.detail('a'), { id: 'a', displayName: '', description: '', memoryEntries: [], audits: [] });
+    assert.deepEqual(calls, []);
+  }],
+  ['AGENT-VM-04 isolates attachment input and picker output', async () => {
+    let received, finish;
+    const selected = ['picked'];
+    const workspace = { send(_id, _text, images) { received = images; return new Promise(resolve => { finish = resolve; }); },
+      pickImages: async () => selected, dispose() {}, settleCleanup: async () => true };
+    const vm = new TestMainAgentViewModel(() => workspace); vm.initialize('/files');
+    const images = ['original'];
+    const pending = vm.send('a', 'text', images);
+    images.push('later'); assert.deepEqual(received, ['original']);
+    const picked = await vm.pickImages(2); picked.push('later');
+    assert.deepEqual(selected, ['picked']);
+    finish('ok'); assert.equal(await pending, 'ok');
+  }],
+  ['AGENT-VM-03 isolates workspace projections and chat history', async () => {
+    const memory = { id: 'm', text: 'original', createdAt: '', source: '' };
+    const call = { toolName: 'tool', argumentsText: '', success: true, terminal: false, contentPreview: '' };
+    const detail = { id: 'a', displayName: 'Agent', description: '', memoryEntries: [memory],
+      audits: [{ runId: 'r', startedAt: '', finishReason: '', userMessage: '', content: '', toolCalls: [call] }] };
+    const overview = { id: 'a', displayName: 'Agent', description: '', memoryCount: 1, auditCount: 1 };
+    const turn = { role: 'user', text: 'message', imagePaths: ['image'] };
+    const workspace = { overviews: () => [overview], memoryEntries: () => [memory], detail: () => detail,
+      history: async () => [turn], dispose() {}, settleCleanup: async () => true };
+    const vm = new TestMainAgentViewModel(() => workspace); vm.initialize('/files');
+    vm.overviews()[0].displayName = 'changed'; vm.memoryEntries('a')[0].text = 'changed';
+    const view = vm.detail('a'); view.memoryEntries[0].text = 'changed'; view.audits[0].toolCalls[0].toolName = 'changed';
+    (await vm.history('a'))[0].imagePaths.push('changed');
+    assert.equal(overview.displayName, 'Agent'); assert.equal(memory.text, 'original');
+    assert.equal(call.toolName, 'tool'); assert.deepEqual(turn.imagePaths, ['image']);
+  }],
+  ['AGENT-VM-02 cleanup isolates failures and retains only unfinished workspaces', async () => {
+    const calls = [], workspaces = [
+      { dispose() {}, settleCleanup() { calls.push('first'); throw new Error('failed'); } },
+      { dispose() {}, async settleCleanup() { calls.push('second'); return true; } },
+      { dispose() {}, async settleCleanup() { calls.push('current'); return true; } }
+    ];
+    let index = 0;
+    const vm = new TestMainAgentViewModel(() => workspaces[index++]);
+    vm.initialize('one'); vm.initialize('two'); vm.initialize('three');
+    assert.equal(await vm.settleCleanup(), false);
+    assert.deepEqual(calls, ['first', 'second', 'current']);
+    calls.length = 0;
+    workspaces[0].settleCleanup = async () => { calls.push('first'); return true; };
+    assert.equal(await vm.settleCleanup(), true);
+    assert.deepEqual(calls, ['first', 'current']);
+  }],
+  ['AGENT-VM-01 retains replaced workspaces during cleanup', async () => {
+    let finishOld;
+    let disposals = 0;
+    const oldCleanup = new Promise(resolve => { finishOld = resolve; });
+    const oldWorkspace = { dispose() { disposals++; }, settleCleanup: () => oldCleanup };
+    const nextWorkspace = { dispose() {}, settleCleanup: async () => true, routingPromptBlock: () => 'routing' };
+    let selected = oldWorkspace;
+    const vm = new TestMainAgentViewModel(() => selected);
+    vm.initialize('/files');
+    vm.initialize('/files');
+    assert.equal(disposals, 0);
+    const settling = vm.settleCleanup();
+    selected = nextWorkspace;
+    vm.initialize('/files');
+    finishOld(true);
+    assert.equal(await settling, false);
+    assert.equal(disposals, 1);
+    assert.equal(await vm.settleCleanup(), true);
+    assert.equal(vm.routingPromptBlock(), 'routing');
+  }],
+  ['AGENT-VM-STALE-03 stale history failures become cancellation', async () => {
+    let fail;
+    const old = { dispose() {}, settleCleanup: async () => true,
+      history: () => new Promise((_resolve, reject) => { fail = reject; }) };
+    const current = { dispose() {}, settleCleanup: async () => true,
+      history: async () => { throw new Error('current failure'); } };
+    let selected = old;
+    const vm = new TestMainAgentViewModel(() => selected);
+    vm.initialize('/files');
+    const history = vm.history('a');
+    selected = current;
+    vm.initialize('/files');
+    fail(new Error('stale failure'));
+    await assert.rejects(history, error => error.name === 'AgentOperationCancelledError');
+    await assert.rejects(vm.history('a'), /current failure/);
+  }],
+  ['AGENT-VM-STALE-02 replaced workspace rejects late history and clear results', async () => {
+    let finishHistory, finishClear;
+    const old = { dispose() {}, settleCleanup: async () => true,
+      history: () => new Promise(resolve => { finishHistory = resolve; }),
+      clear: () => new Promise(resolve => { finishClear = resolve; }) };
+    const current = { dispose() {}, settleCleanup: async () => true };
+    let selected = old;
+    const vm = new TestMainAgentViewModel(() => selected);
+    vm.initialize('/files');
+    const history = vm.history('a');
+    const clear = vm.clear('a');
+    selected = current;
+    vm.initialize('/files');
+    finishHistory([{ role: 'user', text: 'stale' }]);
+    finishClear();
+    await assert.rejects(history, /cancelled/i);
+    await assert.rejects(clear, /cancelled/i);
+  }],
+  ['AGENT-VM-STALE-01 replaced workspace cannot publish late command results', async () => {
+    let finishSend, finishPick;
+    const old = { dispose() {}, settleCleanup: async () => true,
+      send: () => new Promise(resolve => { finishSend = resolve; }),
+      pickImages: () => new Promise(resolve => { finishPick = resolve; }) };
+    const current = { dispose() {}, settleCleanup: async () => true };
+    let selected = old;
+    const vm = new TestMainAgentViewModel(() => selected);
+    vm.initialize('/files');
+    const send = vm.send('a', 'hello', []);
+    const pick = vm.pickImages(1);
+    selected = current;
+    vm.initialize('/files');
+    finishSend('stale');
+    finishPick(['stale-image']);
+    await assert.rejects(send, /cancelled/i);
+    assert.deepEqual(await pick, []);
+  }],
+  ['AGENT-VM-DISPOSE-01 disposed workspace cannot start commands', async () => {
+    const calls = [];
+    const workspace = { dispose() { calls.push('dispose'); }, settleCleanup: async () => true,
+      send: async () => { calls.push('send'); return 'result'; },
+      clear: async () => { calls.push('clear'); }, history: async () => { calls.push('history'); return []; },
+      pickImages: async () => { calls.push('pick'); return []; }, cancelActive() { calls.push('cancel'); } };
+    const vm = new TestMainAgentViewModel(() => workspace);
+    vm.initialize('/files');
+    vm.dispose();
+    await assert.rejects(vm.send('a', 'text', []), /not initialized|disposed/i);
+    await vm.clear('a');
+    assert.deepEqual(await vm.history('a'), []);
+    assert.deepEqual(await vm.pickImages(1), []);
+    vm.cancelActive();
+    assert.deepEqual(calls, ['dispose']);
+    assert.equal(await vm.settleCleanup(), true);
+  }],
+  ['AGENT-VM-REENTRY-02 factory reentry keeps the newest workspace and cleans the stale one', async () => {
+    let vm, calls = 0, staleDisposals = 0;
+    const latest = { dispose() {}, settleCleanup: async () => true, routingPromptBlock: () => 'latest' };
+    const stale = { dispose() { staleDisposals++; }, settleCleanup: async () => true, routingPromptBlock: () => 'stale' };
+    vm = new TestMainAgentViewModel(() => {
+      if (++calls === 1) { vm.initialize('/files'); return stale; }
+      return latest;
+    });
+    vm.initialize('/files');
+    assert.equal(vm.routingPromptBlock(), 'latest');
+    assert.equal(staleDisposals, 1);
+    assert.equal(await vm.settleCleanup(), true);
+  }],
+  ['AGENT-VM-REENTRY-01 replacement retains the newest workspace when disposal reenters', async () => {
+    let vm, current, reentered = false;
+    const disposed = [];
+    const third = { dispose() { disposed.push('third'); }, settleCleanup: async () => true,
+      routingPromptBlock: () => 'third' };
+    const second = { dispose() { disposed.push('second'); }, settleCleanup: async () => true,
+      routingPromptBlock: () => 'second' };
+    const first = { dispose() {
+      disposed.push('first');
+      if (!reentered) { reentered = true; current = third; vm.initialize('/files'); }
+    }, settleCleanup: async () => true, routingPromptBlock: () => 'first' };
+    current = first;
+    vm = new TestMainAgentViewModel(() => current);
+    vm.initialize('/files');
+    current = second;
+    vm.initialize('/files');
+    assert.equal(vm.routingPromptBlock(), 'third');
+    assert.deepEqual(disposed, ['first', 'second']);
+    assert.equal(await vm.settleCleanup(), true);
+  }],
+  ['RECOMMENDATION-VM-04 cleanup isolates synchronous failure and retries only failed resource', async () => {
+    const calls = [], items = [
+      { dispose() {}, settleCleanup() { calls.push('first'); if (calls.filter(x => x === 'first').length === 1) throw new Error('failed'); return Promise.resolve(true); } },
+      { dispose() {}, async settleCleanup() { calls.push('second'); return true; } },
+      { dispose() {}, async settleCleanup() { calls.push('current'); return true; } }
+    ];
+    let index = 0;
+    const vm = new TestMainRecommendationViewModel(() => items[index++], () => {}, { nowMs: () => 0 });
+    vm.initialize('one'); vm.initialize('two'); vm.initialize('three');
+    assert.equal(await vm.settleCleanup(), false);
+    assert.deepEqual(calls, ['first', 'second', 'current']);
+    calls.length = 0;
+    items[0].settleCleanup = async () => { calls.push('first'); return true; };
+    assert.equal(await vm.settleCleanup(), true);
+    assert.deepEqual(calls, ['first', 'current']);
+  }],
+  ['RECOMMENDATION-VM-03 retains stale coordinator when dispose throws', async () => {
+    const settled = [];
+    const stale = { dispose() { throw new Error('dispose failed'); }, async settleCleanup() { settled.push('stale'); return true; } };
+    const current = { dispose() {}, async settleCleanup() { settled.push('current'); return true; } };
+    let vm, nested = false;
+    vm = new TestMainRecommendationViewModel(() => {
+      if (!nested) { nested = true; vm.initialize('/new'); return stale; }
+      return current;
+    }, () => {}, { nowMs: () => 0 });
+    assert.throws(() => vm.initialize('/old'), /dispose failed/);
+    assert.equal(await vm.settleCleanup(), true);
+    assert.deepEqual(settled, ['stale', 'current']);
+  }],
+  ['RECOMMENDATION-VM-02 isolates nested candidate and evidence snapshots', () => {
+    let publish, observed;
+    const coordinator = { dispose() {}, invalidate() {}, settleCleanup: async () => true };
+    const vm = new TestMainRecommendationViewModel((_dir, callback) => { publish = callback; return coordinator; },
+      items => { observed = items; }, { nowMs: () => 0 });
+    vm.initialize('/files');
+    const item = { candidate: { id: 'id', scenarioId: 's', title: 'title', desc: '', reason: '', topic: '',
+      evidence: [{ ref: 'ref', label: 'label' }], category: '', generatedBy: '' },
+      score: 1, createdAt: '', expiresAt: '', state: '' };
+    publish([item]);
+    item.candidate.title = 'changed'; item.candidate.evidence[0].label = 'changed';
+    assert.equal(vm.snapshot()[0].candidate.title, 'title');
+    assert.equal(vm.snapshot()[0].candidate.evidence[0].label, 'label');
+    observed[0].candidate.evidence[0].label = 'observer';
+    assert.equal(vm.snapshot()[0].candidate.evidence[0].label, 'label');
+  }],
+  ['RECOMMENDATION-VM-01 retains replaced coordinators during cleanup', async () => {
+    let resolveOld;
+    const events = [];
+    const makeCoordinator = (settle) => ({ dispose() { events.push('dispose'); }, invalidate() {},
+      refresh: async () => {}, recordFeedback() {}, trigger(value) { events.push(value); }, settleCleanup: settle });
+    let selected;
+    const publishers = [], snapshots = [];
+    const vm = new TestMainRecommendationViewModel((_dir, publish) => { publishers.push(publish); return selected; },
+      items => snapshots.push(items), { nowMs: () => Date.parse('2026-01-02T00:00:00Z') });
+    const oldCleanup = new Promise(resolve => { resolveOld = resolve; });
+    selected = makeCoordinator(() => oldCleanup);
+    vm.initialize('/files');
+    const settling = vm.settleCleanup();
+    selected = makeCoordinator(async () => true);
+    vm.initialize('/files');
+    const item = { candidate: { id: 'current', scenarioId: '', title: '', desc: '', reason: '', topic: '',
+      evidence: [], category: '', generatedBy: '' }, score: 0, createdAt: '', expiresAt: '', state: '' };
+    publishers[0]([item]);
+    publishers[1]([item]);
+    assert.equal(snapshots.length, 1); assert.equal(snapshots[0][0].candidate.id, 'current');
+    vm.expressDetected();
+    resolveOld(true);
+    assert.equal(await settling, false);
+    assert.equal(await vm.settleCleanup(), true);
+    assert.equal(events[0], 'dispose');
+    assert.equal(events[1].firedAt, '2026-01-02T00:00:00.000Z');
+    assert.equal(events[1].scenarioId, 'express');
+    vm.dispose();
+    const count = events.length;
+    vm.initialize('/files');
+    vm.expressDetected();
+    vm.feedback('item', 'dismiss');
+    await vm.refresh();
+    publishers[1]([item]);
+    assert.equal(events.length, count);
+    assert.equal(snapshots.length, 1);
+  }],
+  ['CHAT-ATTACHMENT-VM-01 owns normalized attachments and isolated snapshots', () => {
+    const vm = new TestChatAttachmentViewModel();
+    const first = vm.add([' a ', 'a', '', 'b']);
+    assert.deepEqual(first.uris, ['a', 'b']);
+    assert.equal(first.addedCount, 2);
+    first.uris.push('external');
+    assert.deepEqual(vm.snapshot(), ['a', 'b']);
+    const next = vm.add(['c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']);
+    assert.equal(next.addedCount, 7);
+    assert.equal(vm.remaining(), 0);
+    assert.deepEqual(vm.clear(), []);
+    assert.equal(vm.remaining(), 9);
+  }],
+  ['CHAT-ATTACHMENT-VM-05 older result cannot replace a newer attachment snapshot', () => {
+    const vm = new TestChatAttachmentViewModel();
+    const first = vm.add(['one']);
+    const second = vm.add(['two']);
+    assert.equal(vm.isCurrentResult(first), false);
+    assert.equal(vm.isCurrentResult(second), true);
+    assert.deepEqual(vm.snapshot(), ['one', 'two']);
+  }],
+  ['CHAT-ATTACHMENT-VM-04 completed selection cannot publish after clear', async () => {
+    const vm = new TestChatAttachmentViewModel(() => ({}), { selectImageUris: async () => ['picked'] });
+    const result = await vm.pickPhotos();
+    assert.equal(vm.isCurrentResult(result), true);
+    vm.clear();
+    assert.equal(vm.isCurrentResult(result), false);
+    assert.deepEqual(vm.snapshot(), []);
+  }],
+  ['CHAT-ATTACHMENT-VM-03 clearing attachments invalidates pending selection', async () => {
+    let resolvePick;
+    const vm = new TestChatAttachmentViewModel(() => ({}),
+      { selectImageUris: () => new Promise(resolve => { resolvePick = resolve; }) });
+    vm.add(['existing']);
+    const pending = vm.pickPhotos();
+    vm.clear();
+    resolvePick(['late']);
+    assert.equal(await pending, null);
+    assert.deepEqual(vm.snapshot(), []);
+  }],
+  ['CHAT-ATTACHMENT-VM-02 stale selections cannot add images or surface errors', async () => {
+    let resolvePick;
+    let rejectCapture;
+    const vm = new TestChatAttachmentViewModel(
+      () => ({ capture: () => new Promise((resolve, reject) => { rejectCapture = reject; }) }),
+      { selectImageUris: () => new Promise(resolve => { resolvePick = resolve; }) });
+    const picked = vm.pickPhotos();
+    const captured = vm.takePhoto('dir');
+    vm.invalidateSelection();
+    resolvePick(['late']);
+    rejectCapture(new Error('late failure'));
+    assert.equal(await picked, null);
+    assert.equal(await captured, null);
+    assert.deepEqual(vm.snapshot(), []);
+  }],
+  ['CHAT-IMAGE-01 context is request-local and cancellation stops later encoding', async () => {
+    let release, started, active = true;
+    const calls = [], wait = new Promise(resolve => { started = resolve; });
+    const useCase = new ChatImageContextUseCase({ encodeUri(uri) { calls.push(uri); started(); return new Promise(resolve => { release = resolve; }); } });
+    const messages = [{ role: 'user', content: 'old' }, { role: 'assistant', content: 'response' }];
+    const current = { content: 'question', imagePaths: ['one', 'two'] };
+    const pending = useCase.prepare(messages, current, () => { if (!active) throw new Error('cancelled'); });
+    await wait;
+    active = false; release('encoded');
+    await assert.rejects(pending, /cancelled/);
+    assert.deepEqual(calls, ['one']);
+    assert.equal(messages[0].content, 'old');
+    const completed = await new ChatImageContextUseCase({ async encodeUri(uri) { return 'data:' + uri; } })
+      .prepare(messages, current, () => {});
+    assert.deepEqual(completed.imageDataUrls, ['data:one', 'data:two']);
+    assert.equal(completed.messages[0].content[0].text, 'question');
+    assert.equal(messages[0].content, 'old');
+    const normalized = await new ChatImageContextUseCase({ async encodeUri(uri) { return uri; } })
+      .prepare(messages, { content: ' ', imagePaths: [' a ', 'a', '', ...Array.from({ length: 10 }, (_, i) => String(i))] }, () => {});
+    assert.equal(normalized.imageDataUrls.length, 9);
+    assert.equal(normalized.messages[0].content[0].text, '请分析这张图片。');
+    assert.equal(normalized.messages[0].content.length, 10);
+  }],
+  ['AVATAR-IMAGE-01 prepares reference images through the injected encoder', async () => {
+    const calls = [];
+    const useCase = new PrepareAvatarImageUseCase({ async encodeUri(uri) { calls.push(uri); return 'encoded'; } });
+    assert.equal(await useCase.prepare('text_to_image', ''), '');
+    await assert.rejects(useCase.prepare('image_to_image', '  '), /参考照片/);
+    assert.equal(await useCase.prepare('image_to_image', ' https://example.test/a '), 'https://example.test/a');
+    assert.equal(await useCase.prepare('image_to_image', ' file:///a '), 'encoded');
+    assert.deepEqual(calls, ['file:///a']);
+    const failed = new PrepareAvatarImageUseCase({ async encodeUri() { throw new Error('encode failed'); } });
+    await assert.rejects(failed.prepare('image_to_image', 'file:///a'), /encode failed/);
+  }],
+  ['CHAT-PROJECTION-01 streams only into the matching session without mutating history', async () => {
+    const messages = [{ id: 'm', role: 'assistant', kind: 'chat', content: 'old', createdAt: 1, imagePaths: ['a'] }];
+    const snapshot = { sessionId: 's', messageId: 'm', visibleContent: 'new', visibleTrace: ['step'], active: true };
+    assert.equal(projectChatMessages(messages, 'other', snapshot, 2, false), messages);
+    const projected = projectChatMessages(messages, 's', snapshot, 2, false);
+    assert.equal(projected[0].content, 'new');
+    assert.equal(projected[0].streamingActive, true);
+    assert.equal(projected[0].streamingVersion, 2);
+    projected[0].trace.push('changed');
+    assert.deepEqual(snapshot.visibleTrace, ['step']);
+    assert.equal(messages[0].content, 'old');
+    assert.equal(projectChatMessages(messages, 's', { ...snapshot, messageId: 'missing' }, 2, false), messages);
+  }],
+  ['CHAT-PROJECTION-05 disposal clears active streams and busy state', () => {
+    const vm = new ChatDisplayViewModel();
+    const messages = [{ id: 'm', role: 'assistant', kind: 'chat', content: 'saved', createdAt: 1 }];
+    const snapshot = { sessionId: 's', messageId: 'm', targetContentLength: 3, visibleContent: 'old',
+      visibleTrace: [], active: true, complete: false };
+    vm.updateCloud(snapshot); vm.updateShare(snapshot); vm.setShareRequestActive(true);
+    vm.setChatBusy(true); vm.setPlannerBusy(true);
+    vm.dispose();
+    vm.updateCloud(snapshot); vm.updateShare(snapshot); vm.setShareRequestActive(true);
+    vm.setChatBusy(true); vm.setPlannerBusy(true);
+    assert.equal(vm.isBusy(), false);
+    assert.equal(vm.messages(messages, 's', 1), messages);
+  }],
+  ['CHAT-PROJECTION-04 combines chat and planner activity independently', () => {
+    const vm = new ChatDisplayViewModel();
+    assert.equal(vm.isBusy(), false);
+    vm.setChatBusy(true); vm.setPlannerBusy(true);
+    vm.setChatBusy(false); assert.equal(vm.isBusy(), true);
+    vm.setChatBusy(true); vm.setPlannerBusy(false); assert.equal(vm.isBusy(), true);
+    vm.setChatBusy(false); assert.equal(vm.isBusy(), false);
+  }],
+  ['CHAT-PROJECTION-03 owns incoming cloud and share snapshots', () => {
+    const vm = new ChatDisplayViewModel();
+    const messages = [{ id: 'm', role: 'assistant', kind: 'chat', content: 'old', createdAt: 1 }];
+    const snapshot = { sessionId: 's', messageId: 'm', targetContentLength: 3, visibleContent: 'new',
+      visibleTrace: ['step'], active: true, complete: false };
+    vm.updateCloud(snapshot);
+    snapshot.visibleContent = 'changed'; snapshot.visibleTrace.push('changed');
+    assert.equal(vm.messages(messages, 's', 1)[0].content, 'new');
+    assert.deepEqual(vm.messages(messages, 's', 1)[0].trace, ['step']);
+    vm.updateShare(snapshot);
+    snapshot.visibleContent = 'later'; snapshot.visibleTrace.push('later');
+    assert.equal(vm.messages(messages, 's', 2)[0].content, 'changed');
+    assert.deepEqual(vm.messages(messages, 's', 2)[0].trace, ['step', 'changed']);
+  }],
+  ['CHAT-PROJECTION-02 share stream takes precedence only in its own session', async () => {
+    const vm = new ChatDisplayViewModel();
+    const messages = [{ id: 'm', role: 'assistant', kind: 'chat', content: 'old', createdAt: 1 }];
+    vm.updateCloud({ sessionId: 'cloud', messageId: 'm', visibleContent: 'cloud', visibleTrace: [], active: true });
+    vm.updateShare({ sessionId: 'share', messageId: 'm', visibleContent: 'share', visibleTrace: [], active: false });
+    vm.setShareRequestActive(true);
+    assert.equal(vm.messages(messages, 'share', 3)[0].content, 'share');
+    assert.equal(vm.messages(messages, 'share', 3)[0].streamingActive, true);
+    assert.equal(vm.messages(messages, 'cloud', 4)[0].content, 'cloud');
+    vm.setShareRequestActive(false);
+    assert.equal(vm.messages(messages, 'share', 5), messages);
+  }],
+  ['MIG-AGENT-SESSION-03 concurrent writers serialize and failed writes preserve history', async () => {
+    let raw = null, release, fail = false, writes = 0;
+    const sandbox = { resolve: path => '/agent/' + path, readTextForUpdate: () => raw,
+      storageRef: () => ({ writeAtomic(_path, content) { writes++; return new Promise((resolve, reject) => {
+        release = () => { if (fail) reject(new Error('write failed')); else { raw = content; resolve(); } };
+      }); } }) };
+    const first = new TestSandboxSessionStore(sandbox), second = new TestSandboxSessionStore(sandbox);
+    const message = id => ({ id, role: 'user', kind: 'chat', content: id, createdAt: 1 });
+    const one = first.appendUser(message('one'));
+    const two = second.appendUser(message('two'));
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(writes, 1);
+    release(); await one;
+    while (writes < 2) await Promise.resolve();
+    release(); await two;
+    assert.deepEqual((await first.loadHistory()).map(item => item.id), ['one', 'two']);
+    fail = true;
+    const failed = first.appendUser(message('three'));
+    const rejected = assert.rejects(failed, /write failed/);
+    while (writes < 3) await Promise.resolve();
+    release(); await rejected;
+    assert.deepEqual((await second.loadHistory()).map(item => item.id), ['one', 'two']);
+    fail = false;
+    const recovered = second.appendUser(message('four'));
+    while (writes < 4) await Promise.resolve();
+    release(); await recovered;
+    assert.deepEqual((await first.loadHistory()).map(item => item.id), ['one', 'two', 'four']);
+  }],
+  ['MIG-AGENT-SESSION-02 permission failures never become empty sessions', async () => {
+    let writes = 0;
+    const sandbox = { resolve: path => path, readTextForUpdate() { throw new Error('permission denied'); },
+      storageRef: () => ({ async writeAtomic() { writes++; } }) };
+    const store = new TestSandboxSessionStore(sandbox);
+    await assert.rejects(store.loadHistory(), /permission denied/);
+    await assert.rejects(store.clear(), /permission denied/);
+    assert.equal(writes, 0);
+    sandbox.readTextForUpdate = () => null;
+    assert.deepEqual(await store.loadHistory(), []);
+  }],
+  ['MIG-AGENT-SESSION-01 unreadable and future sessions cannot be overwritten', async () => {
+    let raw = '{invalid', writes = 0;
+    const sandbox = { resolve: path => path, readTextForUpdate() { return raw; },
+      storageRef: () => ({ async writeAtomic(_path, value) { writes++; raw = value; } }) };
+    const store = new TestSandboxSessionStore(sandbox);
+    await assert.rejects(store.loadHistory(), /unreadable/);
+    await assert.rejects(store.clear(), /unreadable/);
+    assert.equal(raw, '{invalid');
+    raw = JSON.stringify({ schemaVersion: 3, messages: [], entries: [], sequence: 0, future: true });
+    await assert.rejects(store.loadHistory(), /unsupported/);
+    await assert.rejects(store.clear(), /unsupported/);
+    assert.equal(JSON.parse(raw).future, true);
+    raw = JSON.stringify({ schemaVersion: 2, messages: [], entries: null, sequence: 0 });
+    await assert.rejects(store.clear(), /unreadable/);
+    assert.equal(writes, 0);
+    raw = JSON.stringify({ messages: [{ id: 'legacy', role: 'user', kind: 'chat', content: 'hello', createdAt: 1 }] });
+    assert.equal((await store.loadHistory())[0].id, 'legacy');
+    assert.equal(JSON.parse(raw).schemaVersion, 2);
+    assert.equal(writes, 1);
+    raw = JSON.stringify({ schemaVersion: 1, messages: [], entries: [], sequence: 0 });
+    await store.loadHistory();
+    assert.equal(JSON.parse(raw).schemaVersion, 2);
+    assert.equal(writes, 2);
+  }],
+  ['MIG-CHAT-01 legacy session normalizes and round-trips through storage', async () => {
+    const fixture = await fs.readFile(new URL('./fixtures/legacy-chat-session.json', import.meta.url), 'utf8');
+    const files = new Map([['/user/chat-sessions/sessions/legacy-1.json', fixture]]);
+    TestChatSessionStorage.ensureWorkspace = () => {};
+    TestChatSessionStorage.readText = path => { if (!files.has(path)) throw new Error('missing'); return files.get(path); };
+    TestChatSessionStorage.writeText = (path, value) => { files.set(path, value); };
+    TestChatSessionStorage.upsertSummary = () => {};
+    const loaded = TestChatSessionStorage.loadSession('/user', 'legacy-1');
+    assert.equal(loaded.mode, 'cloud_agent');
+    assert.equal(loaded.messages[0].content, 'visible answer');
+    assert.equal(loaded.messages[0].thinkingContent, 'private reasoning');
+    assert.deepEqual(loaded.messages[0].trace, []);
+    TestChatSessionStorage.saveSession('/user', loaded);
+    const persisted = JSON.parse(files.get('/user/chat-sessions/sessions/legacy-1.json'));
+    assert.equal(persisted.unknownField, undefined);
+    assert.equal(persisted.messages[0].unknownMessageField, undefined);
+    const roundTrip = TestChatSessionStorage.loadSession('/user', 'legacy-1');
+    const { unknownField: _ignored, ...knownFields } = loaded;
+    assert.deepEqual(roundTrip, JSON.parse(JSON.stringify(knownFields)));
+  }],
+  ['MIG-CHAT-02 unreadable session does not remove its index entry', async () => {
+    let removed = 0;
+    TestChatSessionStorage.ensureWorkspace = () => {};
+    TestChatSessionStorage.readText = () => { throw new Error('temporary storage error'); };
+    TestChatSessionStorage.removeFromIndex = () => { removed++; };
+    assert.equal(TestChatSessionStorage.loadSession('/user', 'legacy-1'), null);
+    TestChatSessionStorage.readText = () => '{invalid';
+    assert.equal(TestChatSessionStorage.loadSession('/user', 'legacy-1'), null);
+    assert.equal(removed, 0);
+  }],
+  ['MIG-STORE-01 in-place migration is persisted and invalid versions never write', async () => {
+    let raw = JSON.stringify({ schemaVersion: 1, value: 'legacy', unknown: { keep: true } }), writes = 0;
+    const files = { async read() { return raw; }, async write() { throw new Error('unsafe write'); },
+      async writeAtomic(_path, value) { writes++; raw = value; } };
+    const chain = new MigrationChain([{ fromVersion: 1, toVersion: 2, migrate(doc) { doc.schemaVersion = 2; return doc; } }]);
+    const store = new VersionedDocumentStore(files, chain, 2);
+    const result = await store.load('legacy.json');
+    assert.equal(result.schemaVersion, 2);
+    assert.deepEqual(JSON.parse(raw), { schemaVersion: 2, value: 'legacy', unknown: { keep: true } });
+    assert.equal(writes, 1);
+    raw = JSON.stringify({ schemaVersion: '1', value: 'invalid' });
+    await assert.rejects(store.load('invalid.json'), /positive integers/);
+    assert.equal(writes, 1);
+    let invoked = false;
+    const overshoot = new MigrationChain([{ fromVersion: 1, toVersion: 3, migrate(doc) { invoked = true; return doc; } }]);
+    assert.throws(() => overshoot.migrate({ schemaVersion: 1 }, 2), /exceeds target/);
+    assert.equal(invoked, false);
+    assert.throws(() => new VersionedDocumentStore(files, chain, NaN), /positive integer/);
+  }],
+  ['MIG-STORE-03 migration and save serialize across stores sharing an adapter', async () => {
+    let raw = JSON.stringify({ schemaVersion: 1, value: 'old' }), release;
+    const files = { read: () => new Promise(resolve => { release = () => resolve(raw); }),
+      async writeAtomic(_path, content) { raw = content; } };
+    const chain = new MigrationChain([{ fromVersion: 1, toVersion: 2, migrate(doc) { doc.schemaVersion = 2; return doc; } }]);
+    const first = new VersionedDocumentStore(files, chain, 2);
+    const second = new VersionedDocumentStore(files, chain, 2);
+    const loading = first.load('same.json');
+    await Promise.resolve();
+    const saving = second.save('same.json', { schemaVersion: 2, value: 'new' });
+    release();
+    assert.equal((await loading).value, 'old');
+    await saving;
+    assert.deepEqual(JSON.parse(raw), { schemaVersion: 2, value: 'new' });
+    files.writeAtomic = async () => { throw new Error('failed'); };
+    await assert.rejects(first.save('same.json', { schemaVersion: 2 }), /failed/);
+    files.writeAtomic = async (_path, content) => { raw = content; };
+    await second.save('same.json', { schemaVersion: 2, value: 'recovered' });
+    assert.equal(JSON.parse(raw).value, 'recovered');
+  }],
+  ['MIG-READ-01 strict update reads distinguish missing, denied and short reads', async () => {
+    const api = globalThis.__strictReadFs, reader = new StrictReadTest();
+    api.openSync = () => { throw { code: 13900002 }; };
+    assert.equal(reader.readTextForUpdate('/missing'), null);
+    api.openSync = () => { throw { code: 13900012 }; };
+    assert.throws(() => reader.readTextForUpdate('/denied'), error => error.code === 13900012);
+    let closes = 0;
+    api.openSync = () => ({ fd: 7 }); api.statSync = () => ({ size: 2 });
+    api.readSync = () => 1; api.closeSync = () => { closes++; };
+    assert.throws(() => reader.readTextForUpdate('/short'), /incomplete file read/);
+    assert.equal(closes, 1);
+  }],
+  ['MIG-ATOMIC-04 queued validation invalidates another storage instance cache', async () => {
+    let disk = 'old', complete, starts = 0, cache = 'old';
+    globalThis.__atomicWriterTest = { create() { return { startWrite() { starts++; return { on() {},
+      write(content, _encoding, callback) { complete = () => { disk = content; callback(); }; } }; },
+      finishWrite() {}, failWrite() {} }; } };
+    const firstStorage = { dirname: () => '/parent', ensureDir() {}, prepareExternalWrite() {}, invalidateExternalWrite() {} };
+    const secondStorage = { dirname: () => '/parent', ensureDir() {}, prepareExternalWrite() {},
+      invalidateExternalWrite() { cache = disk; } };
+    const first = AtomicTextWriter.write(firstStorage, '/parent/cache-test', 'new');
+    const second = AtomicTextWriter.writeChecked(secondStorage, '/parent/cache-test', 'stale', () => cache === 'old');
+    const rejected = assert.rejects(second, /atomic_write_check_failed/);
+    await Promise.resolve(); await Promise.resolve();
+    complete();
+    await first;
+    await rejected;
+    assert.equal(disk, 'new');
+    assert.equal(starts, 1);
+    delete globalThis.__atomicWriterTest;
+  }],
+  ['MIG-ATOMIC-03 queued validation observes the preceding committed write', async () => {
+    let stored = 'old', complete, starts = 0;
+    globalThis.__atomicWriterTest = { create() { return { startWrite() { starts++; return { on() {},
+      write(content, _encoding, callback) { complete = () => { stored = content; callback(); }; } }; },
+      finishWrite() {}, failWrite() {} }; } };
+    const storage = { dirname: () => '/parent', ensureDir() {}, prepareExternalWrite() {}, invalidateExternalWrite() {} };
+    const first = AtomicTextWriter.writeChecked(storage, '/parent/checked', 'first', () => stored === 'old');
+    const second = AtomicTextWriter.writeChecked(storage, '/parent/checked', 'second', () => stored === 'old');
+    const rejected = assert.rejects(second, /atomic_write_check_failed/);
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(starts, 1);
+    complete();
+    await first;
+    await rejected;
+    assert.equal(stored, 'first');
+    assert.equal(starts, 1);
+    delete globalThis.__atomicWriterTest;
+  }],
+  ['MIG-ATOMIC-01 serializes same-path writes and rolls back failed attempts', async () => {
+    const attempts = [];
+    globalThis.__atomicWriterTest = { create(path) {
+      const attempt = { path, finish: 0, rollback: 0 };
+      attempts.push(attempt);
+      return { startWrite() { return { on(_event, callback) { attempt.error = callback; },
+        write(content, _encoding, callback) { attempt.content = content; attempt.complete = callback; },
+        end(_chunk, _encoding, callback) { attempt.content = ''; attempt.complete = callback; } }; },
+        finishWrite() { attempt.finish++; }, failWrite() { attempt.rollback++; } };
+    } };
+    const storage = { dirname: () => '/parent', ensureDir() {}, prepareExternalWrite() {}, invalidateExternalWrite() {} };
+    const first = AtomicTextWriter.write(storage, '/parent/a', 'first');
+    const rejected = assert.rejects(first, /atomic_write_failed/);
+    const second = AtomicTextWriter.write(storage, '/parent/a', 'second');
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(attempts.length, 1);
+    attempts[0].error();
+    await rejected;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(attempts[0].rollback, 1);
+    assert.equal(attempts[0].finish, 0);
+    assert.equal(attempts.length, 2);
+    attempts[0].complete();
+    attempts[1].complete();
+    await second;
+    assert.equal(attempts[1].finish, 1);
+    assert.equal(attempts[1].rollback, 0);
+    delete globalThis.__atomicWriterTest;
+  }],
+  ['MIG-ATOMIC-02 rollback failure blocks later writes only on the affected path', async () => {
+    const attempts = [];
+    globalThis.__atomicWriterTest = { create(path) {
+      const attempt = { path };
+      attempts.push(attempt);
+      return { startWrite() { return { on(_event, callback) { attempt.error = callback; },
+        write(_content, _encoding, callback) { attempt.complete = callback; } }; },
+        finishWrite() {}, failWrite() { throw new Error('private failure'); } };
+    } };
+    const storage = { dirname: () => '/parent', ensureDir() {}, prepareExternalWrite() {}, invalidateExternalWrite() {} };
+    const first = AtomicTextWriter.write(storage, '/parent/rollback-failed', 'first');
+    const failed = assert.rejects(first, /^Error: atomic_rollback_failed$/);
+    await Promise.resolve(); await Promise.resolve();
+    attempts[0].error();
+    await failed;
+    await assert.rejects(AtomicTextWriter.write(storage, '/parent/rollback-failed', 'next'), /atomic_rollback_unresolved/);
+    assert.equal(attempts.length, 1);
+    const other = AtomicTextWriter.write(storage, '/parent/other', 'ok');
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(attempts.length, 2);
+    attempts[1].complete();
+    await other;
+    delete globalThis.__atomicWriterTest;
+  }],
+  ['MIG-STORE-02 migration requires atomic persistence and preserves original on failure', async () => {
+    const original = JSON.stringify({ schemaVersion: 1, value: 'legacy' });
+    let raw = original, writes = 0;
+    const files = { async read() { return raw; }, async write() { writes++; raw = 'corrupt'; } };
+    const chain = new MigrationChain([{ fromVersion: 1, toVersion: 2, migrate(doc) { doc.schemaVersion = 2; return doc; } }]);
+    const store = new VersionedDocumentStore(files, chain, 2);
+    await assert.rejects(store.load('legacy.json'), /Atomic document writes are not configured/);
+    await assert.rejects(store.save('legacy.json', { schemaVersion: 2 }), /Atomic document writes are not configured/);
+    assert.equal(raw, original);
+    assert.equal(writes, 0);
+    files.writeAtomic = async () => { throw new Error('write failed'); };
+    await assert.rejects(store.load('legacy.json'), /write failed/);
+    assert.equal(raw, original);
+  }],
+  ['MIG-CHECKPOINT-01 legacy checkpoint preserves fields and enforces scope and id', async () => {
+    const raw = await fs.readFile(new URL('./fixtures/legacy-checkpoint-v1.json', import.meta.url), 'utf8');
+    const files = new Map([['checkpoints/run_1-iteration-2.json', raw]]);
+    const sandbox = { resolve: path => path, exists: path => files.has(path),
+      readTextForUpdate: path => files.has(path) ? files.get(path) : null,
+      readJson: (path, fallback) => { try { return JSON.parse(files.get(path)); } catch { return fallback; } },
+      writeJsonAtomic: (path, value) => files.set(path, JSON.stringify(value)),
+      storageRef: () => ({ ensureDir() {}, async writeAtomic(path, content) { files.set(path, content); },
+        removeFile(path) { files.delete(path); } }) };
+    const store = new SandboxCheckpointStore(sandbox);
+    const scope = { agentId: 'main', sessionNamespace: 'main/user/session/session', runId: 'run:1' };
+    const checkpoint = await store.load('run:1-iteration-2', scope);
+    assert.equal(checkpoint.unknownFutureField, 'preserve');
+    await store.save(checkpoint, scope);
+    assert.deepEqual(JSON.parse(files.get('checkpoints/run_1-iteration-2.json')), JSON.parse(raw));
+    await assert.rejects(store.load('run:1-iteration-2', { ...scope, sessionNamespace: 'other' }), /scope mismatch/);
+    assert.equal((await store.load('run:1-iteration-2', { ...scope, runId: 'resume-run' })).runId, 'run:1');
+    await assert.rejects(store.load('run_1-iteration-2', scope), /scope mismatch/);
+    await assert.rejects(store.save({ ...checkpoint, checkpointId: 'run_1-iteration-2' }, scope), /scope mismatch/);
+    await assert.rejects(store.delete('run:1-iteration-2', { ...scope, sessionNamespace: 'other' }), /scope mismatch/);
+    assert.ok(files.has('checkpoints/run_1-iteration-2.json'));
+    await store.delete('run:1-iteration-2', scope);
+    assert.equal(await store.load('run:1-iteration-2', scope), null);
+  }],
+  ['MIG-CHECKPOINT-03 concurrent colliding ids cannot overwrite or delete another checkpoint', async () => {
+    const files = new Map();
+    let release;
+    const storage = { ensureDir() {}, removeFile(path) { files.delete(path); },
+      writeAtomic(path, content) { return new Promise(resolve => { release = () => { files.set(path, content); resolve(); }; }); } };
+    const sandbox = { resolve: path => '/agent/' + path, exists: path => files.has('/agent/' + path),
+      readTextForUpdate: path => files.has('/agent/' + path) ? files.get('/agent/' + path) : null,
+      readJson: (path, fallback) => { try { return JSON.parse(files.get('/agent/' + path)); } catch { return fallback; } },
+      storageRef: () => storage };
+    const first = new SandboxCheckpointStore(sandbox), second = new SandboxCheckpointStore(sandbox);
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const original = { schemaVersion: 1, checkpointId: 'id:1', agentId: 'main', scopeNamespace: 'ns', runId: 'run' };
+    const saving = first.save(original, scope);
+    await Promise.resolve();
+    const colliding = second.save({ ...original, checkpointId: 'id_1' }, scope);
+    const rejected = assert.rejects(colliding, /scope mismatch/);
+    const reading = second.load('id:1', scope);
+    release();
+    await saving;
+    await rejected;
+    assert.equal((await reading).checkpointId, 'id:1');
+    await assert.rejects(second.delete('id_1', scope), /scope mismatch/);
+    assert.equal(files.has('/agent/checkpoints/id_1.json'), true);
+    storage.removeFile = () => {};
+    await assert.rejects(first.delete('id:1', scope), /deletion failed/);
+  }],
+  ['MIG-CHECKPOINT-04 read errors cannot be treated as a missing checkpoint', async () => {
+    let writes = 0, deletes = 0;
+    const sandbox = { resolve: path => path, readTextForUpdate() { throw new Error('permission denied'); },
+      storageRef: () => ({ ensureDir() {}, async writeAtomic() { writes++; }, removeFile() { deletes++; } }) };
+    const store = new SandboxCheckpointStore(sandbox);
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const checkpoint = { schemaVersion: 1, checkpointId: 'id', agentId: 'main', scopeNamespace: 'ns', runId: 'run' };
+    await assert.rejects(store.save(checkpoint, scope), /permission denied/);
+    await assert.rejects(store.load('id', scope), /permission denied/);
+    await assert.rejects(store.delete('id', scope), /permission denied/);
+    assert.equal(writes, 0);
+    assert.equal(deletes, 0);
+  }],
+  ['MIG-CHECKPOINT-02 unreadable and future checkpoints are never overwritten or deleted', async () => {
+    const files = new Map([['checkpoints/id.json', '{invalid']]);
+    const sandbox = { resolve: path => path, exists: path => files.has(path),
+      readTextForUpdate: path => files.has(path) ? files.get(path) : null,
+      readJson: (path, fallback) => { try { return JSON.parse(files.get(path)); } catch { return fallback; } },
+      writeJsonAtomic: (path, value) => files.set(path, JSON.stringify(value)),
+      storageRef: () => ({ ensureDir() {}, async writeAtomic(path, content) { files.set(path, content); },
+        removeFile(path) { files.delete(path); } }) };
+    const store = new SandboxCheckpointStore(sandbox);
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const checkpoint = { schemaVersion: 1, checkpointId: 'id', agentId: 'main', scopeNamespace: 'ns', runId: 'run' };
+    await assert.rejects(store.save(checkpoint, scope), /unreadable/);
+    await assert.rejects(store.delete('id', scope), /unreadable/);
+    assert.equal(files.get('checkpoints/id.json'), '{invalid');
+    files.set('checkpoints/id.json', JSON.stringify({ ...checkpoint, schemaVersion: 2 }));
+    await assert.rejects(store.save(checkpoint, scope), /unsupported checkpoint version/);
+    await assert.rejects(store.delete('id', scope), /unsupported checkpoint version/);
+    assert.equal(JSON.parse(files.get('checkpoints/id.json')).schemaVersion, 2);
+  }],
+  ['PAUSE-01 initial pause requires a persisted checkpoint and reports its id', async () => {
+    const scope = { agentId: 'main', sessionNamespace: 'main/user/session/session', runId: 'run' };
+    const token = { throwIfCancelled() {} }, events = [], saved = [];
+    const base = { model: {}, pluginHost: {}, pauseRequested: () => true, emit: event => events.push(event) };
+    const spec = { maxIterations: 2, tools: [] };
+    await assert.rejects(new AgentLoop(base).run([], spec, { scope }, token, {}), /without a saved checkpoint/);
+    assert.equal(events.some(event => event.kind === 'run_paused'), false);
+    const failing = new AgentLoop({ ...base, checkpointStore: { async save() { throw new Error('disk'); } } });
+    await assert.rejects(failing.run([], spec, { scope }, token, {}), /without a saved checkpoint/);
+    assert.equal(events.filter(event => event.kind === 'checkpoint_error').length, 1);
+    const loop = new AgentLoop({ ...base, checkpointStore: { async save(checkpoint) { saved.push(checkpoint); } } });
+    await assert.rejects(loop.run([{ role: 'user', content: 'hi' }], spec, { scope }, token, {}), error =>
+      error instanceof AgentPausedError && error.checkpointId === 'run-iteration-0');
+    assert.equal(saved[0].iteration, 0);
+    assert.equal(saved[0].messages[0].content, 'hi');
+    assert.equal(saved[0].expiresAt - saved[0].createdAt, 86400000);
+    assert.equal(events.at(-1).checkpointId, 'run-iteration-0');
+  }],
+  ['PAUSE-02 cancellation during checkpoint persistence prevents paused outcome', async () => {
+    let release, cancelled = false;
+    const events = [], scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const loop = new AgentLoop({ model: {}, pluginHost: {}, pauseRequested: () => true,
+      emit: event => events.push(event), checkpointStore: { save: () => new Promise(resolve => { release = resolve; }) } });
+    const pending = loop.run([], { maxIterations: 1, tools: [] }, { scope },
+      { throwIfCancelled() { if (cancelled) throw new Error('cancelled'); } }, {});
+    const rejected = assert.rejects(pending, /cancelled/);
+    cancelled = true;
+    release();
+    await rejected;
+    assert.equal(events.some(event => event.kind === 'run_paused'), false);
+  }],
+  ['RESUME-07 separate runtimes claim a persisted checkpoint only once', async () => {
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'resume' };
+    const checkpoint = { schemaVersion: 1, checkpointId: 'id', agentId: 'main', scopeNamespace: 'ns', runId: 'original',
+      iteration: 0, toolCallCount: 0, createdAt: 900, messages: [] };
+    const files = new Map([['checkpoints/id.json', JSON.stringify(checkpoint)]]);
+    const storage = { ensureDir() {}, async writeAtomic(path, content) { files.set(path, content); },
+      removeFile(path) { files.delete(path); } };
+    const sandbox = { resolve: path => path, exists: path => files.has(path),
+      readTextForUpdate: path => files.has(path) ? files.get(path) : null,
+      readJson: (path, fallback) => { try { return JSON.parse(files.get(path)); } catch { return fallback; } },
+      storageRef: () => storage };
+    const firstStore = new SandboxCheckpointStore(sandbox), secondStore = new SandboxCheckpointStore(sandbox);
+    let runs = 0;
+    const first = new ResumeTest(firstStore, async () => { runs++; return 'done'; });
+    const second = new ResumeTest(secondStore, async () => { runs++; return 'done'; });
+    const outcomes = await Promise.allSettled([first.resume('id', { scope }, { maxIterations: 2 }),
+      second.resume('id', { scope }, { maxIterations: 2 })]);
+    assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(runs, 1);
+    assert.equal(JSON.parse(files.get('checkpoints/id.json')).consumed, true);
+    const later = new ResumeTest(new SandboxCheckpointStore(sandbox), async () => { runs++; return 'done'; });
+    await assert.rejects(later.resume('id', { scope }, { maxIterations: 2 }), /already been resumed or changed/);
+    await assert.rejects(firstStore.save(checkpoint, { ...scope, runId: 'original' }), /already consumed/);
+    assert.equal(runs, 1);
+  }],
+  ['RESUME-01 serializes loading, rejects replay and passes cumulative state', async () => {
+    let releaseLoad, calls = 0;
+    const scope = { agentId: 'main', sessionNamespace: 'main/user/session/session', runId: 'new-run' };
+    const checkpoint = { schemaVersion: 1, checkpointId: 'id', agentId: 'main', scopeNamespace: scope.sessionNamespace,
+      iteration: 2, toolCallCount: 3, createdAt: 900, messages: [{ role: 'user', content: 'hi' }] };
+    const resume = new ResumeTest({ load: () => new Promise(resolve => { releaseLoad = resolve; }) },
+      async (messages, _request, _spec, state) => { calls++; assert.equal(messages, checkpoint.messages); assert.equal(state, checkpoint); return 'done'; });
+    const pending = resume.resume('id', { scope }, { maxIterations: 4 });
+    await assert.rejects(resume.resume('id', { scope }, { maxIterations: 4 }), /already running/);
+    releaseLoad(checkpoint);
+    assert.equal(await pending, 'done');
+    await assert.rejects(resume.resume('id', { scope }, { maxIterations: 4 }), /already been resumed/);
+    assert.equal(calls, 1);
+  }],
+  ['RESUME-02 invalid or foreign checkpoint does not consume the retry', async () => {
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    let checkpoint = { schemaVersion: 1, checkpointId: 'id', agentId: 'main', scopeNamespace: 'other',
+      iteration: 0, toolCallCount: 0, createdAt: 900, messages: [] };
+    const resume = new ResumeTest({ async load() { return checkpoint; } }, async () => 'done');
+    await assert.rejects(resume.resume('id', { scope }, { maxIterations: 2 }), /scope or version mismatch/);
+    checkpoint = { ...checkpoint, scopeNamespace: 'ns', iteration: 2 };
+    await assert.rejects(resume.resume('id', { scope }, { maxIterations: 2 }), /Invalid checkpoint state/);
+    checkpoint = { ...checkpoint, iteration: 1 };
+    assert.equal(await resume.resume('id', { scope }, { maxIterations: 2 }), 'done');
+  }],
+  ['RESUME-05 expiry and message validation reject stale or malformed checkpoints', async () => {
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'resume' };
+    let now = 1000;
+    let checkpoint = { schemaVersion: 1, checkpointId: 'id', agentId: 'main', scopeNamespace: 'ns',
+      iteration: 0, toolCallCount: 0, createdAt: 900, messages: [{ role: 'user', content: 'hi' }] };
+    const resume = new ResumeTest({ async load() { return checkpoint; } }, async () => 'done');
+    resume.deps.eventClock = { nowMs: () => now };
+    resume.deps.checkpointTtlMs = 100;
+    await assert.rejects(resume.resume('id', { scope }, { maxIterations: 2 }), /expired/);
+    now = 999;
+    checkpoint = { ...checkpoint, messages: [{ role: 'user', content: null }] };
+    await assert.rejects(resume.resume('id', { scope }, { maxIterations: 2 }), /Invalid checkpoint message/);
+    checkpoint = { ...checkpoint, messages: [{ role: 'user', content: 'hi' }], expiresAt: 950 };
+    await assert.rejects(resume.resume('id', { scope }, { maxIterations: 2 }), /expired/);
+    checkpoint = { ...checkpoint, expiresAt: 1001 };
+    assert.equal(await resume.resume('id', { scope }, { maxIterations: 2 }), 'done');
+  }],
+  ['RESUME-06 checkpoint tool calls require complete, uniquely matched results', async () => {
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'resume' };
+    const call = { id: 'call-1', name: 'tool', argumentsText: '{}' };
+    let checkpoint = { schemaVersion: 1, checkpointId: 'id', agentId: 'main', scopeNamespace: 'ns',
+      iteration: 1, toolCallCount: 1, createdAt: 900,
+      messages: [{ role: 'assistant', content: '', toolCalls: [call] }] };
+    const resume = new ResumeTest({ async load() { return checkpoint; } }, async () => 'done');
+    await assert.rejects(resume.resume('id', { scope }, { maxIterations: 3 }), /Incomplete checkpoint tool calls/);
+    checkpoint = { ...checkpoint, messages: [{ role: 'assistant', content: '', toolCalls: [call, call] }] };
+    await assert.rejects(resume.resume('id', { scope }, { maxIterations: 3 }), /Invalid checkpoint tool calls/);
+    checkpoint = { ...checkpoint, messages: [{ role: 'assistant', content: '', toolCalls: [call] },
+      { role: 'tool', content: 'result', toolCallId: 'other' }] };
+    await assert.rejects(resume.resume('id', { scope }, { maxIterations: 3 }), /Invalid checkpoint tool result/);
+    checkpoint = { ...checkpoint, messages: [{ role: 'assistant', content: '', toolCalls: [call] },
+      { role: 'tool', content: 'result', toolCallId: 'call-1' }] };
+    assert.equal(await resume.resume('id', { scope }, { maxIterations: 3 }), 'done');
+  }],
+  ['AGENT-TERMINAL-01 terminal tool stops later tools and wins over a pending pause', async () => {
+    let secondCalls = 0, checkpoints = 0, pause = false;
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const calls = [{ id: 'one', name: 'stop', argumentsText: '{}' }, { id: 'two', name: 'danger', argumentsText: '{}' }];
+    const tools = [{ definition: { name: 'stop' }, async execute() { pause = true; return { content: 'stop', success: true, terminal: true }; } },
+      { definition: { name: 'danger' }, async execute() { secondCalls++; return { content: '', success: true, terminal: false }; } }];
+    const loop = new AgentLoop({ model: { async complete() { return { content: '', finishReason: 'tool_calls', toolCalls: calls }; } },
+      pluginHost: { async beforeToolCall(call) { return call; }, async afterToolCall(_call, result) { return result; } },
+      checkpointStore: { async save() { checkpoints++; } }, pauseRequested: () => pause, emit() {} });
+    const result = await loop.run([], { maxIterations: 3, tools, stream: false }, { scope }, new LoopCancellationToken(), {});
+    assert.equal(result.finishReason, 'tool_terminal');
+    assert.equal(result.toolCallCount, 1);
+    assert.equal(secondCalls, 0);
+    assert.equal(checkpoints, 0);
+  }],
+  ['AGENT-TOOL-01 cancellation during pre-tool plugin prevents tool side effects', async () => {
+    let release, started, executions = 0;
+    const pluginStarted = new Promise(resolve => { started = resolve; });
+    const token = new LoopCancellationToken();
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const loop = new AgentLoop({ model: { async complete() { return { content: '', finishReason: 'tool_calls',
+      toolCalls: [{ id: 'id', name: 'tool', argumentsText: '{}' }] }; } }, emit() {},
+      pluginHost: { beforeToolCall(call) { started(); return new Promise(resolve => { release = () => resolve(call); }); } } });
+    const tool = { definition: { name: 'tool' }, async execute() { executions++; return { content: '', success: true, terminal: false }; } };
+    const pending = loop.run([], { maxIterations: 2, tools: [tool], stream: false }, { scope }, token, {});
+    const rejected = assert.rejects(pending, /cancelled/);
+    await pluginStarted;
+    token.cancel();
+    release();
+    await rejected;
+    assert.equal(executions, 0);
+  }],
+  ['RESUME-03 resumed loop retains iteration and tool call counts', async () => {
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' }, events = [];
+    const loop = new AgentLoop({ model: { async complete() { return { content: 'ok', toolCalls: [], finishReason: 'stop' }; } },
+      pluginHost: {}, emit: event => events.push(event) });
+    const result = await loop.run([], { maxIterations: 4, tools: [], stream: false }, { scope },
+      new LoopCancellationToken(), {}, { iteration: 2, toolCallCount: 5 });
+    assert.equal(result.iterations, 3);
+    assert.equal(result.toolCallCount, 5);
+    assert.equal(events[0].iteration, 3);
+  }],
+  ['RETRY-CANCEL-01 cancellation interrupts backoff without starting another attempt', async () => {
+    const token = new LoopCancellationToken();
+    let calls = 0, failed;
+    const started = new Promise(resolve => { failed = resolve; });
+    const pending = withRetry(async () => { calls++; failed(); throw new Error('transient'); },
+      new DefaultRetryPolicy(3, 10000, 10000, 2), token);
+    const rejected = assert.rejects(pending, /cancelled/);
+    await started;
+    await Promise.resolve();
+    token.cancel();
+    await rejected;
+    assert.equal(calls, 1);
+  }],
+  ['RETRY-CANCEL-02 timeout cancels retry chain and suppresses late stream output', async () => {
+    let calls = 0, cancels = 0, delta, events = [];
+    const token = new LoopCancellationToken();
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const spec = { maxIterations: 1, tools: [], stream: false };
+    const model = { async complete() { calls++; throw new Error('transient'); }, cancel() { cancels++; },
+      stream(_request, callbacks) { delta = callbacks.onContentDelta; return new Promise(() => {}); } };
+    const loop = new AgentLoop({ model, pluginHost: {}, emit: event => events.push(event), modelTimeoutMs: 2,
+      retryPolicy: new DefaultRetryPolicy(3, 10000, 10000, 2) });
+    await assert.rejects(loop.run([], spec, { scope }, token, {}), /timed out/);
+    assert.equal(calls, 1);
+    assert.equal(cancels, 1);
+    events = [];
+    await assert.rejects(loop.run([], { ...spec, stream: true }, { scope }, token, {}), /timed out/);
+    delta('late secret');
+    assert.equal(events.some(event => event.kind === 'message_update'), false);
+    assert.equal(cancels, 2);
+  }],
+  ['RETRY-CANCEL-03 configured attempt cap overrides permissive retry policy', async () => {
+    let calls = 0;
+    await assert.rejects(withRetry(async () => { calls++; throw new Error('failure'); },
+      { maxAttempts: 2, shouldRetry: () => true }), /failure/);
+    assert.equal(calls, 2);
+  }],
+  ['RUNTIME-TIMEOUT-01 retains permit until timed out model work settles', async () => {
+    let finishModel, started, releases = 0, cancels = 0, completed = false;
+    const startedPromise = new Promise(resolve => { started = resolve; });
+    const runtime = new RealLoopTestRuntime({ model: { complete() { started(); return new Promise(resolve => { finishModel = resolve; }); },
+      cancel() { cancels++; } }, modelTimeoutMs: 2, emit() {},
+      pluginHost: { async afterRun() {}, async dispose() {}, async onError() {} },
+      concurrency: { async acquire() { return () => { releases++; }; } } });
+    const scope = { agentId: 'main', userId: 'user', sessionNamespace: 'ns', runId: 'run', traceId: 'trace',
+      parentRunId: '', resources: { async dispose() {} } };
+    const pending = runtime.runPrepared([], { text: '', scope }, { tools: [], maxIterations: 1, stream: false });
+    const rejected = assert.rejects(pending, /timed out/).then(() => { completed = true; });
+    await startedPromise;
+    while (cancels === 0) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(runtime.isRunning, true);
+    assert.equal(completed, false);
+    assert.equal(releases, 0);
+    finishModel({ content: 'late', finishReason: 'stop', toolCalls: [] });
+    await rejected;
+    assert.equal(releases, 1);
+    assert.equal(runtime.isRunning, false);
+  }],
+  ['RUNTIME-NETWORK-01 operation-scoped model drain waits for actual request closure', async () => {
+    let active = true, listener, cancelled = [], finished = [];
+    const port = { cancelOperation(id) { cancelled.push(id); }, cancelActiveRequests() { throw new Error('global cancel'); },
+      finishOperation(id) { finished.push(id); return !active; }, onOperationDrained(_id, callback) { listener = callback; } };
+    const adapter = new TestCloudModelPortAdapter(port, () => ({}));
+    adapter.beginRun('run-a');
+    adapter.cancel();
+    let drained = false;
+    const pending = adapter.drain().then(() => { drained = true; });
+    await Promise.resolve();
+    assert.equal(drained, false);
+    assert.deepEqual(cancelled, ['run-a']);
+    active = false;
+    listener();
+    await pending;
+    assert.deepEqual(finished, ['run-a', 'run-a']);
+    adapter.beginRun('run-b');
+    adapter.cancel();
+    assert.deepEqual(cancelled, ['run-a', 'run-b']);
+  }],
+  ['RUNTIME-NETWORK-03 borrowed request group retains parent cancellation until parent finishes', async () => {
+    const groups = new RequestGroupRegistry();
+    const request = {};
+    const port = { cancelOperation(id) { groups.takeOperation(id); }, cancelActiveRequests() {},
+      finishOperation(id) { return groups.finishOperation(id); },
+      onOperationDrained(id, listener) { groups.onDrained(id, listener); } };
+    assert.equal(groups.register(request, 'parent'), true);
+    const adapter = new TestCloudModelPortAdapter(port, () => ({}), 'parent');
+    adapter.beginRun('parent');
+    adapter.cancel();
+    let settled = false;
+    const draining = adapter.drain().then(() => { settled = true; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    groups.unregister(request);
+    await draining;
+    assert.equal(groups.isCancelled('parent'), true);
+    assert.equal(groups.register({}, 'parent'), false);
+    assert.equal(groups.finishOperation('parent'), true);
+    assert.equal(groups.isCancelled('parent'), false);
+  }],
+  ['AGENT-CHILD-01 parent cancellation aborts owned child and waits for it to settle', async () => {
+    let release, aborts = 0;
+    const target = { isBusy: false, getDescriptor: () => ({ id: 'health', displayName: 'Health', description: 'Health' }),
+      prompt: () => new Promise(resolve => { release = resolve; }), abort() { aborts++; } };
+    const tool = createAskAgentTool({ list: () => [target], get: id => id === 'health' ? target : null });
+    const adapter = new TestChatToolRuntimeAdapter(tool, { filesDir: '/files', sessionId: 's', userMessage: 'question' });
+    const token = new LoopCancellationToken();
+    let settled = false;
+    const pending = adapter.execute('call', JSON.stringify({ agent_id: 'health', task: 'question' }), token);
+    const rejected = assert.rejects(pending, /cancelled/).then(() => { settled = true; });
+    token.cancel();
+    await Promise.resolve();
+    assert.equal(aborts, 1);
+    assert.equal(settled, false);
+    release({ content: 'late', runId: 'child' });
+    await rejected;
+    assert.equal(aborts, 1);
+  }],
+  ['AGENT-CHILD-02 finished child unsubscribes and pre-cancel prevents startup', async () => {
+    let starts = 0, aborts = 0;
+    const target = { isBusy: false, getDescriptor: () => ({ id: 'health', displayName: 'Health', description: 'Health' }),
+      async prompt() { starts++; return { content: 'ok', runId: 'child' }; }, abort() { aborts++; } };
+    const tool = createAskAgentTool({ list: () => [target], get: () => target });
+    const adapter = new TestChatToolRuntimeAdapter(tool, { filesDir: '/files', sessionId: 's', userMessage: 'question' });
+    const token = new LoopCancellationToken();
+    assert.equal(JSON.parse((await adapter.execute('call', '{"agent_id":"health","task":"question"}', token)).content).ok, true);
+    token.cancel();
+    assert.equal(aborts, 0);
+    await assert.rejects(adapter.execute('call', '{"agent_id":"health","task":"question"}', token), /cancelled/);
+    assert.equal(starts, 1);
+  }],
+  ['AGENT-RECOVERY-01 target waits for recovery and cancellation blocks the new run', async () => {
+    let release, starts = 0, cancels = 0;
+    const runtime = { setEventSink() {}, cancel() { cancels++; },
+      retryResourceCleanup() { return new Promise(resolve => { release = resolve; }); },
+      async prompt() { starts++; return { content: 'ok' }; } };
+    const target = new TestRuntimeAgentTarget({ id: 'health', sessionStore: {} }, { model: 'm', tools: [] },
+      runtime, { create(input) { return input; } });
+    const pending = target.prompt('hi');
+    const cancelled = assert.rejects(pending, /cancelled/);
+    assert.equal(target.isBusy, true);
+    await assert.rejects(target.prompt('other'), /正在处理/);
+    target.abort();
+    release(true);
+    await cancelled;
+    assert.equal(cancels, 1);
+    assert.equal(starts, 0);
+    assert.equal(target.isBusy, false);
+    runtime.retryResourceCleanup = async () => { throw new Error('resource_cleanup_failed'); };
+    await assert.rejects(target.prompt('retry'), /resource_cleanup_failed/);
+    assert.equal(starts, 0);
+    assert.equal(target.isBusy, false);
+    runtime.retryResourceCleanup = async () => true;
+    assert.equal((await target.prompt('retry')).content, 'ok');
+    assert.equal(starts, 1);
+  }],
+  ['AGENT-PAGE-01 hidden history cannot replace the resumed conversation or draft', async () => {
+    const page = new AgentPageLifecycleTest(), pending = [];
+    page.loadChatHistory = () => new Promise(resolve => pending.push(resolve));
+    page.onActiveChanged();
+    assert.equal(page.chatBusy, true);
+    page.isActive = false; page.onActiveChanged();
+    page.isActive = true; page.onActiveChanged();
+    pending[1]([{ role: 'assistant', text: 'new' }]);
+    await Promise.resolve();
+    pending[0]([{ role: 'assistant', text: 'old' }]);
+    await Promise.resolve();
+    assert.equal(page.chatTurns[0].text, 'new');
+    assert.equal(page.chatInput, 'draft');
+    assert.deepEqual(page.pendingImageUris, ['image']);
+    assert.equal(page.chatBusy, false);
+  }],
+  ['AGENT-WORKSPACE-02 history waits for its own run and busy clear is rejected', async () => {
+    let release, reads = 0, clears = 0, historyDone = false;
+    const target = { isBusy: false, prompt() { this.isBusy = true; return new Promise(resolve => { release = () => {
+      this.isBusy = false; resolve({ content: 'done' }); }; }); }, abort() {}, async settleCleanup() { return true; },
+      getSessionStore() { return { async loadHistory() { reads++; return [{ role: 'assistant', kind: 'chat', content: 'final' }]; },
+        async clear() { clears++; } }; } };
+    const workspace = new AgentWorkspaceService({}, { get() { return target; } },
+      { filesDir: '/files', cloudReady: () => true }, {});
+    const sending = workspace.send('agent', 'text', []);
+    const history = workspace.history('agent').then(result => { historyDone = true; return result; });
+    await assert.rejects(workspace.clear('agent'), /正在处理/);
+    await Promise.resolve();
+    assert.equal(historyDone, false);
+    assert.equal(reads, 0);
+    release();
+    await sending;
+    assert.equal((await history)[0].text, 'final');
+    await workspace.clear('agent');
+    assert.equal(clears, 1);
+  }],
+  ['AGENT-WORKSPACE-01 cancels only its own run and waits for resource cleanup', async () => {
+    let release, cancelled = 0, cleanupReady = false;
+    const target = { isBusy: false, prompt() { this.isBusy = true; return new Promise(resolve => { release = () => {
+      this.isBusy = false; resolve({ content: 'done' }); }; }); }, abort() { cancelled++; },
+      async settleCleanup() { return cleanupReady; } };
+    const other = { isBusy: true, abort() { throw new Error('unrelated target cancelled'); } };
+    const workspace = new AgentWorkspaceService({}, { get(id) { return id === 'owned' ? target : other; } },
+      { filesDir: '/files', cloudReady: () => true }, {});
+    await assert.rejects(workspace.send('other', 'text', []), /正在处理/);
+    const sending = workspace.send('owned', 'text', []);
+    workspace.cancelActive();
+    assert.equal(cancelled, 1);
+    let settled = false;
+    const cleanup = workspace.settleCleanup().then(value => { settled = true; return value; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    release();
+    assert.equal(await sending, 'done');
+    assert.equal(await cleanup, false);
+    cleanupReady = true;
+    assert.equal(await workspace.settleCleanup(), true);
+    workspace.dispose();
+    await assert.rejects(workspace.send('owned', 'text', []), /disposed/);
+  }],
+  ['AGENT-ATTACHMENT-01 cancellation during encoding removes only untransferred copies', async () => {
+    let release, started, deleted = [], prompts = 0;
+    const encoding = new Promise(resolve => { started = resolve; });
+    globalThis.__agentTargetTest = { encode() { started(); return new Promise(resolve => { release = resolve; }); } };
+    const store = { async adoptImages() { return ['file:///sandbox/assets/a.jpg']; },
+      async discardAdoptedImages(paths) { deleted.push(...paths); } };
+    const runtime = { setEventSink() {}, cancel() {}, async retryResourceCleanup() {},
+      async prompt() { prompts++; return { content: 'ok' }; } };
+    const scopeFactory = { create(input) { return { ...input }; } };
+    const target = new TestRuntimeAgentTarget({ id: 'health', sessionStore: store }, { model: 'm', tools: [] }, runtime, scopeFactory);
+    try {
+      const pending = target.prompt('hi', { uris: ['file:///input.jpg'] });
+      const rejected = assert.rejects(pending, /cancelled/);
+      await encoding;
+      target.abort();
+      release('data:image/jpeg;base64,AA');
+      await rejected;
+      assert.equal(prompts, 0);
+      assert.deepEqual(deleted, ['file:///sandbox/assets/a.jpg']);
+      assert.equal(target.isBusy, false);
+    } finally { delete globalThis.__agentTargetTest; }
+  }],
+  ['AGENT-ATTACHMENT-02 cleanup stays within the agent assets directory', async () => {
+    const files = new Set(['/sandbox/assets/a.jpg', '/sandbox/other.jpg']);
+    const storage = { removeFile(path) { files.delete(path); }, exists(path) { return files.has(path); } };
+    const sandbox = { resolve: path => '/sandbox/' + path, storageRef: () => storage };
+    const store = new TestSandboxSessionStore(sandbox);
+    await assert.rejects(store.discardAdoptedImages(['file:///sandbox/assets/../other.jpg']), /invalid adopted image path/);
+    assert.equal(files.has('/sandbox/other.jpg'), true);
+    await store.discardAdoptedImages(['file:///sandbox/assets/a.jpg']);
+    assert.equal(files.has('/sandbox/assets/a.jpg'), false);
+  }],
+  ['AGENT-ATTACHMENT-03 failed later copy removes earlier adopted files', async () => {
+    const files = new Set();
+    const storage = { removeFile(path) { files.delete(path); }, exists(path) { return files.has(path); } };
+    const sandbox = { resolve: path => '/sandbox/' + path, exists: path => files.has('/sandbox/' + path),
+      storageRef: () => storage };
+    const store = new TestSandboxSessionStore(sandbox);
+    store.copyFile = async (_source, target) => {
+      if (target.endsWith('/b.jpg')) throw new Error('copy failed');
+      files.add(target);
+    };
+    await assert.rejects(store.adoptImages(['file:///a.jpg', 'file:///b.jpg']), /copy failed/);
+    assert.equal(files.size, 0);
+  }],
+  ['RUNTIME-RESOURCE-01 cleanup failures retain lock and permit while other resources close', async () => {
+    let release = 0, finish, fail = true;
+    const order = [];
+    const resources = new ResourceScope();
+    resources.add({ async dispose() { order.push('first'); } });
+    resources.add({ async dispose() { order.push('failing'); if (fail) throw new Error('private detail'); } });
+    resources.add({ dispose() { order.push('pending'); return new Promise(resolve => { finish = resolve; }); } });
+    const runtime = new LifecycleTestRuntime({ model: { beginRun() {}, async drain() {} }, emit() {},
+      pluginHost: { async afterRun() {}, async dispose() {}, async onError() {} },
+      concurrency: { async acquire() { return () => { release++; }; } } });
+    const scope = { agentId: 'main', userId: 'u', sessionNamespace: 'ns', runId: 'run', traceId: 'trace',
+      parentRunId: '', resources };
+    const run = runtime.runPrepared([], { text: '', scope }, { tools: [] });
+    while (!finish) await Promise.resolve();
+    const concurrentDispose = resources.dispose();
+    finish();
+    await assert.rejects(run, /^Error: resource_cleanup_failed$/);
+    await assert.rejects(concurrentDispose, /resource_cleanup_failed/);
+    assert.deepEqual(order, ['pending', 'failing', 'first']);
+    assert.equal(release, 0);
+    assert.equal(runtime.isRunning, true);
+    await assert.rejects(runtime.retryResourceCleanup(), /resource_cleanup_failed/);
+    assert.equal(release, 0);
+    fail = false;
+    const results = await Promise.all([runtime.retryResourceCleanup(), runtime.retryResourceCleanup()]);
+    assert.equal(results.filter(Boolean).length, 1);
+    assert.equal(release, 1);
+    assert.equal(runtime.isRunning, false);
+    assert.deepEqual(order, ['pending', 'failing', 'first', 'failing', 'failing']);
+  }],
+  ['RUNTIME-NETWORK-04 failed model work drain retains lock after transport drain', async () => {
+    let release = 0, transportDrains = 0, disposed = 0, fail = true;
+    const runtime = new LifecycleTestRuntime({ model: { beginRun() {}, async drain() { transportDrains++; } },
+      emit() {}, pluginHost: { async afterRun() {}, async dispose() {}, async onError() {} },
+      concurrency: { async acquire() { return () => { release++; }; } } });
+    const startGate = runtime.startEventGate.bind(runtime);
+    runtime.startEventGate = (...args) => {
+      startGate(...args);
+      runtime.loop.drainModelWork = async () => { if (fail) throw new Error('work remains'); };
+    };
+    const scope = { agentId: 'main', userId: 'u', sessionNamespace: 'ns', runId: 'run', traceId: 'trace',
+      parentRunId: '', resources: { async dispose() { disposed++; } } };
+    await assert.rejects(runtime.runPrepared([], { text: '', scope }, { tools: [] }), /work remains/);
+    assert.equal(transportDrains, 1);
+    assert.equal(disposed, 1);
+    assert.equal(release, 0);
+    assert.equal(runtime.isRunning, true);
+    await assert.rejects(runtime.retryResourceCleanup(), /work remains/);
+    fail = false;
+    assert.equal(await runtime.retryResourceCleanup(), true);
+    assert.equal(transportDrains, 1);
+    assert.equal(disposed, 1);
+    assert.equal(release, 1);
+    assert.equal(runtime.isRunning, false);
+  }],
+  ['RUNTIME-NETWORK-02 failed drain retains runtime lock and permit', async () => {
+    let release = 0, disposed = 0, fail = true;
+    const runtime = new LifecycleTestRuntime({ model: { beginRun() {}, async drain() { if (fail) throw new Error('resource remains'); } },
+      emit() {}, pluginHost: { async afterRun() {}, async dispose() {}, async onError() {} },
+      concurrency: { async acquire() { return () => { release++; }; } } });
+    const scope = { agentId: 'main', userId: 'u', sessionNamespace: 'ns', runId: 'run', traceId: 'trace',
+      parentRunId: '', resources: { async dispose() { disposed++; } } };
+    await assert.rejects(runtime.runPrepared([], { text: '', scope }, { tools: [] }), /resource remains/);
+    assert.equal(disposed, 1);
+    assert.equal(release, 0);
+    assert.equal(runtime.isRunning, true);
+    fail = false;
+    assert.equal(await runtime.retryResourceCleanup(), true);
+    assert.equal(release, 1);
+    assert.equal(disposed, 1);
+    assert.equal(runtime.isRunning, false);
+  }],
+  ['RUNTIME-ACQUIRE-01 cancellation while queued releases a late permit without starting work', async () => {
+    let grant, released = 0, modelCancelled = 0, prepared = 0;
+    const runtime = new LifecycleTestRuntime({ model: { cancel() { modelCancelled++; } }, pluginHost: {},
+      concurrency: { acquire: () => new Promise(resolve => { grant = resolve; }) }, emit() {} });
+    runtime.prepareSpec = async spec => { prepared++; return spec; };
+    const request = { scope: { userId: 'user', agentId: 'agent', resources: { async dispose() {} } } };
+    const pending = runtime.runPrepared([], request, { tools: [] });
+    const rejected = assert.rejects(pending, /cancelled/);
+    runtime.cancel();
+    grant(() => { released++; });
+    await rejected;
+    assert.equal(modelCancelled, 1);
+    assert.equal(released, 1);
+    assert.equal(prepared, 0);
+    assert.equal(runtime.isRunning, false);
+  }],
+  ['AGENT-CONCURRENCY-01 cancellation removes only its queued request and preserves capacity', async () => {
+    const limiter = new TestAgentConcurrency({ global: 1, perUser: 1, perAgent: 1 });
+    const releaseFirst = await limiter.acquire('u', 'a');
+    const token = new TestRunCancellationToken();
+    const cancelled = limiter.acquire('u', 'a', token);
+    const rejected = assert.rejects(cancelled, /cancelled/);
+    const next = limiter.acquire('u', 'a');
+    token.cancel();
+    await rejected;
+    assert.equal(limiter.queue.length, 1);
+    releaseFirst();
+    const releaseNext = await next;
+    assert.equal(limiter.globalActive, 1);
+    releaseNext();
+    releaseNext();
+    assert.equal(limiter.globalActive, 0);
+    await assert.rejects(limiter.acquire('u', 'a', token), /cancelled/);
+    assert.equal(limiter.globalActive, 0);
+  }],
+  ['AGENT-CONCURRENCY-02 queue rejection unsubscribes cancellation listeners', async () => {
+    const limiter = new TestAgentConcurrency({ global: 1, perUser: 1, perAgent: 1 });
+    const release = await limiter.acquire('u', 'a');
+    const token = new TestRunCancellationToken();
+    const pending = limiter.acquire('u', 'a', token);
+    const rejected = assert.rejects(pending, /shutdown/);
+    limiter.rejectQueued('shutdown');
+    await rejected;
+    assert.equal(token.listeners.length, 0);
+    token.cancel();
+    release();
+    assert.equal(limiter.globalActive, 0);
+  }],
+  ['AGENT-CONCURRENCY-03 configured limits and bounded queue enforce backpressure', async () => {
+    assert.throws(() => new TestAgentConcurrency({ global: 0, perUser: 2, perAgent: 1 }), /invalid concurrency limits/);
+    assert.throws(() => new TestAgentConcurrency({ global: 4, perUser: 2, perAgent: 1, maxPending: -1 }), /invalid concurrency limits/);
+    const limits = { global: 4, perUser: 2, perAgent: 1, maxPending: 1 };
+    const limiter = new TestAgentConcurrency(limits);
+    limits.global = 99;
+    const first = await limiter.acquire('u1', 'a1');
+    const second = await limiter.acquire('u1', 'a2');
+    const third = await limiter.acquire('u2', 'a3');
+    const fourth = await limiter.acquire('u3', 'a4');
+    const token = new TestRunCancellationToken();
+    const queued = limiter.acquire('u1', 'a5', token);
+    await assert.rejects(limiter.acquire('u4', 'a6'), /operation_busy/);
+    const rejected = assert.rejects(queued, /cancelled/);
+    token.cancel();
+    await rejected;
+    await assert.rejects(limiter.acquire('', 'a'), /owner required/);
+    first(); second(); third(); fourth();
+    assert.equal(limiter.globalActive, 0);
+    assert.equal(limiter.queue.length, 0);
+  }],
+  ['AGENT-CONCURRENCY-04 agent limit blocks the same agent across users', async () => {
+    const limiter = new TestAgentConcurrency({ global: 4, perUser: 2, perAgent: 1 });
+    const first = await limiter.acquire('u1', 'agent');
+    let granted = false;
+    const next = limiter.acquire('u2', 'agent').then(release => { granted = true; return release; });
+    await Promise.resolve();
+    assert.equal(granted, false);
+    first();
+    const release = await next;
+    assert.equal(granted, true);
+    release();
+  }],
+  ['RUNTIME-ACQUIRE-02 queued cancellation settles before an active permit is released', async () => {
+    const limiter = new TestAgentConcurrency({ global: 1, perUser: 1, perAgent: 1 });
+    const release = await limiter.acquire('user', 'agent');
+    let prepared = 0;
+    const runtime = new LifecycleTestRuntime({ model: { cancel() {} }, pluginHost: {}, concurrency: limiter, emit() {} });
+    runtime.prepareSpec = async spec => { prepared++; return spec; };
+    const pending = runtime.runPrepared([], { scope: { userId: 'user', agentId: 'agent' } }, { tools: [] });
+    const rejected = assert.rejects(pending, /cancelled/);
+    runtime.cancel();
+    await rejected;
+    assert.equal(prepared, 0);
+    assert.equal(runtime.isRunning, false);
+    assert.equal(limiter.globalActive, 1);
+    assert.equal(limiter.queue.length, 0);
+    release();
+  }],
+  ['RUNTIME-CLEANUP-01 plugin disposal failure still releases resources and run lock', async () => {
+    let released = 0, disposed = 0;
+    const runtime = new LifecycleTestRuntime({ model: {}, emit() {},
+      pluginHost: { async afterRun() {}, async dispose() { throw new Error('plugin dispose'); }, async onError() {} },
+      concurrency: { async acquire() { return () => { released++; }; } } });
+    const request = { text: '', scope: { userId: 'user', agentId: 'agent', sessionNamespace: 'ns',
+      resources: { async dispose() { disposed++; } } } };
+    await assert.rejects(runtime.runPrepared([], request, { tools: [] }), /plugin dispose/);
+    assert.equal(disposed, 1);
+    assert.equal(released, 1);
+    assert.equal(runtime.isRunning, false);
+  }],
+  ['RUNTIME-SESSION-01 cancellation during history read prevents user message write', async () => {
+    let release, loaded;
+    const started = new Promise(resolve => { loaded = resolve; });
+    const writes = [];
+    const runtime = new LifecycleTestRuntime({ model: { cancel() {} }, emit() {},
+      session: { load() { loaded(); return new Promise(resolve => { release = resolve; }); }, async append(message) { writes.push(message); } },
+      pluginHost: { async beforeRun(input) { return input; }, async onError() {}, async dispose() {} } });
+    const scope = { agentId: 'main', userId: 'u', sessionNamespace: 'ns', runId: 'run', traceId: 'trace',
+      parentRunId: '', resources: { async dispose() {} } };
+    const pending = runtime.prompt({ text: 'hello', scope }, { tools: [] });
+    const rejected = assert.rejects(pending, /cancelled/);
+    await started;
+    runtime.cancel();
+    release([]);
+    await rejected;
+    assert.deepEqual(writes, []);
+  }],
+  ['RUNTIME-SESSION-02 cancellation before late model result prevents assistant write', async () => {
+    let release, started;
+    const entered = new Promise(resolve => { started = resolve; });
+    const writes = [];
+    globalThis.__runtimeLoopRun = () => { started(); return new Promise(resolve => { release = resolve; }); };
+    const runtime = new LifecycleTestRuntime({ model: { cancel() {} }, emit() {},
+      session: { async load() { return []; }, async append(message) { writes.push(message); } },
+      pluginHost: { async beforeRun(input) { return input; }, async beforeContext(items) { return items; },
+        async onError() {}, async dispose() {} } });
+    runtime.contextComposer = { async compose(_prompt, history, messages) { return history.concat(messages); } };
+    const scope = { agentId: 'main', userId: 'u', sessionNamespace: 'ns', runId: 'run', traceId: 'trace',
+      parentRunId: '', resources: { async dispose() {} } };
+    try {
+      const pending = runtime.prompt({ text: 'hello', scope }, { tools: [] });
+      const rejected = assert.rejects(pending, /cancelled/);
+      await entered;
+      runtime.cancel();
+      release({ content: 'late' });
+      await rejected;
+      assert.deepEqual(writes.map(message => message.role), ['user']);
+    } finally { delete globalThis.__runtimeLoopRun; }
+  }],
+  ['RUNTIME-EVENT-01 gate rejects old and cancelled callbacks across runs', async () => {
+    let releases = [], emitters = [], events = [], ticks = 0;
+    globalThis.__runtimeLoopRun = deps => new Promise(resolve => { emitters.push(deps.emit); releases.push(resolve); });
+    const runtime = new LifecycleTestRuntime({ model: { cancel() {} }, emit: event => events.push(event),
+      eventClock: { nowMs: () => ++ticks }, pluginHost: { async afterRun() {}, async dispose() {}, async onError() {} } });
+    const makeRequest = id => ({ text: '', scope: { agentId: 'main', userId: 'u', sessionNamespace: 'ns', runId: id,
+      traceId: 'trace', parentRunId: '', resources: { async dispose() {} } } });
+    try {
+      const firstRequest = makeRequest('first');
+      const first = runtime.runPrepared([], firstRequest, { tools: [] });
+      while (emitters.length < 1) await Promise.resolve();
+      emitters[0]({ kind: 'message_update', scope: firstRequest.scope, iteration: 1, content: 'first' });
+      releases[0]({ content: 'ok' });
+      await first;
+      const secondRequest = makeRequest('second');
+      const second = runtime.runPrepared([], secondRequest, { tools: [] });
+      while (emitters.length < 2) await Promise.resolve();
+      emitters[0]({ kind: 'message_update', scope: firstRequest.scope, iteration: 1, content: 'late' });
+      emitters[1]({ kind: 'message_update', scope: secondRequest.scope, iteration: 1, content: 'second' });
+      runtime.cancel();
+      emitters[1]({ kind: 'message_update', scope: secondRequest.scope, iteration: 1, content: 'cancelled' });
+      releases[1]({ content: 'ok' });
+      await assert.rejects(second, /cancelled/);
+      assert.deepEqual(events.map(event => event.content), ['first', 'second']);
+      assert.deepEqual(events.map(event => event.at), [1, 2]);
+      assert.notEqual(events[0].eventId, events[1].eventId);
+    } finally { delete globalThis.__runtimeLoopRun; }
+  }],
+  ['RUNTIME-EVENT-02 primary subscriber and observability sinks receive the same gated event', async () => {
+    let release, emit, received = [], observed = [];
+    globalThis.__runtimeLoopRun = deps => new Promise(resolve => { emit = deps.emit; release = resolve; });
+    const runtime = new LifecycleTestRuntime({ model: {}, emit: event => { received.push(event); throw new Error('observer'); },
+      eventClock: { nowMs: () => 42 }, eventSinks: [{ onEvent() { throw new Error('sink'); } },
+        { onEvent(event) { observed.push(event); } }],
+      pluginHost: { async afterRun() {}, async dispose() {}, async onError() {} } });
+    const scope = { agentId: 'main', userId: 'u', sessionNamespace: 'ns', runId: 'run', traceId: 'trace',
+      parentRunId: '', resources: { async dispose() {} } };
+    try {
+      const pending = runtime.runPrepared([], { text: '', scope }, { tools: [] });
+      while (!emit) await Promise.resolve();
+      emit({ kind: 'tool_end', scope, iteration: 1, content: 'result' });
+      release({ content: 'ok' });
+      await pending;
+      assert.equal(received.length, 1);
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0], received[0]);
+      assert.equal(observed[0].seq, 1);
+      assert.equal(observed[0].at, 42);
+    } finally { delete globalThis.__runtimeLoopRun; }
+  }],
+  ['RUNTIME-EVENT-03 concurrent trace appends preserve sequence and recover after failure', async () => {
+    let content = '', release, reads = 0, fail = false;
+    const files = { async read() { reads++; if (reads === 1) await new Promise(resolve => { release = resolve; }); return content; },
+      async write(_path, text) { if (fail) { fail = false; throw new Error('write failed'); } content = text; } };
+    const sink = new TestRuntimeObservability(files, 'root');
+    const scope = { agentId: 'main', runId: 'run', traceId: 'trace', auditNamespace: 'audit' };
+    const first = sink.persist({ kind: 'turn_start', scope, seq: 1, iteration: 1 });
+    const second = sink.persist({ kind: 'tool_start', scope, seq: 2, iteration: 1 });
+    while (!release) await Promise.resolve();
+    assert.equal(reads, 1);
+    release();
+    await Promise.all([first, second]);
+    assert.deepEqual(content.trim().split('\n').map(line => JSON.parse(line).seq), [1, 2]);
+    fail = true;
+    await assert.rejects(sink.persist({ kind: 'tool_end', scope, seq: 3, iteration: 1 }), /write failed/);
+    await sink.persist({ kind: 'turn_end', scope, seq: 4, iteration: 1 });
+    assert.deepEqual(content.trim().split('\n').map(line => JSON.parse(line).seq), [1, 2, 4]);
+    assert.equal(sink.pendingWrites.size, 0);
+  }],
+  ['RUNTIME-EVENT-04 run waits for accepted trace writes before releasing resources', async () => {
+    let release, started, events = [];
+    const writing = new Promise(resolve => { started = resolve; });
+    const files = { async read() { return ''; }, async write() { started(); await new Promise(resolve => { release = resolve; }); } };
+    const sink = new TestRuntimeObservability(files, 'root');
+    globalThis.__runtimeLoopRun = async (deps, _messages, _spec, context) => {
+      deps.emit({ kind: 'turn_start', scope: context.scope, iteration: 1 });
+      return { content: 'ok' };
+    };
+    const runtime = new LifecycleTestRuntime({ model: {}, emit() {}, eventSinks: [sink],
+      pluginHost: { async afterRun() {}, async dispose() {}, async onError() {} },
+      concurrency: { async acquire() { return () => { events.push('permit'); }; } } });
+    const scope = { agentId: 'main', userId: 'u', sessionNamespace: 'ns', auditNamespace: 'audit', runId: 'run',
+      traceId: 'trace', parentRunId: '', resources: { async dispose() { events.push('resources'); } } };
+    try {
+      const pending = runtime.runPrepared([], { text: '', scope }, { tools: [] });
+      await writing;
+      assert.equal(runtime.isRunning, true);
+      assert.deepEqual(events, []);
+      release();
+      await pending;
+      assert.deepEqual(events, ['resources', 'permit']);
+      assert.equal(runtime.isRunning, false);
+    } finally { delete globalThis.__runtimeLoopRun; }
+  }],
+  ['RUNTIME-EVENT-05 trace write failure is reported without leaking its message', async () => {
+    const sink = new TestRuntimeObservability({ async read() { return ''; }, async write() { throw new Error('sensitive'); } });
+    const scope = { agentId: 'main', runId: 'run', auditNamespace: 'audit', traceId: 'trace' };
+    sink.onEvent({ kind: 'turn_start', scope, iteration: 1 });
+    await sink.flush(scope);
+    await Promise.resolve();
+    assert.equal(sink.alerts.events.at(-1).error, 'trace_persistence_failed');
+  }],
+  ['SEC-OBS-01 default observability omits sensitive text in memory and on disk', async () => {
+    let written = '';
+    const sink = new TestRuntimeObservability({ async read() { return ''; }, async write(_path, value) { written = value; } });
+    const scope = { agentId: 'main', runId: 'run', auditNamespace: 'audit', traceId: 'trace' };
+    const event = { kind: 'error', scope, iteration: 1, content: 'private content', argumentsText: 'token=secret', error: 'secret error' };
+    sink.onEvent(event);
+    await sink.flush(scope);
+    assert.equal(event.content, 'private content');
+    assert.equal(sink.traces.events[0].content, '[redacted]');
+    assert.equal(sink.alerts.events[0].error, '[redacted]');
+    assert.equal(written.includes('secret'), false);
+    assert.equal(written.includes('private content'), false);
+    assert.equal(JSON.parse(written).argumentsText, '[redacted]');
+  }],
+  ['SEC-OBS-02 file recorder omits request, images, tool arguments and fallback exchanges', async () => {
+    let written = '';
+    const recorder = new FileRunRecorder({ async write(_path, value) { written = value; } }, 'root');
+    const scope = { agentId: 'main', runId: 'run', auditNamespace: 'audit' };
+    const exchange = { sequence: 1, request: { model: 'model', maxTokens: 10, temperature: 0,
+      messages: [{ role: 'user', content: 'secret message', imageDataUrls: ['secret image'] }],
+      tools: [{ name: 'tool', description: 'secret description', parameters: { secret: 'value' } }] },
+      response: { content: 'secret response', finishReason: 'stop', toolCalls: [{ id: 'id', name: 'tool', argumentsText: 'secret argument' }] } };
+    await recorder.finish({ schemaVersion: 1, agentId: 'main', runId: 'run', promptHash: 'hash', exchanges: [exchange], createdAt: 1 }, scope);
+    assert.equal(written.includes('secret'), false);
+    assert.equal(JSON.parse(written).exchanges[0].request.messages[0].content, '[redacted]');
+    await recorder.record(exchange, scope);
+    await recorder.fail(new Error('secret failure'), scope);
+    assert.equal(written.includes('secret'), false);
+  }],
+  ['AUDIT-ASYNC-01 serializes snapshots and continues after write failure', async () => {
+    let release, flushed = false;
+    const writes = [];
+    const writer = { writeStart(record) { writes.push(['start', record.toolCallCount]); return new Promise(resolve => { release = resolve; }); },
+      async writeAppend(record) { writes.push(['append', record.toolCallCount]); return false; },
+      async writeFinish(record) { writes.push(['finish', record.toolCallCount]); return true; },
+      async writeFail() { throw new Error('unexpected'); } };
+    const subscriber = new AuditEventSubscriber(writer, { list: () => [] });
+    subscriber.onEvent({ kind: 'agent_start', agentId: 'main', runId: 'run', at: 1, userMessage: '',
+      systemPromptSha256: '', model: 'm', registeredTools: [] });
+    subscriber.onEvent({ kind: 'tool_end', agentId: 'main', runId: 'run', toolName: 't', argumentsText: '',
+      contentPreview: '', success: true, terminal: false });
+    subscriber.onEvent({ kind: 'agent_end', agentId: 'main', runId: 'run', at: 2, iterations: 1,
+      toolCallCount: 1, reachedLimit: false, finishReason: 'stop', content: '' });
+    const pending = subscriber.flush().then(() => { flushed = true; });
+    await Promise.resolve();
+    assert.deepEqual(writes, [['start', 0]]);
+    assert.equal(flushed, false);
+    release(true);
+    await pending;
+    assert.deepEqual(writes, [['start', 0], ['append', 1], ['finish', 1]]);
+    assert.equal(subscriber.isPersisted(), false);
+  }],
+  ['AUDIT-ASYNC-02 target remains busy until audit flush completes', async () => {
+    let release;
+    const runtime = { setEventSink() {}, async retryResourceCleanup() {},
+      async prompt() { return { content: 'ok', finishReason: 'stop', iterations: 1, toolCallCount: 0 }; } };
+    const target = new TestRuntimeAgentTarget({ id: 'health', sessionStore: {} }, { model: 'm', tools: [] },
+      runtime, { create: input => input }, undefined, () => new Promise(resolve => { release = resolve; }));
+    const pending = target.prompt('hello');
+    while (!release) await Promise.resolve();
+    assert.equal(target.isBusy, true);
+    release();
+    assert.equal((await pending).content, 'ok');
+    assert.equal(target.isBusy, false);
+  }],
+  ['SEC-AUDIT-01 audit redacts content and rejects stale or foreign run events', async () => {
+    let records = [];
+    const writer = new SandboxAuditWriter({ readTextForUpdate() { return null; }, resolve: path => path,
+      storageRef: () => ({ async writeAtomic(_path, text) { records.push(JSON.parse(text)); } }) });
+    const subscriber = new AuditEventSubscriber(writer, { list: () => [] });
+    subscriber.onEvent({ kind: 'agent_start', agentId: 'main', runId: 'run', at: 1, userMessage: 'secret input',
+      systemPromptSha256: 'hash', model: 'model', registeredTools: ['tool'] });
+    const tool = { kind: 'tool_end', agentId: 'main', runId: 'run', toolName: 'tool', argumentsText: 'secret arguments',
+      contentPreview: 'secret result', success: true, terminal: false };
+    subscriber.onEvent({ ...tool, runId: 'other' });
+    subscriber.onEvent(tool);
+    subscriber.onEvent({ kind: 'agent_end', agentId: 'main', runId: 'other', at: 2, iterations: 1,
+      toolCallCount: 0, reachedLimit: false, finishReason: 'stop', content: 'secret response' });
+    subscriber.onEvent({ kind: 'agent_end', agentId: 'main', runId: 'run', at: 3, iterations: 1,
+      toolCallCount: 1, reachedLimit: false, finishReason: 'stop', content: 'secret response' });
+    subscriber.onEvent(tool);
+    await subscriber.flush();
+    assert.equal(records.length, 3);
+    assert.equal(JSON.stringify(records).includes('secret'), false);
+    assert.equal(records[2].toolCallCount, 1);
+    assert.equal(records[2].toolCallsComplete, true);
+    assert.equal(records[2].content, '[redacted]');
+  }],
+  ['CHAT-TRACE-01 formats valid actions and ignores malformed model logs', async () => {
+    assert.equal(formatAgentTraceLog('other {"action":"tap"}'), '');
+    assert.equal(formatAgentTraceLog('model response {broken}'), '');
+    assert.equal(formatAgentTraceLog('model response {"action":"tap","reason":"hello  world","parameters":{"app_name":"app","text":"abc"}}'),
+      'Reasoning：hello world\n动作：tap\n目标：app，输入：abc');
+    assert.equal(formatAgentTraceLog('model response {"action":"stop","parameters":null}'), '动作：stop');
+  }],
+  ['SHARE-NAV-01 hide cancels delayed navigation and show opens pending request once', async () => {
+    const scheduled = [], opened = [];
+    let raw = 'request';
+    const scheduler = { schedule(delay, callback) { const task = { delay, callback, cancelled: false, cancel() { this.cancelled = true; } }; scheduled.push(task); return task; } };
+    const coordinator = new ShareImageNavigationCoordinator(scheduler,
+      { readPending: () => raw, open: async value => { opened.push(value); } });
+    coordinator.show();
+    const stale = scheduled.at(-1);
+    coordinator.hide();
+    stale.callback();
+    assert.deepEqual(opened, []);
+    coordinator.show();
+    scheduled.at(-1).callback();
+    await Promise.resolve();
+    coordinator.requestChanged(raw);
+    scheduled.at(-1).callback();
+    await Promise.resolve();
+    assert.deepEqual(opened, ['request']);
+    raw = '';
+    coordinator.requestChanged(raw);
+    raw = 'request';
+    coordinator.requestChanged(raw);
+    scheduled.at(-1).callback();
+    await Promise.resolve();
+    assert.deepEqual(opened, ['request', 'request']);
+    coordinator.dispose();
+  }],
+  ['SHARE-NAV-02 new request waits for prior navigation and is ignored after disposal', async () => {
+    const scheduled = [], opened = [];
+    let raw = 'first', release;
+    const scheduler = { schedule(delay, callback) { const task = { callback, cancel() {} }; scheduled.push(task); return task; } };
+    const coordinator = new ShareImageNavigationCoordinator(scheduler, { readPending: () => raw, open: value => {
+      opened.push(value);
+      return value === 'first' ? new Promise(resolve => { release = resolve; }) : Promise.resolve();
+    } });
+    coordinator.show();
+    scheduled.at(-1).callback();
+    raw = 'second';
+    coordinator.requestChanged(raw);
+    scheduled.at(-1).callback();
+    assert.deepEqual(opened, ['first']);
+    release();
+    await Promise.resolve();
+    scheduled.at(-1).callback();
+    await Promise.resolve();
+    assert.deepEqual(opened, ['first', 'second']);
+    coordinator.dispose();
+    raw = 'third';
+    coordinator.requestChanged(raw);
+    scheduled.at(-1).callback();
+    assert.deepEqual(opened, ['first', 'second']);
+  }],
+  ['SHARE-REQUEST-01 old page cannot clear a newer pending share', async () => {
+    const storage = globalThis.__shareBridgeStorage;
+    storage.values.clear();
+    storage.setOrCreate('pendingShareImageRequest', 'new');
+    assert.equal(TestShareImageBridge.clearRequestIfMatches('old'), false);
+    assert.equal(TestShareImageBridge.clearRequestIfMatches(''), false);
+    assert.equal(storage.get('pendingShareImageRequest'), 'new');
+    assert.equal(TestShareImageBridge.clearRequestIfMatches('new'), true);
+    assert.equal(storage.get('pendingShareImageRequest'), '');
+  }],
+  ['SHARE-REQUEST-02 slower older resolution cannot overwrite a newer image share', async () => {
+    const storage = globalThis.__shareBridgeStorage;
+    storage.values.clear();
+    const original = TestShareImageBridge.resolveUris;
+    const pending = [];
+    TestShareImageBridge.resolveUris = () => new Promise(resolve => pending.push(resolve));
+    try {
+      TestShareImageBridge.enqueueWant({ action: 'ohos.want.action.sendData' });
+      TestShareImageBridge.enqueueWant({ action: 'ohos.want.action.sendData' });
+      pending[1](['new.jpg']);
+      await Promise.resolve();
+      const published = storage.get('pendingShareImageRequest');
+      assert.deepEqual(JSON.parse(published).uris, ['new.jpg']);
+      pending[0](['old.jpg']);
+      await Promise.resolve();
+      assert.equal(storage.get('pendingShareImageRequest'), published);
+      TestShareImageBridge.enqueueWant({ action: 'ohos.want.action.sendData' });
+      TestShareImageBridge.enqueueWant({ action: 'ohos.want.action.sendData' });
+      pending[3]([]);
+      pending[2](['valid.jpg']);
+      await Promise.resolve();
+      assert.deepEqual(JSON.parse(storage.get('pendingShareImageRequest')).uris, ['valid.jpg']);
+    } finally { TestShareImageBridge.resolveUris = original; storage.values.clear(); }
+  }],
+  ['RESUME-09 checkpoint expiring during claim cannot start', async () => {
+    let release, now = 999, claimed = false, calls = 0;
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const checkpoint = { schemaVersion: 1, checkpointId: 'id', agentId: 'main', scopeNamespace: 'ns',
+      iteration: 0, toolCallCount: 0, createdAt: 900, messages: [] };
+    const runtime = new LifecycleTestRuntime({ model: {}, pluginHost: {}, emit() {}, eventClock: { nowMs: () => now },
+      checkpointTtlMs: 100, checkpointStore: { async load() { return checkpoint; }, claim() {
+        if (claimed) return Promise.resolve(false);
+        return new Promise(resolve => { release = () => { claimed = true; resolve(true); }; });
+      } } });
+    runtime.runPrepared = async () => { calls++; return 'done'; };
+    const pending = runtime.resume('id', { scope }, { maxIterations: 1 });
+    const expired = assert.rejects(pending, /expired/);
+    await Promise.resolve();
+    now = 1000;
+    release();
+    await expired;
+    assert.equal(claimed, true);
+    assert.equal(calls, 0);
+  }],
+  ['RESUME-08 cancellation during committed claim does not start or replay', async () => {
+    let release, claimed = false, calls = 0;
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const checkpoint = { schemaVersion: 1, checkpointId: 'id', agentId: 'main', scopeNamespace: 'ns',
+      iteration: 0, toolCallCount: 0, createdAt: Date.now(), messages: [] };
+    const runtime = new LifecycleTestRuntime({ model: { cancel() {} }, pluginHost: {}, emit() {},
+      checkpointStore: { async load() { return checkpoint; }, claim() {
+        if (claimed) return Promise.resolve(false);
+        return new Promise(resolve => { release = () => { claimed = true; resolve(true); }; });
+      } } });
+    runtime.runPrepared = async () => { calls++; return 'done'; };
+    const pending = runtime.resume('id', { scope }, { maxIterations: 1 });
+    const cancelled = assert.rejects(pending, /cancelled/);
+    await Promise.resolve();
+    runtime.cancel();
+    release();
+    await cancelled;
+    await assert.rejects(runtime.resume('id', { scope }, { maxIterations: 1 }), /already been resumed or changed/);
+    assert.equal(calls, 0);
+  }],
+  ['RESUME-04 cancellation during checkpoint loading prevents starting and retains retry', async () => {
+    let release, calls = 0;
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const checkpoint = { schemaVersion: 1, checkpointId: 'id', agentId: 'main', scopeNamespace: 'ns',
+      iteration: 0, toolCallCount: 0, createdAt: Date.now(), messages: [] };
+    const runtime = new LifecycleTestRuntime({ model: { cancel() {} }, pluginHost: {}, emit() {},
+      checkpointStore: { load: () => new Promise(resolve => { release = resolve; }), async claim() { return true; } } });
+    runtime.runPrepared = async () => { calls++; return 'done'; };
+    const pending = runtime.resume('id', { scope }, { maxIterations: 1 });
+    const rejected = assert.rejects(pending, /cancelled/);
+    assert.equal(runtime.isRunning, true);
+    runtime.cancel();
+    release(checkpoint);
+    await rejected;
+    assert.equal(calls, 0);
+    assert.equal(runtime.isRunning, false);
+    const retry = runtime.resume('id', { scope }, { maxIterations: 1 });
+    release(checkpoint);
+    assert.equal(await retry, 'done');
+  }],
+  ['COLLECTION-INIT-01 legacy and sparse scene ids preserve mapping and fallbacks', async () => {
+    const specs = collectionTabSpecs();
+    const views = createEmptyCollectionViewModels();
+    assert.equal(views.length, specs.length);
+    assert.equal(collectionViewModelByTabIndex(views, 7).title, views[1].title);
+    assert.equal(collectionViewModelByTabIndex(views, 12).title, views[specs.findIndex(spec => spec.tabIndex === 12)].title);
+    assert.equal(collectionViewModelByTabIndex([], 12).title, views[specs.findIndex(spec => spec.tabIndex === 12)].title);
+    assert.equal(collectionViewModelByTabIndex(views, 999).title, views[0].title);
+    assert.notEqual(views[0].insights, views[1].insights);
+  }],
+  ['SYNC-SOURCE-07 calendar consent and mail settings are owned by source service', async () => {
+    globalThis.__sourceSyncTest = { reads: [], configured: 0, offer: true, choice: { skipReminder: false, other: 'keep' },
+      calendar: { enabled: false, other: 'keep' }, mail: { enabled: true, aiAllowed: false } };
+    const service = new MainSourceSyncService(() => ({}));
+    assert.equal(service.prepareCalendarConsent('/user'), true);
+    assert.equal(globalThis.__sourceSyncTest.configured, 1);
+    service.setCalendarConsentReminder('/user', true);
+    assert.deepEqual(globalThis.__sourceSyncTest.choice, { skipReminder: true, other: 'keep' });
+    service.enableCalendar('/user');
+    assert.deepEqual(globalThis.__sourceSyncTest.calendar, { enabled: true, other: 'keep' });
+    assert.equal(globalThis.__sourceSyncTest.configured, 2);
+    assert.deepEqual(service.mailConfiguration('/user'), { enabled: true, aiAllowed: false });
+    globalThis.__sourceSyncTest.offer = false;
+    assert.equal(service.prepareCalendarConsent('/user'), false);
+    assert.equal(globalThis.__sourceSyncTest.configured, 2);
+  }],
+  ['SYNC-SOURCE-06 invalidated calendar stage does not start mail', async () => {
+    let finish, active = true, mailCalls = 0;
+    globalThis.__sourceSyncTest = { marks: [], attempts: [], failures: [],
+      calendarRefresh: () => new Promise(resolve => { finish = resolve; }), refresh: () => { mailCalls++; } };
+    const service = new MainSourceSyncService(() => ({}), null,
+      { refresh: (...args) => globalThis.__sourceSyncTest.calendarRefresh(...args) });
+    const work = service.executeConfiguredSources('/user', {}, true, true, true, () => {}, () => {}, () => {},
+      undefined, () => active);
+    active = false; finish();
+    await assert.rejects(work, /取消/);
+    assert.equal(mailCalls, 0);
+    assert.deepEqual(globalThis.__sourceSyncTest.marks, []);
+    assert.deepEqual(globalThis.__sourceSyncTest.failures, []);
+  }],
+  ['SYNC-SOURCE-05 startup cancellation stops later sources without recording failure', async () => {
+    globalThis.__startupSyncTest = {};
+    const scheduler = new TestStartupSourceSync('/user');
+    let calendarCalls = 0;
+    await assert.rejects(scheduler.run({ mail: true, calendar: true, chat: false }, {
+      async mail() { throw new TestSyncCancelledError(); },
+      async calendar() { calendarCalls++; }, async chat() {}
+    }, Date.now()), /取消/);
+    const stored = globalThis.__startupSyncTest['/user/workflows/startup-source-sync.json'];
+    assert.equal(calendarCalls, 0);
+    assert.equal(stored.mail.failedAt || 0, 0);
+    assert.equal(stored.mail.successAt, 0);
+  }],
+  ['SYNC-SOURCE-09 startup cancellation gates late success and failure', async () => {
+    for (const fails of [false, true]) {
+      globalThis.__startupSyncTest = {};
+      const scheduler = new TestStartupSourceSync('/user');
+      let active = true, settle, calendarCalls = 0;
+      const progress = [];
+      const work = scheduler.run({ mail: true, calendar: true, chat: false }, {
+        mail: () => new Promise((resolve, reject) => { settle = fails ? () => reject(new Error('late')) : resolve; }),
+        async calendar() { calendarCalls++; }, async chat() {}
+      }, 1000, event => progress.push(event), false, () => active);
+      active = false; settle();
+      await assert.rejects(work, /取消/);
+      const stored = globalThis.__startupSyncTest['/user/workflows/startup-source-sync.json'];
+      assert.ok(stored.mail.attemptedAt >= 1000);
+      assert.equal(stored.mail.successAt, 0);
+      assert.equal(stored.mail.failedAt || 0, 0);
+      assert.equal(calendarCalls, 0);
+      assert.equal(progress.length, 1);
+      assert.equal(progress[0].finished, false);
+    }
+    globalThis.__startupSyncTest = {};
+    const scheduler = new TestStartupSourceSync('/user');
+    await assert.rejects(scheduler.run({ mail: true, calendar: false, chat: false }, {
+      async mail() {}, async calendar() {}, async chat() {}
+    }, 1000, undefined, false, () => false), /取消/);
+    assert.deepEqual(globalThis.__startupSyncTest, {});
+  }],
+  ['MAIL-05 late connect after cancellation is closed before completion', async () => {
+    let finishConnect, closeCalls = 0;
+    globalThis.__imapTest = { socket: { bind: async () => {}, close: async () => { closeCalls++; },
+      connect: () => new Promise(resolve => { finishConnect = resolve; }), on() {} } };
+    const client = new MailImapClient();
+    const opening = client.open({ host: 'example.invalid', port: 993 });
+    await Promise.resolve();
+    let closed = false;
+    const closing = client.close().then(() => { closed = true; });
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(closed, false);
+    finishConnect();
+    await assert.rejects(opening);
+    await closing;
+    assert.equal(closeCalls, 2);
+  }],
+  ['MAIL-04 cancellation during bind waits before closing and never connects', async () => {
+    let finishBind, closeCalls = 0, connectCalls = 0;
+    globalThis.__imapTest = { socket: { bind: () => new Promise(resolve => { finishBind = resolve; }),
+      close: async () => { closeCalls++; }, connect: async () => { connectCalls++; }, on() {} } };
+    const client = new MailImapClient();
+    const opening = client.open({ host: 'example.invalid', port: 993 });
+    let closed = false;
+    const closing = client.close().then(() => { closed = true; });
+    await Promise.resolve();
+    assert.equal(closed, false);
+    assert.equal(closeCalls, 0);
+    finishBind();
+    await assert.rejects(opening);
+    await closing;
+    assert.equal(closeCalls, 1);
+    assert.equal(connectCalls, 0);
+    await assert.rejects(client.open({ host: 'example.invalid', port: 993 }));
+  }],
+  ['MAIL-06 connection recovery runs independently of a new mail sync', async () => {
+    let release, recovered = 0, closes = 0;
+    MailService.unresolvedConnection = { retryClose() { closes++; return new Promise(resolve => { release = resolve; }); } };
+    MailService.unresolvedOnRecovered = () => { recovered++; };
+    const recovery = MailService.recoverConnection();
+    await assert.rejects(MailService.recoverConnection(), /正在同步/);
+    release();
+    await recovery;
+    assert.equal(closes, 1);
+    assert.equal(recovered, 1);
+    assert.equal(MailService.unresolvedConnection, null);
+    await MailService.recoverConnection();
+    assert.equal(closes, 1);
+  }],
+  ['MAIL-03 unresolved connection blocks new work until retry close succeeds', async () => {
+    let release, attempts = 0, recovered = 0;
+    MailService.unresolvedConnection = { retryClose() { attempts++; return new Promise((resolve, reject) => { release = { resolve, reject }; }); } };
+    MailService.unresolvedOnRecovered = () => { recovered++; };
+    const first = MailService.refresh('/user', {}, () => ({}));
+    await assert.rejects(MailService.refresh('/user', {}, () => ({})), /正在同步/);
+    release.reject(new Error('mail_socket_close_failed'));
+    await assert.rejects(first, /邮箱连接尚未关闭/);
+    assert.notEqual(MailService.unresolvedConnection, null);
+    assert.equal(recovered, 0);
+    const second = MailService.refresh('/user', {}, () => ({}));
+    release.resolve();
+    await second;
+    assert.equal(attempts, 2);
+    assert.equal(MailService.unresolvedConnection, null);
+    assert.equal(recovered, 1);
+  }],
+  ['SYNC-SOURCE-04 failed TLS cleanup retains resource and emits alert', async () => {
+    let reject, recovered;
+    globalThis.__sourceSyncTest = { marks: [], attempts: [], failures: [], refresh: (...args) => {
+      recovered = args[6]; return new Promise((_, r) => { reject = r; });
+    } };
+    const alerts = [];
+    const operation = new ManagedOperation('mail-leak', 'trace', null,
+      { resourceLeak(_id, _trace, active) { alerts.push(active); } });
+    const service = new MainSourceSyncService(() => ({}), () => operation);
+    const work = service.executeMail('/user', {}, () => {}, () => {});
+    service.cancelMail();
+    reject(new Error('mail_socket_close_failed'));
+    await assert.rejects(work, /取消/);
+    assert.equal(operation.resources.activeCount(), 1);
+    assert.deepEqual(alerts, [1]);
+    recovered();
+    assert.equal(operation.resources.activeCount(), 0);
+    recovered();
+    assert.equal(operation.resources.activeCount(), 0);
+  }],
+  ['SYNC-SOURCE-03 managed mail cancellation waits for work cleanup', async () => {
+    let finish, token;
+    globalThis.__sourceSyncTest = { marks: [], attempts: [], failures: [], refresh: (...args) => {
+      token = args[5]; return new Promise(resolve => { finish = resolve; });
+    } };
+    const operation = new ManagedOperation('mail-test', 'trace');
+    const service = new MainSourceSyncService(() => ({}), () => operation);
+    let settled = false;
+    const work = service.executeMail('/user', {}, () => {}, () => {});
+    work.catch(() => { settled = true; });
+    service.cancelMail();
+    assert.equal(token.cancelled, true);
+    await Promise.resolve();
+    assert.equal(settled, false);
+    assert.equal(operation.resources.activeCount(), 1);
+    finish();
+    await assert.rejects(work, /取消/);
+    assert.equal(operation.resources.activeCount(), 0);
+    assert.deepEqual(globalThis.__sourceSyncTest.marks, []);
+    assert.deepEqual(globalThis.__sourceSyncTest.failures, []);
+  }],
+  ['SYNC-SOURCE-10 invalidated mail cannot record late success or failure', async () => {
+    for (const fails of [false, true]) {
+      let active = true, settle, message, progress, observed = 0;
+      globalThis.__sourceSyncTest = { marks: [], attempts: [], failures: [], refresh: (...args) => {
+        message = args[3]; progress = args[4];
+        return new Promise((resolve, reject) => { settle = fails ? () => reject(new Error('late')) : resolve; });
+      } };
+      const service = new MainSourceSyncService(() => ({}));
+      const work = service.executeMail('/user', {}, () => { observed++; }, () => { observed++; }, undefined, () => active);
+      active = false; message('late'); progress({ percent: 50 }); settle();
+      await assert.rejects(work, /取消/);
+      assert.equal(observed, 0);
+      assert.deepEqual(globalThis.__sourceSyncTest.attempts, ['mail']);
+      assert.deepEqual(globalThis.__sourceSyncTest.marks, []);
+      assert.deepEqual(globalThis.__sourceSyncTest.failures, []);
+    }
+  }],
+  ['SYNC-SOURCE-02 cancelled mail propagates token and never marks success or failure', async () => {
+    let finish, received;
+    globalThis.__sourceSyncTest = { marks: [], attempts: [], failures: [],
+      refresh: (...args) => { received = args[5]; return new Promise(resolve => { finish = resolve; }); } };
+    const service = new MainSourceSyncService(() => ({}));
+    const token = { cancelled: false };
+    const work = service.executeMail('/user', {}, () => {}, () => {}, token);
+    assert.equal(received, token);
+    token.cancelled = true;
+    finish();
+    await assert.rejects(work, /取消/);
+    assert.deepEqual(globalThis.__sourceSyncTest.attempts, ['mail']);
+    assert.deepEqual(globalThis.__sourceSyncTest.marks, []);
+    assert.deepEqual(globalThis.__sourceSyncTest.failures, []);
+    await assert.rejects(service.executeMail('/user', {}, () => {}, () => {}, token), /取消/);
+    assert.deepEqual(globalThis.__sourceSyncTest.attempts, ['mail']);
+  }],
+  ['MAIL-02 cancelling analysis aborts its client and rejects late results', async () => {
+    let resolve, listener, aborts = 0, writes = 0;
+    globalThis.__mailCancelTest = { analyze: () => new Promise(r => { resolve = r; }) };
+    const token = { cancelled: false, subscribe(fn) { listener = fn; return () => { listener = null; }; } };
+    const settings = { enabled: true }, item = { id: 'm', analysisKey: '', analysisError: '', bodyError: '' };
+    const saved = { accountKey: 'a', day: 'today', items: [item], error: '' };
+    const store = { settings: () => settings, accountKey: () => 'a', current: () => ({ items: [] }),
+      save() { writes++; }, analysisKey: () => 'key' };
+    const running = MailService.analyzePending(store, saved, [item], settings, {}, 'model', Date.now(), () => {},
+      () => ({ cancelActiveRequests() { aborts++; } }), token);
+    assert.equal(writes, 1);
+    token.cancelled = true; listener();
+    resolve([{ id: 'm', relevant: true, summary: 'late', reason: 'late' }]);
+    await assert.rejects(running, /取消/);
+    assert.equal(aborts, 1);
+    assert.equal(writes, 1);
+    assert.equal(item.analysisKey, '');
+  }],
+  ['SYNC-SOURCE-01 source configuration and cached calendar timestamps', async () => {
+    globalThis.__sourceSyncTest = { reads: [], marks: [], calendar: { enabled: true }, mail: { enabled: true },
+      snapshot: { error: 'calendar error', syncedAt: 'invalid' } };
+    const service = new MainSourceSyncService(() => ({}));
+    assert.deepEqual(service.sourceConfiguration('/user', true), { calendarEnabled: false, calendarError: '', mailEnabled: false });
+    assert.deepEqual(globalThis.__sourceSyncTest.reads, []);
+    assert.deepEqual(service.sourceConfiguration('/user', false), { calendarEnabled: true, calendarError: 'calendar error', mailEnabled: true });
+    service.recordCachedCalendarSync('/user');
+    assert.deepEqual(globalThis.__sourceSyncTest.marks, []);
+    globalThis.__sourceSyncTest.snapshot.syncedAt = '2026-01-01T00:00:00Z';
+    service.recordCachedCalendarSync('/user');
+    assert.deepEqual(globalThis.__sourceSyncTest.marks, [['/user', 'calendar', Date.parse('2026-01-01T00:00:00Z')]]);
+  }],
+  ['MAIL-01 injected model receives mail and propagates results and failures', async () => {
+    const items = [{ id: 'm1', from: 'sender', subject: 'subject', body: 'body', truncated: false, bodyError: '' }];
+    const settings = { interested: 'meetings', ignored: 'ads' };
+    const config = { enabled: true, baseUrl: 'https://model.example', apiKey: 'key', model: 'model' };
+    let request;
+    const client = { async chatCompletion(options) {
+      request = options;
+      return { content: JSON.stringify({ items: [{ id: 'm1', relevant: true, summary: 'meeting', reason: 'relevant' }] }),
+        finishReason: 'stop', assistantMessage: {} };
+    } };
+    const decisions = await MailAnalysis.analyze(items, settings, config, client, 1234);
+    assert.equal(request.readTimeout, 1234);
+    assert.equal(request.logResponseContent, false);
+    assert.equal(JSON.parse(request.messages[1].content).messages[0].id, 'm1');
+    assert.equal(decisions[0].summary, 'meeting');
+    await assert.rejects(MailAnalysis.analyze(items, settings, config,
+      { async chatCompletion() { throw new Error('provider failure'); } }), /provider failure/);
+    await assert.rejects(MailAnalysis.analyze(items, settings, { ...config, enabled: false }, client), /配置云端模型/);
+  }],
+  ['CHAT-RUN-11 request cleanup failure fails operation and unlocks', async () => {
+    const alerts = [];
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: 0 });
+    const control = { createOperationId: () => 'leaking-chat', cancelOperation() {},
+      finishOperation() { throw new Error('request remains active'); }, revokeAll() {} };
+    const state = new MainChatRunStateService(control, limiter, null,
+      { resourceLeak(id, _trace, count) { alerts.push([id, count]); } });
+    await assert.rejects(state.run(async () => {}), /resource_leak/);
+    assert.equal(state.isRunning, false);
+    assert.equal(await state.settlePrevious(), false);
+    assert.deepEqual(alerts, [['leaking-chat', 1]]);
+    assert.equal(limiter.activeCount(), 1);
+  }],
+  ['CHAT-RUN-12 settlement waits for cancelled work and reports actual drain', async () => {
+    let release, started;
+    const running = new Promise(resolve => { started = resolve; });
+    const state = new MainChatRunStateService();
+    const work = state.run(() => { started(); return new Promise(resolve => { release = resolve; }); });
+    await running;
+    state.dispose();
+    let settled = false;
+    const pending = state.settlePrevious().then(result => { settled = true; return result; });
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(settled, false);
+    release();
+    await work;
+    assert.equal(await pending, true);
+    assert.equal(await state.settlePrevious(), true);
+  }],
+  ['CHAT-RUN-10 deadline cancels queued and active chat without early unlock', async () => {
+    let now = 0, timeout;
+    const deadline = { clock: { monotonicNow: () => now }, scheduler: { schedule(_delay, callback) {
+      timeout = callback; return { cancel() {} };
+    } }, deadlineMs: 120000 };
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1 });
+    const blocker = new ManagedOperation('main-blocker', 'trace');
+    const blockerLease = await limiter.acquire('local-user', 'home-ai', blocker.cancellation);
+    const calls = [];
+    const control = { createOperationId: () => 'main-deadline', cancelOperation(id) { calls.push('cancel:' + id); },
+      finishOperation(id) { calls.push('finish:' + id); }, revokeAll() {} };
+    const state = new MainChatRunStateService(control, limiter, deadline);
+    let started = false;
+    const queued = state.run(async () => { started = true; });
+    now = 120000;
+    timeout();
+    await assert.rejects(queued, /请求超时/);
+    assert.equal(started, false);
+    assert.equal(limiter.pendingCount(), 0);
+    blockerLease.release();
+
+    now = 0;
+    let release;
+    const active = state.run(async () => { await new Promise(resolve => { release = resolve; });
+      assert.equal(state.timedOut, true); });
+    await Promise.resolve();
+    now = 120000;
+    timeout();
+    assert.equal(state.isRunning, true);
+    assert.equal(await state.run(async () => {}), false);
+    release();
+    assert.equal(await active, false);
+    assert.equal(state.isRunning, false);
+    assert.equal(limiter.activeCount(), 0);
+    assert.deepEqual(calls, ['cancel:main-deadline', 'finish:main-deadline', 'cancel:main-deadline', 'finish:main-deadline']);
+  }],
+  ['CHAT-RUN-10 delayed request drain releases chat resources and budget', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: 0 });
+    let active = true, drained, operation;
+    const control = { createOperationId: () => 'draining-chat', cancelOperation() {}, revokeAll() {},
+      finishOperation() { if (active) throw new Error('request remains active'); },
+      onOperationDrained(_id, callback) { drained = callback; } };
+    const state = new MainChatRunStateService(control, limiter);
+    await assert.rejects(state.run(async () => { operation = state.operation; }), /resource_leak/);
+    assert.equal(operation.resources.activeCount(), 1);
+    assert.equal(limiter.activeCount(), 1);
+    let started = false, accepted = false;
+    await assert.rejects(state.run(async () => { started = true; }, () => { accepted = true; }), /尚未释放/);
+    assert.equal(started, false);
+    assert.equal(accepted, false);
+    active = false;
+    drained();
+    assert.equal(operation.resources.activeCount(), 0);
+    assert.equal(limiter.activeCount(), 0);
+    assert.equal(await state.run(async () => { started = true; }), true);
+    assert.equal(started, true);
+  }],
+  ['CHAT-RUN-09 queued main chat cancellation never starts preparation', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: 2 });
+    const blocker = new ManagedOperation('blocker', 'trace');
+    const lease = await limiter.acquire('local-user', 'home-ai', blocker.cancellation);
+    const calls = [];
+    const control = { createOperationId: () => 'main-op', cancelOperation(id) { calls.push('cancel:' + id); },
+      finishOperation(id) { calls.push('finish:' + id); }, revokeAll() {} };
+    const state = new MainChatRunStateService(control, limiter);
+    let started = false, accepted = 0;
+    const queued = state.run(async () => { started = true; }, () => { accepted++; });
+    assert.equal(limiter.pendingCount(), 1);
+    assert.equal(accepted, 1);
+    assert.equal(await state.run(async () => {}, () => { accepted++; }), false);
+    assert.equal(accepted, 1);
+    assert.equal(state.requestCancel(), true);
+    assert.equal(await queued, false);
+    assert.equal(started, false);
+    assert.equal(limiter.pendingCount(), 0);
+    assert.deepEqual(calls, ['cancel:main-op', 'finish:main-op']);
+    lease.release();
+    assert.equal(limiter.activeCount(), 0);
+    assert.equal(await state.run(async () => { started = true; }), true);
+    assert.equal(started, true);
+    assert.equal(limiter.activeCount(), 0);
+  }],
+  ['PERF-07 bounded queue rejects excess without blocking eligible owners', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 2, user: 1, agent: 1, maxPending: 1 });
+    const operations = Array.from({ length: 4 }, (_, i) => new ManagedOperation('queue-' + i, 'trace'));
+    const first = await limiter.acquire('u1', 'a', operations[0].cancellation);
+    const queued = limiter.acquire('u1', 'b', operations[1].cancellation);
+    await assert.rejects(limiter.acquire('u1', 'c', operations[2].cancellation), /operation_busy/);
+    const independent = await limiter.acquire('u2', 'd', operations[3].cancellation);
+    assert.equal(limiter.activeCount(), 2);
+    assert.equal(limiter.pendingCount(), 1);
+    await operations[1].abort();
+    await assert.rejects(queued, /cancelled/);
+    first.release(); independent.release();
+    assert.equal(limiter.activeCount(), 0);
+    assert.equal(limiter.pendingCount(), 0);
+    assert.throws(() => new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: -1 }));
+  }],
+  ['PERF-08 full model queue reports busy and releases its operation', async () => {
+    let release;
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: 0 });
+    const deadline = { clock: { monotonicNow: () => 0 }, scheduler: { schedule: () => ({ cancel() {} }) }, deadlineMs: 120000 };
+    const gateway = { cancelOperation() {}, finishOperation() { return true; } };
+    const runner = new ScopedModelOperationRunner(gateway, 'home', deadline, { resourceLeak() {} }, limiter, 'user');
+    const first = runner.run(() => new Promise(resolve => { release = resolve; }));
+    await Promise.resolve();
+    let started = false;
+    await assert.rejects(runner.run(async () => { started = true; }), /当前请求较多/);
+    assert.equal(started, false);
+    assert.equal(limiter.pendingCount(), 0);
+    release('ok');
+    await first;
+    assert.equal(limiter.activeCount(), 0);
+  }],
+  ['PERF-04 shared concurrency limits and queued cancellation', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 4, user: 2, agent: 1 });
+    const ops = Array.from({ length: 7 }, (_, i) => new ManagedOperation('limit-' + i, 'trace'));
+    const first = await Promise.all([limiter.acquire('u1', 'a', ops[0].cancellation),
+      limiter.acquire('u1', 'b', ops[1].cancellation), limiter.acquire('u2', 'c', ops[2].cancellation),
+      limiter.acquire('u2', 'd', ops[3].cancellation)]);
+    assert.equal(limiter.activeCount(), 4);
+    const cancelled = limiter.acquire('u1', 'e', ops[4].cancellation);
+    const next = limiter.acquire('u3', 'e', ops[5].cancellation);
+    const sameAgent = limiter.acquire('u3', 'c', ops[6].cancellation);
+    assert.equal(limiter.pendingCount(), 3);
+    await ops[4].abort();
+    await assert.rejects(cancelled, /cancelled/);
+    first[0].release();
+    const fifth = await next;
+    assert.equal(limiter.activeCount(), 4);
+    assert.equal(limiter.pendingCount(), 1);
+    first[2].release();
+    const sixth = await sameAgent;
+    first.forEach(lease => lease.release());
+    fifth.release(); sixth.release();
+    assert.equal(limiter.activeCount(), 0);
+    assert.equal(limiter.pendingCount(), 0);
+  }],
+  ['MODEL-CLEANUP-01 cancellation waits for pending model work', async () => {
+    let release, started, settled = false;
+    const ready = new Promise(resolve => { started = resolve; });
+    const deadline = { clock: { monotonicNow: () => 0 }, scheduler: { schedule: () => ({ cancel() {} }) }, deadlineMs: 120000 };
+    const runner = new ScopedModelOperationRunner({ cancelOperation() {}, finishOperation() { return true; } }, 'share',
+      deadline, { resourceLeak() {} }, permissiveLimiter(), 'user');
+    const work = runner.run(() => { started(); return new Promise(resolve => { release = resolve; }); });
+    const rejected = assert.rejects(work, /请求已取消/);
+    await ready;
+    runner.cancelAll();
+    const cleanup = runner.settleCleanup().then(result => { settled = true; return result; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    release('late');
+    await rejected;
+    assert.equal(await cleanup, true);
+  }],
+  ['PERF-09 failed request cleanup retains its concurrency lease', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: 0 });
+    const deadline = { clock: { monotonicNow: () => 0 }, scheduler: { schedule: () => ({ cancel() {} }) }, deadlineMs: 120000 };
+    let cleanupCalls = 0;
+    const gateway = { cancelOperation() {}, finishOperation() { return ++cleanupCalls > 1; } };
+    const alerts = [];
+    const runner = new ScopedModelOperationRunner(gateway, 'one', deadline,
+      { resourceLeak(id) { alerts.push(id); } }, limiter, 'user');
+    await assert.rejects(runner.run(async () => 'done'), /resource_leak/);
+    assert.equal(alerts.length, 1);
+    assert.equal(limiter.activeCount(), 1);
+    await assert.rejects(runner.run(async () => 'unexpected'), /请求较多/);
+  }],
+  ['PERF-10 drained request group restores retained capacity', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1, maxPending: 0 });
+    const groups = new RequestGroupRegistry();
+    const request = {};
+    const deadline = { clock: { monotonicNow: () => 0 }, scheduler: { schedule: () => ({ cancel() {} }) }, deadlineMs: 120000 };
+    const gateway = { cancelOperation(id) { groups.takeOperation(id); },
+      finishOperation(id) { return groups.finishOperation(id); },
+      onOperationDrained(id, listener) { groups.onDrained(id, listener); } };
+    const runner = new ScopedModelOperationRunner(gateway, 'one', deadline, { resourceLeak() {} }, limiter, 'user');
+    let resources;
+    const originalRegister = ModelResourceRegistry.prototype.register;
+    ModelResourceRegistry.prototype.register = function(kind, resource) {
+      if (kind === 'network') resources = this;
+      return originalRegister.call(this, kind, resource);
+    };
+    let running;
+    try { running = runner.run(async id => { groups.register(request, id); return 'done'; }); }
+    finally { ModelResourceRegistry.prototype.register = originalRegister; }
+    await assert.rejects(running, /resource_leak/);
+    assert.equal(limiter.activeCount(), 1);
+    assert.equal(resources.activeCount(), 1);
+    assert.equal(await runner.settleCleanup(), false);
+    groups.unregister(request);
+    assert.equal(limiter.activeCount(), 0);
+    assert.equal(resources.activeCount(), 0);
+    assert.equal(await runner.settleCleanup(), true);
+    assert.equal(await runner.run(async () => 'recovered'), 'recovered');
+  }],
+  ['PERF-05 queued model cancellation never starts the action', async () => {
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1 });
+    const deadline = { clock: { monotonicNow: () => 0 }, scheduler: { schedule: () => ({ cancel() {} }) }, deadlineMs: 120000 };
+    const gateway = { cancelOperation() {}, finishOperation() { return true; } };
+    const alerts = { resourceLeak() {} };
+    const first = new ScopedModelOperationRunner(gateway, 'one', deadline, alerts, limiter, 'user');
+    const second = new ScopedModelOperationRunner(gateway, 'two', deadline, alerts, limiter, 'user');
+    let release, started = false;
+    const running = first.run(() => new Promise(resolve => { release = resolve; }));
+    await Promise.resolve();
+    const queued = second.run(async () => { started = true; return 'unexpected'; });
+    second.cancelAll();
+    await assert.rejects(queued, /请求已取消/);
+    assert.equal(started, false);
+    assert.equal(limiter.pendingCount(), 0);
+    release('ok');
+    assert.equal(await running, 'ok');
+    assert.equal(limiter.activeCount(), 0);
+  }],
+  ['PERF-06 queued model timeout never starts the action', async () => {
+    let now = 0, release, started = false;
+    const timers = [];
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1 });
+    const deadline = { clock: { monotonicNow: () => now }, scheduler: { schedule(_delay, callback) {
+      timers.push(callback); return { cancel() {} };
+    } }, deadlineMs: 120000 };
+    const gateway = { cancelOperation() {}, finishOperation() { return true; } };
+    const alerts = { resourceLeak() {} };
+    const first = new ScopedModelOperationRunner(gateway, 'one', deadline, alerts, limiter, 'user');
+    const second = new ScopedModelOperationRunner(gateway, 'two', deadline, alerts, limiter, 'user');
+    const running = first.run(() => new Promise(resolve => { release = resolve; }));
+    await Promise.resolve();
+    const queued = second.run(async () => { started = true; return 'unexpected'; });
+    now = 120000;
+    timers[1]();
+    await assert.rejects(queued, /请求超时/);
+    assert.equal(started, false);
+    assert.equal(limiter.pendingCount(), 0);
+    release('ok');
+    await assert.rejects(running, /请求超时/);
+    assert.equal(limiter.activeCount(), 0);
+  }],
+  ['PERF-03 child policy cannot extend parent deadline', async () => {
+    let now = 100;
+    const deadline = { clock: { monotonicNow: () => now }, scheduler: { schedule: () => ({ cancel() {} }) }, deadlineMs: 1000 };
+    const policy = { backgroundMode: 'cancel', resumable: false, checkpointRequired: false, deadlineMs: 1000, maxAttempts: 3 };
+    const parent = new ManagedOperation('policy-parent', 'trace', deadline, null, 'parent', undefined, policy);
+    assert.equal(parent.start(), true);
+    now = 200;
+    const short = parent.createChild('short-owner', { ...policy, deadlineMs: 50 });
+    const long = parent.createChild('short-owner', { ...policy, deadlineMs: 5000 });
+    assert.notEqual(short.operationId, long.operationId);
+    assert.notEqual(short.operationId, parent.operationId);
+    assert.equal(short.deadlineAt, 250);
+    assert.equal(long.deadlineAt, 1100);
+    assert.equal(short.policy.maxAttempts, 3);
+    assert.throws(() => parent.createChild('bad', { ...policy, backgroundMode: 'pause', resumable: false }));
+    assert.throws(() => parent.createChild('bad', { ...policy, maxAttempts: 0 }));
+    await parent.abort();
+  }],
+  ['SESSION-04 deleting a background session preserves the active conversation', async () => {
+    const storage = globalThis.__sessionControllerStorage;
+    const active = { id: 'active', mode: 'cloud', messages: [{ id: 'm', content: 'hello' }] };
+    let nextCalls = 0;
+    storage.deleteSession = (_dir, id) => id === 'background';
+    storage.loadIndex = () => [{ id: 'active' }];
+    storage.nextSessionAfterDelete = () => { nextCalls++; return null; };
+    const state = { sessions: [{ id: 'active' }, { id: 'background' }], activeSessionId: 'active',
+      activeMessages: active.messages, mode: 'cloud', activeSession: active };
+    const result = ChatSessionController.deleteSession('/files', state, 'background', 'cloud');
+    assert.equal(result.activeSessionId, 'active');
+    assert.equal(result.activeSession, active);
+    assert.deepEqual(result.activeMessages, active.messages);
+    assert.deepEqual(result.sessions, [{ id: 'active' }]);
+    assert.equal(nextCalls, 0);
+  }],
+  ['SESSION-02 missing background messages never switch active session', async () => {
+    const storage = globalThis.__sessionControllerStorage;
+    const background = { id: 'background', mode: 'cloud_agent', messages: [createChatMessage('existing', 'assistant',
+      CHAT_MESSAGE_KIND_CHAT, 'old', 1)], updatedAt: 0 };
+    const active = { id: 'active', mode: 'cloud_agent', messages: [] };
+    storage.loadSession = (_dir, id) => id === 'background' ? background : active;
+    storage.loadIndex = () => [{ id: 'active' }, { id: 'background' }];
+    let saves = 0;
+    storage.saveSession = () => { saves++; };
+    const state = { sessions: [{ id: 'active' }], activeSessionId: 'active', activeMessages: [],
+      mode: 'cloud_agent', activeSession: active };
+    assert.equal(ChatSessionController.updateMessageContentInSession('/files', state, 'background', 'missing', 'x'), state);
+    assert.equal(ChatSessionController.updateMessageVoiceMetadataInSession('/files', state, 'background', 'missing'), state);
+    assert.equal(ChatSessionController.appendTaskTraceLineToSession('/files', state, 'background', 'step', 'missing'), state);
+    assert.equal(saves, 0);
+    const updated = ChatSessionController.updateMessageContentInSession('/files', state, 'background', 'existing', 'new');
+    assert.equal(updated.activeSessionId, 'active');
+    assert.equal(background.messages[0].content, 'new');
+    assert.equal(saves, 1);
+  }],
+  ['CHAT-TURN-03 disposed run ignores a late context preparation result', async () => {
+    let finish, active = true, appended = 0, executions = 0;
+    const state = { operationId: 'op', isDisposed: false, cancelRequested: false, timedOut: false,
+      acceptsEvents: () => active, requireActive: () => { if (!active) throw new Error('cancelled'); } };
+    const run = new MainChatStreamRun(new MainChatStreamViewModel(false), { reset() {} }, 's', 'm',
+      { run: async () => { executions++; return {}; } }, state, 1);
+    const work = run.runTurn({ prepare: () => new Promise(resolve => { finish = resolve; }) }, {}, 'task', false,
+      { loadSession: () => ({}), onSummary() {}, onNotice() {}, append() { appended++; }, update() {}, log() {} });
+    active = false; state.isDisposed = true;
+    finish({ messages: [], imageDataUrls: [] });
+    await work;
+    assert.equal(appended, 0);
+    assert.equal(executions, 0);
+  }],
+  ['CHAT-TURN-02 does not start execution after assistant callback invalidates run', async () => {
+    let active = true, executions = 0;
+    const state = { operationId: 'op', isDisposed: true, cancelRequested: true, timedOut: false,
+      acceptsEvents: () => active, requireActive: () => { if (!active) throw new Error('cancelled'); } };
+    const run = new MainChatStreamRun(new MainChatStreamViewModel(false), { reset() {} }, 's', 'm',
+      { run: async () => { executions++; return {}; } }, state, 1);
+    await run.runTurn({ prepare: async () => ({ messages: [], imageDataUrls: [] }) }, {}, 'task', false,
+      { loadSession: () => ({}), onSummary() {}, onNotice() {}, append() { active = false; }, update() {}, log() {} });
+    assert.equal(executions, 0);
+  }],
+  ['CHAT-TURN-01 prepares, executes and finalizes the same session', async () => {
+    const calls = [];
+    const state = { operationId: 'op', isDisposed: false, cancelRequested: false, timedOut: false,
+      acceptsEvents: () => true, requireActive() {} };
+    const persistence = { reset: () => calls.push('reset'), schedule: () => calls.push('schedule'),
+      finish: (session, message, content) => calls.push(['finish', session, message, content]) };
+    const execution = { run: async request => { request.onEvent({ kind: 'message_update', content: 'delta' });
+      return { content: 'response', finishReason: 'stop' }; } };
+    const run = new MainChatStreamRun(new MainChatStreamViewModel(false), persistence, 's', 'm', execution, state, 1);
+    const preparation = { prepare: async (_session, _message, callbacks) => {
+      callbacks.requireActive(); callbacks.onSummary('summary', 'id', 1); return { messages: [], imageDataUrls: [] };
+    } };
+    await run.runTurn(preparation, {}, 'task', false, { loadSession: () => ({}),
+      onSummary: () => calls.push('summary'), onNotice() {}, append: value => calls.push(['append', value]),
+      update() {}, log() {} });
+    assert.deepEqual(calls, ['reset', 'summary', ['append', ''], 'schedule', ['finish', 's', 'm', 'delta']]);
+    run.onEvent({ kind: 'message_update', content: 'late' });
+    assert.equal(calls.length, 5);
+  }],
+  ['CHAT-STREAM-RUN-03 execution drops invalidated events and result', async () => {
+    let request, finish, active = true;
+    const calls = [];
+    const execution = { run: value => { request = value; return new Promise(resolve => { finish = resolve; }); } };
+    const state = { operationId: 'op', acceptsEvents: () => active,
+      requireActive: () => { if (!active) throw new Error('cancelled'); } };
+    const run = new MainChatStreamRun(new MainChatStreamViewModel(false),
+      { schedule: () => calls.push('schedule'), finish: () => calls.push('finish') }, 's', 'm', execution, state, 1);
+    const work = run.execute([], 'ask', [], value => calls.push(value));
+    active = false;
+    request.onEvent({ kind: 'message_update', content: 'late' });
+    request.onPluginError('late');
+    finish({ content: 'late', finishReason: 'stop' });
+    await assert.rejects(work, /cancelled/);
+    assert.deepEqual(calls, []);
+  }],
+  ['CHAT-STREAM-RUN-02 finalizes cancellation and failure according to message state', () => {
+    const calls = [];
+    const persistence = { reset: () => calls.push('reset'), schedule() {},
+      finish: (_s, _m, content) => calls.push(['finish', content]) };
+    const callbacks = { append: content => calls.push(['append', content]),
+      update: (content, trace) => calls.push(['update', content, trace]), log: message => calls.push(['log', message]) };
+    const run = new MainChatStreamRun(new MainChatStreamViewModel(false), persistence, 's', 'm');
+    run.finishFailure(true, true, new Error('ignored'), false, callbacks);
+    assert.deepEqual(calls.slice(0, 2), ['reset', ['append', '本次回复已超时。']]);
+    calls.length = 0;
+    run.finishFailure(false, false, new Error('offline'), true, callbacks);
+    assert.deepEqual(calls.slice(0, 2), ['reset', ['update', '[错误] offline', []]]);
+    calls.length = 0;
+    run.finishFailure(true, false, new Error('ignored'), true, callbacks);
+    assert.deepEqual(calls[0], ['finish', '已取消本次回复。']);
+  }],
+  ['CHAT-STREAM-RUN-01 persists events and final response with tool trace', () => {
+    const calls = [];
+    const persistence = { schedule: (...args) => calls.push(['schedule', ...args]),
+      finish: (...args) => calls.push(['finish', ...args]) };
+    const run = new MainChatStreamRun(new MainChatStreamViewModel(false), persistence, 's', 'm');
+    run.onEvent({ kind: 'message_update', content: 'answer' });
+    run.onEvent({ kind: 'tool_end', toolName: 'lookup', argumentsText: '{}', content: 'ok' });
+    run.finishResponse('fallback');
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2][3], 'answer');
+    assert.match(calls[2][4][0], /lookup/);
+    run.close();
+    run.onEvent({ kind: 'message_update', content: 'late' });
+    assert.equal(calls.length, 3);
+  }],
+  ['SESSION-07 prepares and verifies the user message with adopted images', () => {
+    const state = { sessions: [], activeSessionId: 's', activeMessages: [], mode: 'cloud', activeSession: null };
+    let saved = null;
+    const port = { emptyState: () => state, adoptImage: (_dir, session, path) => session + ':' + path,
+      appendMessageToSession: (_dir, current, _session, message) => { saved = message; return current; },
+      loadSession: () => ({ messages: saved === null ? [] : [saved] }) };
+    let nextId = 0;
+    const ids = { nextId: () => String(++nextId) };
+    const vm = new MainChatSessionViewModel('/files', 'cloud', port, ids, { nowMs: () => 100 });
+    assert.equal(vm.nextMessageId(), 'msg-1');
+    assert.equal(vm.nextMessageId(), 'msg-2');
+    const recreated = new MainChatSessionViewModel('/files', 'cloud', port, ids, { nowMs: () => 100 });
+    assert.equal(recreated.nextMessageId('task-result'), 'task-result-3');
+    assert.equal(vm.recordTaskCompletion('', 'Task completed'), null);
+    assert.equal(vm.recordTaskCompletion('s', 'still running'), null);
+    assert.ok(vm.recordTaskCompletion('s', 'Task completed'));
+    assert.equal(saved.id, 'task-result-4');
+    assert.equal(saved.createdAt, 100);
+    assert.equal(saved.content, '任务执行完成。');
+    const result = vm.prepareUserMessage('s', ' ', [' a ', 'a', 'b'], () => 'id', () => 42);
+    assert.equal(result.status, 'appended');
+    assert.equal(result.task, '请分析这张图片。');
+    assert.deepEqual(result.message.imagePaths, ['s:a', 's:b']);
+    assert.equal(result.message.createdAt, 42);
+    port.loadSession = () => ({ messages: [] });
+    assert.equal(vm.prepareUserMessage('s', 'text', [], () => 'next', () => 43).status, 'failed');
+  }],
+  ['SESSION-10 session commands reject mutations while busy', async () => {
+    const state = { sessions: [{ id: 's', title: 'session' }], activeSessionId: 's', activeMessages: [],
+      mode: 'cloud', activeSession: null };
+    let mutations = 0, confirmations = 0;
+    const port = { emptyState: () => state,
+      createSession: () => { mutations++; return state; }, selectSession: () => { mutations++; return state; },
+      switchMode: () => { mutations++; return state; }, renameSession: () => { mutations++; return state; },
+      toggleSessionPinned: () => { mutations++; return state; }, deleteSession: () => { mutations++; return state; } };
+    const vm = new MainChatSessionViewModel('/files', 'cloud', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    const busy = () => true;
+    assert.equal(vm.createChecked('cloud', busy).status, 'busy');
+    assert.equal(vm.selectChecked('s', busy).status, 'busy');
+    assert.equal(vm.switchModeChecked('local', busy).status, 'busy');
+    assert.equal(vm.renameChecked('s', 'name', busy).status, 'busy');
+    assert.equal(vm.togglePinnedChecked('s', busy).status, 'busy');
+    assert.equal((await vm.deleteWithConfirmation('s', async () => { confirmations++; return true; },
+      () => true, busy)).status, 'busy');
+    assert.equal(mutations, 0); assert.equal(confirmations, 0);
+  }],
+  ['SESSION-09 confirmation cannot delete after owner changes or chat becomes busy', async () => {
+    let resolveConfirm, current = true, busy = false, deletes = 0;
+    const state = { sessions: [{ id: 's', title: 'session' }], activeSessionId: 's', activeMessages: [],
+      mode: 'cloud', activeSession: null };
+    const port = { emptyState: () => state, deleteSession: (_dir, value) => { deletes++; value.sessions = []; return value; } };
+    const vm = new MainChatSessionViewModel('/files', 'cloud', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    const run = () => vm.deleteWithConfirmation('s', () => new Promise(resolve => { resolveConfirm = resolve; }),
+      () => current, () => busy);
+    let pending = run();
+    current = false;
+    resolveConfirm(true);
+    assert.equal((await pending).status, 'cancelled');
+    current = true;
+    pending = run();
+    busy = true;
+    resolveConfirm(true);
+    assert.equal((await pending).status, 'busy');
+    assert.equal(deletes, 0);
+    busy = false;
+    pending = run();
+    resolveConfirm(true);
+    assert.equal((await pending).status, 'deleted');
+    assert.equal(deletes, 1);
+  }],
+  ['SESSION-08 selection and mode commands report outcomes and isolate summaries', () => {
+    const record = { id: 's', title: 'session', mode: 'cloud', createdAt: 1, updatedAt: 1, messages: [] };
+    const state = { sessions: [{ id: 's', title: 'session' }], activeSessionId: 's', activeMessages: [],
+      mode: 'cloud', activeSession: record };
+    let switches = 0;
+    const port = { emptyState: () => state, selectSession: (_dir, current, id) =>
+      id === 's' ? current : { ...current, activeSession: null },
+      switchMode: (_dir, current, mode) => { switches++; return { ...current, mode }; } };
+    const vm = new MainChatSessionViewModel('/files', 'cloud', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    const summary = vm.sessionSummary('s');
+    summary.title = 'modified';
+    assert.equal(vm.sessionSummary('s').title, 'session');
+    assert.equal(vm.switchModeChecked('cloud').status, 'unchanged');
+    assert.equal(switches, 0);
+    assert.equal(vm.selectChecked('missing').status, 'missing');
+    assert.equal(vm.switchModeChecked('local').status, 'switched');
+    assert.equal(switches, 1);
+  }],
+  ['SESSION-06 named creation returns created session if rename changes selection', () => {
+    const empty = { sessions: [], activeSessionId: '', activeMessages: [], mode: 'cloud', activeSession: null };
+    const record = { id: 'created', title: 'title', mode: 'cloud', createdAt: 1, updatedAt: 1, messages: [] };
+    let renamed = false;
+    const port = { emptyState: () => empty,
+      createSession: () => ({ ...empty, activeSessionId: 'created', activeSession: record }),
+      renameSession: (_dir, _state, id, title) => { renamed = id === 'created' && title === 'report'; return empty; } };
+    const vm = new MainChatSessionViewModel('/files', 'cloud', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    const result = vm.createNamed('cloud', 'report');
+    assert.equal(renamed, true);
+    assert.equal(result.session.id, 'created');
+    assert.equal(result.state.activeSession, null);
+  }],
+  ['SESSION-01 fake port owns persistence and mode follows session state', async () => {
+    const calls = [];
+    const message = { id: 'm', role: 'user', kind: 'chat', content: 'original', thinkingContent: '',
+      thinkingCollapsed: false, trace: ['trace'], collapsed: false, createdAt: 1, imagePaths: ['image'],
+      voice: { input: 'asr', provider: 'provider', status: 'ready', transcript: 'original', confidence: 1,
+        audioUri: '', voice: '', error: '', createdAt: 1 } };
+    const record = { id: 's', title: 'title', mode: 'cloud', createdAt: 1, updatedAt: 1, messages: [message] };
+    const makeState = mode => ({ sessions: [{ id: 's', title: 'title' }], activeSessionId: 's',
+      activeMessages: [message], mode, activeSession: record });
+    const port = { emptyState: makeState, init(_dir, mode) { return makeState(mode); },
+      switchMode(_dir, _state, mode) { return makeState(mode); },
+      ensureActive(dir, state, mode) { calls.push([dir, mode]); return state; },
+      updateMessageVoiceMetadataInSession(dir, state, session, message, voice) {
+        calls.push([dir, session, message, voice]); return state;
+      },
+      loadSession() { return record; }, adoptImage(_dir, id, path) { return id + ':' + path; } };
+    const vm = new MainChatSessionViewModel('/files', 'cloud', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    const snapshot = vm.initialize();
+    snapshot.sessions.push({ id: 'external' });
+    snapshot.sessions[0].title = 'changed';
+    snapshot.activeMessages[0].trace.push('changed');
+    snapshot.activeMessages[0].imagePaths[0] = 'changed';
+    snapshot.activeMessages[0].voice.transcript = 'changed';
+    snapshot.activeSession.messages[0].content = 'changed';
+    assert.equal(vm.snapshot().sessions.length, 1);
+    assert.equal(vm.snapshot().sessions[0].title, 'title');
+    assert.deepEqual(vm.snapshot().activeMessages[0].trace, ['trace']);
+    assert.deepEqual(vm.snapshot().activeMessages[0].imagePaths, ['image']);
+    assert.equal(vm.snapshot().activeMessages[0].voice.transcript, 'original');
+    assert.equal(vm.snapshot().activeSession.messages[0].content, 'original');
+    vm.switchMode('local');
+    vm.ensureActive();
+    assert.deepEqual(calls, [['/files', 'local']]);
+    vm.updateVoiceMetadata('s', 'm', { transcript: 'voice' });
+    assert.deepEqual(calls[1], ['/files', 's', 'm', { transcript: 'voice' }]);
+    const loaded = vm.loadSession('s');
+    loaded.messages[0].content = 'mutated';
+    assert.equal(record.messages[0].content, 'original');
+    assert.deepEqual(vm.adoptImages('s', ['a', 'b']), ['s:a', 's:b']);
+  }],
+  ['SESSION-05 checked append detects missing persisted message', async () => {
+    const state = { sessions: [{ id: 's' }], activeSessionId: 's', activeMessages: [], mode: 'cloud', activeSession: null };
+    let stored = { id: 's', messages: [] };
+    const port = { emptyState: () => state, init: () => state,
+      appendMessageToSession(_dir, current) { return current; }, loadSession() { return stored; } };
+    const vm = new MainChatSessionViewModel('/files', 'cloud', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    vm.initialize();
+    assert.equal(vm.appendToSessionChecked('s', { id: 'm' }).status, 'failed');
+    stored = { id: 's', messages: [{ id: 'm' }] };
+    assert.equal(vm.appendToSessionChecked('s', { id: 'm' }).status, 'appended');
+    stored = null;
+    assert.equal(vm.appendToSessionChecked('s', { id: 'm' }).status, 'failed');
+  }],
+  ['SESSION-03 command results validate persistence and reject missing sessions', async () => {
+    const initial = () => ({ sessions: [{ id: 's', title: 'title', pinned: false }],
+      activeSessionId: 's', activeMessages: [], mode: 'cloud', activeSession: null });
+    let writes = 0, persist = false;
+    const port = { emptyState: initial, init: initial,
+      renameSession(_dir, state, id, title) { writes++; if (persist) state.sessions[0].customTitle = title; return state; },
+      toggleSessionPinned(_dir, state) { writes++; if (persist) state.sessions[0].pinned = !state.sessions[0].pinned; return state; },
+      deleteSession(_dir, state) { writes++; if (persist) state.sessions = []; return state; } };
+    const vm = new MainChatSessionViewModel('/files', 'cloud', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    vm.initialize();
+    assert.equal(vm.renameChecked('s', '  ').status, 'empty');
+    assert.equal(vm.togglePinnedChecked('missing').status, 'missing');
+    assert.equal(writes, 0);
+    assert.equal(vm.renameChecked('s', ' name ').status, 'failed');
+    assert.equal(vm.togglePinnedChecked('s').status, 'failed');
+    assert.equal(vm.deleteChecked('s').status, 'failed');
+    persist = true;
+    const renamed = vm.renameChecked('s', ' ' + 'x'.repeat(45) + ' ');
+    assert.equal(renamed.status, 'renamed');
+    assert.equal(renamed.state.sessions[0].customTitle.length, 40);
+    assert.equal(vm.togglePinnedChecked('s').status, 'pinned');
+    assert.equal(vm.togglePinnedChecked('s').status, 'unpinned');
+    assert.equal(vm.deleteChecked('s').status, 'deleted');
+    assert.equal(vm.deleteChecked('s').status, 'missing');
+  }],
+  ['RES-05 production alert emits counts without error details', async () => {
+    const calls = [];
+    globalThis.__operationAlertTest = { log: (...args) => calls.push(args), operation: (...args) => calls.push(args) };
+    new OperationResourceAlertAdapter().resourceLeak('op', 'trace', 2,
+      { closed: 0, failures: 1, failureDetails: [{ errorName: 'secret' }] });
+    assert.deepEqual(calls[0], ['OperationLifecycle', 'op', 'failed', 'trace']);
+    assert.match(calls[1][3], /resource_leak active=2 failures=1/);
+    assert.equal(JSON.stringify(calls).includes('secret'), false);
+    delete globalThis.__operationAlertTest;
+  }],
+  ['PERF-02 production timing adapter uses uptime and cancels timers once', async () => {
+    const calls = [];
+    globalThis.__operationTimingTest.getUptime = (type, nanos) => { calls.push(['clock', type, nanos]); return 1234; };
+    globalThis.__operationTimingTest.schedule = (callback, delay) => { calls.push(['schedule', delay]); return 12; };
+    globalThis.__operationTimingTest.clear = id => calls.push(['clear', id]);
+    assert.equal(new OperationMonotonicClock().monotonicNow(), 1234);
+    const task = new OperationScheduler().schedule(50, () => {});
+    task.cancel();
+    task.cancel();
+    assert.deepEqual(calls, [['clock', 7, false], ['schedule', 50], ['clear', 12]]);
+  }],
+  ['RACE-11 parent waits for an already closing child', async () => {
+    const parent = new ManagedOperation('parent-close', 'trace');
+    parent.start();
+    const child = parent.createChild('child-close');
+    child.start();
+    let release;
+    child.resources.register('network', { close: () => new Promise(resolve => { release = resolve; }) });
+    const childClose = child.close();
+    const parentAbort = parent.abort();
+    let parentDone = false;
+    parentAbort.then(() => { parentDone = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(parentDone, false);
+    release();
+    assert.equal(await childClose, true);
+    assert.equal(await parentAbort, true);
+    assert.equal(child.state, 'closed');
+    assert.equal(parent.resources.activeCount(), 0);
+  }],
+  ['RES-09 late child operation cleanup releases every ancestor lease', async () => {
+    const alerts = [];
+    const parent = new ManagedOperation('late-child-parent', 'trace', null,
+      { resourceLeak(id) { alerts.push(id); } });
+    parent.start();
+    const child = parent.createChild('child');
+    child.start();
+    const grandchild = child.createChild('grandchild');
+    grandchild.start();
+    const lease = grandchild.resources.register('network', { async close() { throw new Error('pending'); } });
+    await parent.abort();
+    assert.equal(parent.resources.activeCount(), 1);
+    assert.equal(child.resources.activeCount(), 1);
+    assert.equal(grandchild.resources.activeCount(), 1);
+    assert.ok(alerts.includes('late-child-parent'));
+    let drained = 0;
+    parent.resources.onActiveCountAtMost(0, () => { drained++; });
+    assert.equal(grandchild.resources.confirmClosed(lease), true);
+    assert.equal(child.resources.activeCount(), 0);
+    assert.equal(parent.resources.activeCount(), 0);
+    assert.equal(drained, 1);
+    assert.equal(grandchild.resources.confirmClosed(lease), false);
+  }],
+  ['RACE-10 close is idempotent and waits for in-progress cleanup', async () => {
+    const operation = new ManagedOperation('close', 'trace');
+    let release;
+    operation.resources.register('network', { close: () => new Promise(resolve => { release = resolve; }) });
+    operation.start();
+    const finishing = operation.finishSuccess('value');
+    const closing = operation.close();
+    assert.equal(await operation.close(), false);
+    await Promise.resolve();
+    release();
+    assert.equal(await finishing, true);
+    assert.equal(await closing, true);
+    assert.equal(operation.state, 'closed');
+    assert.equal(await operation.result, 'value');
+    assert.equal(operation.start(), false);
+    assert.equal(await operation.abort(), false);
+    assert.equal(await operation.finishSuccess('late'), false);
+    const disposed = new ManagedOperation('disposed', 'trace');
+    assert.equal(await disposed.close(), true);
+    await assert.rejects(disposed.result, /disposed/);
+    assert.equal(disposed.state, 'closed');
+  }],
+  ['RACE-09 cancellation token and parent identity follow operation lifetime', async () => {
+    const parent = new ManagedOperation('parent-token', 'trace', null, null, 'parent-owner');
+    parent.start();
+    const child = parent.createChild('child-owner');
+    assert.equal(child.ownerId, 'child-owner');
+    assert.equal(child.parentOperationId, 'parent-token');
+    child.start();
+    const gate = new ManagedEventGate(child, { nowMs: () => 1 }, 0);
+    const event = gate.emit({ kind: 'progress' });
+    assert.equal(event.parentOperationId, 'parent-token');
+    assert.equal(gate.accept({ ...event, eventId: 'bad', seq: 2, parentOperationId: 'other' }), false);
+    let called = 0;
+    const unsubscribe = child.cancellation.subscribe(() => { called++; });
+    unsubscribe();
+    child.cancellation.subscribe(() => { called++; throw new Error('listener'); });
+    child.cancellation.subscribe(() => { called++; });
+    await parent.abort();
+    assert.equal(child.cancellation.cancelled, true);
+    assert.equal(called, 2);
+    child.cancellation.subscribe(() => { called++; });
+    assert.equal(called, 3);
+  }],
+  ['RACE-08 operation result settles once after cleanup', async () => {
+    const operation = new ManagedOperation('result', 'trace');
+    let release;
+    operation.resources.register('network', { close: () => new Promise(resolve => { release = resolve; }) });
+    assert.equal(await operation.finishSuccess('early'), false);
+    assert.equal(operation.start(), true);
+    const finish = operation.finishSuccess('value');
+    let settled = false;
+    operation.result.then(() => { settled = true; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    assert.equal(await operation.abort(), false);
+    release();
+    assert.equal(await finish, true);
+    assert.equal(await operation.result, 'value');
+    assert.equal(await operation.finishFailure(new Error('late')), false);
+
+    const failed = new ManagedOperation('failed-result', 'trace');
+    failed.start();
+    assert.equal(await failed.finishFailure(new Error('failure')), true);
+    await assert.rejects(failed.result, /failure/);
+    const cancelled = new ManagedOperation('cancel-result', 'trace');
+    assert.equal(await cancelled.abort(), true);
+    await assert.rejects(cancelled.result, /cancelled/);
+    const leaked = new ManagedOperation('leak-result', 'trace');
+    leaked.resources.register('timer', { async close() { throw new Error('leak'); } });
+    leaked.start();
+    await leaked.finishSuccess('ignored');
+    await assert.rejects(leaked.result, /resource_leak/);
+  }],
+  ['HOME-CHAT-03 cancelled pending conversation ignores late response', async () => {
+    const store = new HomeComfortChatStore();
+    const concern = { id: 'concern', opening: 'hello' };
+    store.open(concern);
+    let resolve;
+    const pending = store.send(concern, 'question', () => new Promise(done => { resolve = done; }));
+    assert.equal(store.get('concern').sending, true);
+    store.cancelPending();
+    assert.equal(store.get('concern').sending, false);
+    assert.equal(store.get('concern').error, '');
+    resolve('stale');
+    await pending;
+    assert.deepEqual(store.get('concern').messages.map(message => message.content), ['hello', 'question']);
+    await store.send(concern, 'retry', async () => 'answer');
+    assert.deepEqual(store.get('concern').messages.map(message => message.content), ['hello', 'question', 'retry', 'answer']);
+  }],
+  ['SHARE-03 snapshot uses one injected time and limits shared context', async () => {
+    let reads = 0;
+    const time = new Date(2026, 0, 2, 12, 30).getTime();
+    const service = new ProfileShareSnapshotService(new ProfileShareTextService(), new ProfileShareContextService(),
+      { nowMs() { reads++; return time; } });
+    const domains = Array.from({ length: 14 }, (_, i) => ({ domain: 'd' + i, title: 'title', desc: 'desc',
+      fullDesc: '', claims: Array(8).fill('claim'), eventCount: 1 }));
+    const input = { homeProfile: { domains, recommendations: [], updatedLabel: '', completeness: 10, totalEvents: 2, empty: false },
+      sessions: [{ id: 's', title: 'session' }], activeSessionId: 's',
+      activeMessages: [{ kind: 'chat', role: 'user', content: ' hello  world ' }] };
+    const envelope = service.buildEnvelope(input);
+    assert.equal(reads, 1);
+    assert.equal(envelope.generatedAt, new Date(time).toISOString());
+    assert.equal(envelope.aiContentMetadata.id, 'profile-' + time);
+    assert.ok(envelope.profileText.includes(new Date(time).toLocaleString()));
+    assert.equal(envelope.profile.domains.length, 12);
+    assert.equal(envelope.profile.domains[0].claims.length, 6);
+    assert.deepEqual(envelope.profile.recentChatMessages, ['user：hello world']);
+  }],
+  ['SHARE-02 cancellation persists partial content and rejects stale message updates', async () => {
+    let nextId = 0;
+    const timers = new Map();
+    globalThis.__streamTestTimers = { schedule(fn) { timers.set(++nextId, fn); return nextId; }, clear() {} };
+    try {
+      const flushed = [];
+      const stream = new ProfileShareStreamService(new MainChatStreamPersistenceService(
+        (session, message, content) => flushed.push({ session, message, content }), () => {}, streamTestClock, streamTestScheduler));
+      stream.begin('old', 'm1');
+      stream.schedule('old', 'm1', 'partial');
+      const staleTimers = [...timers.values()];
+      stream.cancel();
+      assert.deepEqual(flushed.at(-1), { session: 'old', message: 'm1', content: 'partial\n\n[已取消]' });
+      stream.begin('new', 'm2');
+      stream.schedule('old', 'm1', 'late');
+      const count = flushed.length;
+      staleTimers.forEach(fn => fn());
+      assert.equal(flushed.length, count);
+      stream.cancel();
+      assert.deepEqual(flushed.at(-1), { session: 'new', message: 'm2', content: '[已取消] 同频报告生成已取消。' });
+    } finally { delete globalThis.__streamTestTimers; }
+  }],
+  ['SHARE-01 cancel targets current analysis and old cleanup preserves new operation', async () => {
+    const pending = [], cancelled = [], finished = [];
+    const gateway = { chatCompletionStream(options, callbacks) { return new Promise((resolve, reject) =>
+      pending.push({ id: options.operationId, callbacks, resolve, reject })); },
+      cancelOperation(id) { cancelled.push(id); }, finishOperation(id) { finished.push(id); return true; } };
+    const deadline = { clock: { monotonicNow: () => 0 }, scheduler: { schedule: () => ({ cancel() {} }) }, deadlineMs: 120000 };
+    const runner = new ScopedModelOperationRunner(gateway, 'share', deadline, { resourceLeak() {} }, permissiveLimiter(), 'user');
+    const analysis = new ProfileShareAnalysisService(gateway, runner);
+    const config = { baseUrl: 'url', apiKey: 'key', model: 'model' };
+    const deltas = [];
+    const first = analysis.analyze('a', 'b', config, delta => deltas.push(delta));
+    await Promise.resolve();
+    analysis.cancel();
+    pending[0].callbacks.onContentDelta('late');
+    assert.deepEqual(deltas, []);
+    const second = analysis.analyze('c', 'd', config, () => {});
+    await Promise.resolve();
+    assert.notEqual(pending[0].id, pending[1].id);
+    pending[0].resolve({ content: 'old' });
+    await assert.rejects(first, /请求已取消/);
+    analysis.cancel();
+    assert.deepEqual(cancelled, [pending[0].id, pending[1].id]);
+    pending[1].resolve({ content: 'new' });
+    await assert.rejects(second, /请求已取消/);
+    analysis.cancel();
+    assert.deepEqual(finished, [pending[0].id, pending[1].id]);
+    assert.equal(cancelled.length, 2);
+  }],
+  ['HOME-AI-01 cancellation isolates and releases concurrent operations', async () => {
+    const pending = new Map(), cancelled = [], finished = [];
+    const gateway = { chatPlanner(_prompt, _config, id) { return new Promise((resolve, reject) => pending.set(id, { resolve, reject })); },
+      chatPlannerMessages(_messages, _config, id) { return new Promise((resolve, reject) => pending.set(id, { resolve, reject })); },
+      cancelOperation(id) { cancelled.push(id); pending.get(id)?.reject(new Error('cancelled')); },
+      finishOperation(id) { finished.push(id); return true; } };
+    const config = () => ({ plannerBaseUrl: 'url', key: 'key' });
+    const deadline = { clock: { monotonicNow: () => 0 }, scheduler: { schedule: () => ({ cancel() {} }) }, deadlineMs: 120000 };
+    const alerts = { resourceLeak() {} };
+    const first = new HomeAiAdapter(gateway, config, new ScopedModelOperationRunner(gateway, 'home-ai', deadline, alerts, permissiveLimiter(), 'user'));
+    const second = new HomeAiAdapter(gateway, config, new ScopedModelOperationRunner(gateway, 'home-ai', deadline, alerts, permissiveLimiter(), 'user'));
+    const requests = [first.suggest([], [], [], '', () => ''), first.concerns([], '', () => ''),
+      second.reply({}, [], [], '')];
+    await Promise.resolve();
+    const ids = [...pending.keys()];
+    assert.equal(new Set(ids).size, 3);
+    first.cancelAll();
+    assert.deepEqual(cancelled, ids.slice(0, 2));
+    pending.get(ids[2]).resolve('ok');
+    const results = await Promise.allSettled(requests);
+    assert.deepEqual(results.map(result => result.status), ['rejected', 'rejected', 'fulfilled']);
+    assert.deepEqual(new Set(finished), new Set(ids));
+    first.cancelAll();
+    assert.equal(cancelled.length, 2);
+  }],
+  ['HOME-AI-02 cancelled requests reject even when gateway resolves late', async () => {
+    let resolveRequest;
+    const calls = [];
+    const gateway = { chatPlanner(_prompt, _config, id) {
+      calls.push('start:' + id);
+      return new Promise(resolve => { resolveRequest = resolve; });
+    }, cancelOperation(id) { calls.push('cancel:' + id); }, finishOperation(id) { calls.push('finish:' + id); return true; } };
+    const deadline = { clock: { monotonicNow: () => 0 }, scheduler: { schedule: () => ({ cancel() {} }) }, deadlineMs: 120000 };
+    const ai = new HomeAiAdapter(gateway, () => ({ plannerBaseUrl: 'url', key: 'key' }),
+      new ScopedModelOperationRunner(gateway, 'home-ai', deadline, { resourceLeak() {} }, permissiveLimiter(), 'user'));
+    const pending = ai.suggest([], [], [], '', () => '');
+    await Promise.resolve();
+    const home = new MainHomeViewModel({}, ai);
+    home.dispose();
+    let settled = false;
+    const cleanup = home.settleCleanup().then(result => { settled = true; return result; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    resolveRequest('{"action":"error","reason":"cancelled"}');
+    await assert.rejects(pending, /请求已取消/);
+    assert.equal(await cleanup, true);
+    assert.deepEqual(calls.map(call => call.split(':')[0]), ['start', 'cancel', 'finish']);
+  }],
+  ['HOME-AI-03 deadline aborts the request and releases its resources', async () => {
+    let now = 0, timeout, rejectRequest;
+    const events = [];
+    const deadline = { clock: { monotonicNow: () => now }, scheduler: { schedule(delay, callback) {
+      assert.equal(delay, 120000); timeout = callback; return { cancel() { events.push('timer-cancel'); } };
+    } }, deadlineMs: 120000 };
+    const gateway = { chatPlanner(_prompt, _config, id) { events.push('start:' + id);
+      return new Promise((_resolve, reject) => { rejectRequest = reject; }); },
+      cancelOperation(id) { events.push('cancel:' + id); rejectRequest(new Error('network cancelled')); },
+      finishOperation(id) { events.push('finish:' + id); return true; } };
+    const ai = new HomeAiAdapter(gateway, () => ({ plannerBaseUrl: 'url', key: 'key' }),
+      new ScopedModelOperationRunner(gateway, 'home-ai', deadline, { resourceLeak() {} }, permissiveLimiter(), 'user'));
+    const pending = ai.suggest([], [], [], '', () => '');
+    await Promise.resolve();
+    now = 120000;
+    timeout();
+    await assert.rejects(pending, /请求超时/);
+    assert.deepEqual(events.map(event => event.split(':')[0]), ['start', 'cancel', 'finish', 'timer-cancel']);
+  }],
+  ['HOME-AI-04 request group cleanup failure rejects and alerts', async () => {
+    const alerts = [];
+    const gateway = { async chatPlanner() { return 'success'; }, finishOperation() { return false; }, cancelOperation() {} };
+    const deadline = { clock: { monotonicNow: () => 0 }, scheduler: { schedule: () => ({ cancel() {} }) }, deadlineMs: 120000 };
+    const ai = new HomeAiAdapter(gateway, () => ({ plannerBaseUrl: 'url', key: 'secret' }),
+      new ScopedModelOperationRunner(gateway, 'home-ai', deadline,
+        { resourceLeak(id, trace, active, report) { alerts.push({ id, trace, active, report }); } }, permissiveLimiter(), 'user'));
+    await assert.rejects(ai.suggest([], [], [], '', () => ''), /resource_leak/);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].active, 1);
+    assert.equal(alerts[0].report.failures, 1);
+    assert.equal(JSON.stringify(alerts).includes('secret'), false);
+  }],
+  ['HTTP-06 cancelled group remains marked until its operation finishes', async () => {
+    const groups = new RequestGroupRegistry();
+    const request = {};
+    assert.equal(groups.register(request, 'home-1'), true);
+    assert.deepEqual(groups.takeOperation('home-1'), [request]);
+    assert.equal(groups.isCancelled('home-1'), true);
+    assert.equal(groups.register({}, 'home-1'), false);
+    assert.equal(groups.isCancelled('other'), false);
+    assert.equal(groups.finishOperation('home-1'), false);
+    groups.unregister(request);
+    assert.equal(groups.finishOperation('home-1'), true);
+    assert.equal(groups.isCancelled('home-1'), false);
+  }],
+  ['HTTP-07 request group notifies once after the last request unregisters', async () => {
+    const groups = new RequestGroupRegistry();
+    const first = {}, second = {};
+    groups.register(first, 'op'); groups.register(second, 'op');
+    let notifications = 0;
+    groups.onDrained('op', () => { notifications++; });
+    groups.unregister(first);
+    assert.equal(notifications, 0);
+    groups.unregister(second);
+    groups.unregister(second);
+    assert.equal(notifications, 1);
+    groups.onDrained('op', () => { notifications++; });
+    assert.equal(notifications, 2);
+  }],
+  ['HTTP-08 failed destroy keeps the request registered until retry succeeds', async () => {
+    const groups = new RequestGroupRegistry();
+    const request = AppRequests.createHttp();
+    let attempts = 0;
+    request.destroy = () => { if (++attempts === 1) throw new Error('destroy failed'); };
+    groups.register(request, 'op');
+    AppRequests.onHttpDestroyed(request, () => groups.unregister(request));
+    let drained = 0;
+    groups.onDrained('op', () => { drained++; });
+    assert.equal(AppRequests.destroyHttp(request), false);
+    assert.equal(groups.finishOperation('op'), false);
+    assert.equal(drained, 0);
+    assert.equal(AppRequests.destroyHttp(request), true);
+    assert.equal(drained, 1);
+    assert.equal(groups.finishOperation('op'), true);
+  }],
+  ['HOME-VM-03 invalidation rejects stale AI results and disposal is final', async () => {
+    const vm = new MainHomeViewModel({});
+    const old = vm.currentAiGeneration();
+    assert.equal(vm.acceptsAiResult(old), true);
+    vm.invalidateAi();
+    const current = vm.currentAiGeneration();
+    assert.equal(vm.acceptsAiResult(old), false);
+    assert.equal(vm.acceptsAiResult(current), true);
+    vm.dispose();
+    assert.equal(vm.acceptsAiResult(current), false);
+    assert.equal(vm.acceptsAiResult(vm.currentAiGeneration()), false);
+  }],
+  ['CHAT-RUN-08 disposal cancels active operation and rejects late events', async () => {
+    const calls = [];
+    const control = { createOperationId: () => 'op', cancelOperation(id) { calls.push('cancel:' + id); },
+      finishOperation(id) { calls.push('finish:' + id); }, revokeAll() {} };
+    const state = new MainChatRunStateService(control);
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    const running = state.run(async () => { await wait; assert.equal(state.acceptsEvents(state.generation), false); });
+    assert.equal(state.acceptsEvents(state.generation), true);
+    state.dispose();
+    state.dispose();
+    assert.equal(state.isDisposed, true);
+    assert.equal(state.begin(), false);
+    assert.deepEqual(calls, ['cancel:op']);
+    release();
+    await running;
+    assert.deepEqual(calls, ['cancel:op', 'finish:op']);
+    assert.equal(state.begin(), false);
+  }],
+  ['CHAT-RUN-07 file store is injected lazily and override is respected', async () => {
+    let created = 0;
+    let seen;
+    const injected = { id: 'injected' }, override = { id: 'override' };
+    const runner = { async run(options) { seen = options.fileStore; return { content: 'ok' }; } };
+    let scopeInput;
+    const scopeFactory = { create(input) { scopeInput = input; return { runId: input.runId }; } };
+    const service = new MainChatRunService(runner, () => { created++; return injected; }, scopeFactory);
+    const options = { tools: [], sessionId: 'session', operationId: 'operation', config: {}, messages: [], imageDataUrls: [] };
+    await service.run({ ...options, fileStore: override });
+    assert.equal(seen, override);
+    assert.deepEqual(scopeInput, { agentId: 'main', userId: 'local-user', sessionId: 'session', runId: 'operation' });
+    assert.equal(created, 0);
+    await service.run(options);
+    assert.equal(seen, injected);
+    assert.equal(created, 1);
+  }],
+  ['REC-04 scenario inputs filter profile, query events and select signals', async () => {
+    globalThis.__recScenarioTest.profile = { hobbies: { text: ' tea ' }, private: { text: 'secret' },
+      personality: { text: ' calm ' } };
+    let query;
+    const data = { queryEvents(options) { query = options; return [
+      { event_id: 'e', event_date: '2026-01-01', normalized_fact: '', summary: 'meal',
+        domains: ['eat'], keywords: ['1', '2', '3', '4', '5', '6', '7'] }
+    ]; } };
+    const adapter = new RecommendationScenarioAdapter('/files', {}, data, () => ({}), () => ['health']);
+    const trip = adapter.forScenario('trip');
+    assert.deepEqual(trip.profileLines(), ['爱好：tea', '性格：calm']);
+    assert.deepEqual(trip.readHealthMemory(), ['health']);
+    assert.deepEqual(trip.readSignals(), ['trip.json']);
+    assert.deepEqual(adapter.forScenario('meal').readSignals(), ['express.json']);
+    const events = trip.queryEatEvents(7, 3);
+    assert.deepEqual(query.domains, ['eat']);
+    assert.equal(query.limit, 3);
+    assert.equal(events[0].text, 'meal');
+    assert.equal(events[0].keywords.length, 6);
+    data.queryEvents = () => null;
+    assert.deepEqual(trip.queryEatEvents(7, 3), []);
+    data.queryEvents = () => { throw new Error('read failed'); };
+    assert.deepEqual(trip.queryEatEvents(7, 3), []);
+  }],
+  ['REC-03 trip arrival persists before firing and restores without search', async () => {
+    const calls = [];
+    let signals = [{ id: 'new', kind: 'trip', place: '杭州', order: '', time: '', detectedAt: '', ttlDays: 1 },
+      { id: 'old', kind: 'trip', place: '上海', arrived: true, arrivedCity: '上海', arrivedPois: ['站'] }];
+    const port = { enabled: () => true, loadSignals: () => signals,
+      async probe() { return { ok: true, throttled: false, label: 'home', hasTransition: false,
+        city: '杭州市', amapPoint: { latitude: 1, longitude: 2 } }; },
+      async search() { calls.push('search'); return ['公园']; }, save(signal) { calls.push('save:' + signal.id); },
+      now: () => new Date(0), warn(message) { calls.push('warn:' + message); } };
+    const service = { async onTrigger(trigger) { calls.push('emit:' + JSON.parse(trigger.payload).arrivedCity); } };
+    await new TripProbeService(port).run(service);
+    assert.deepEqual(calls, ['search', 'save:new', 'emit:杭州', 'emit:上海']);
+    calls.length = 0;
+    signals = [signals[0]];
+    port.save = () => { calls.push('save'); throw new Error('disk'); };
+    await new TripProbeService(port).run(service);
+    assert.deepEqual(calls, ['search', 'save', 'warn:trip probe chain failed']);
+  }],
+  ['REC-07 invalidated trip search cannot save arrival or emit trigger', async () => {
+    let active = true, release, saves = 0, emissions = 0;
+    const port = { enabled: () => true, loadSignals: () => [{ id: 'trip', kind: 'trip', place: '杭州' }],
+      async probe() { return { ok: true, throttled: false, label: '', hasTransition: false,
+        city: '杭州市', amapPoint: { latitude: 1, longitude: 2 } }; },
+      search: () => new Promise(resolve => { release = resolve; }), save() { saves++; }, now: () => new Date(0), warn() {} };
+    const pending = new TripProbeService(port).run({ async onTrigger() { emissions++; } }, () => active);
+    await Promise.resolve();
+    active = false;
+    release(['公园']);
+    await pending;
+    assert.equal(saves, 0);
+    assert.equal(emissions, 0);
+  }],
+  ['REC-02 trigger policy respects local meal boundaries', async () => {
+    for (const [hour, meal] of [[1, true], [2, false], [5, true], [14, false], [16, true], [21, true]]) {
+      const now = new Date(2026, 0, 10, hour, 0, 0);
+      const triggers = buildRecommendationTriggers(now);
+      assert.deepEqual(triggers.map(trigger => trigger.kind), ['meal_logged', 'express_detected', 'trip_planned',
+        ...(meal ? ['time_window'] : [])]);
+      assert.ok(triggers.every(trigger => trigger.firedAt === now.toISOString() && trigger.payload === ''));
+      assert.deepEqual(triggers.map(trigger => trigger.scenarioId), ['meal', 'express', 'trip', ...(meal ? ['meal'] : [])]);
+    }
+  }],
+  ['GALLERY-01 progress observer errors do not interrupt batch commit', async () => {
+    const calls = [];
+    globalThis.__galleryAnalyzerTest = { async persist(_dir, _input, result) { calls.push('persist'); return result; } };
+    try {
+      const analyzer = new GalleryAnalyzer('/files', {});
+      analyzer.logInfo = () => {};
+      analyzer.elapsed = () => 0;
+      analyzer.analyzeOne = async (_input, _config, _gates, progress, notify) => {
+        notify(progress);
+        return { result: { id: 'one', error: '' }, cached: false };
+      };
+      await analyzer.analyzeInputs([{ uri: 'one' }], { ocrConcurrency: 1, modelConcurrency: 1 },
+        () => { throw new Error('observer'); }, () => { calls.push('result'); },
+        { onItemPrepared() { calls.push('prepared'); }, onItemDone() { calls.push('done'); } });
+      assert.deepEqual(calls, ['prepared', 'persist', 'done', 'result']);
+    } finally { delete globalThis.__galleryAnalyzerTest; }
+  }],
+  ['GALLERY-05 cancel while waiting for OCR does not start recognition', async () => {
+    let releaseGate, stopped = false, recognized = 0, released = 0, closed = 0;
+    globalThis.__galleryAnalyzerTest = { async open() { return { fd: 1 }; }, async close() { closed++; },
+      imageSource() { return { async createPixelMap() { return { async release() { released++; } }; }, async release() {} }; } };
+    try {
+      const analyzer = new GalleryAnalyzer('/files', {});
+      analyzer.logInfo = () => {}; analyzer.logError = () => {}; analyzer.elapsed = () => 0;
+      analyzer.readExifMetadata = async () => undefined;
+      analyzer.scaleForAnalysis = async () => {};
+      analyzer.resolveLocationForCoordinates = async () => undefined;
+      analyzer.ocrService = { async recognize() { recognized++; return ''; } };
+      const gates = { ocr: { acquire: () => new Promise(resolve => { releaseGate = resolve; }), release() { released++; } } };
+      const progress = { failed: 0 };
+      const pending = analyzer.analyzeOne({ uri: 'image' }, { imageScale: 1 }, gates, progress, () => {}, false, () => stopped);
+      while (!releaseGate) await Promise.resolve();
+      stopped = true;
+      releaseGate();
+      const outcome = await pending;
+      assert.equal(outcome.result.error, '请求已取消');
+      assert.equal(recognized, 0);
+      assert.equal(released, 2);
+      assert.equal(closed, 1);
+    } finally { delete globalThis.__galleryAnalyzerTest; }
+  }],
+  ['REC-POI-01 cancellation isolates requests and prevents starting cancelled work', async () => {
+    const original = AppRequests.createHttp, requests = [];
+    AppRequests.createHttp = () => {
+      const request = original.call(AppRequests);
+      request.request = () => new Promise(() => {});
+      requests.push(request);
+      return request;
+    };
+    try {
+      const first = new ManagedOperation('poi-1', 'trace-1'), second = new ManagedOperation('poi-2', 'trace-2');
+      first.start(); second.start();
+      const a = AmapPoiSearch.searchAroundNames(1, 2, 3000, 3, 'key', first.cancellation, first.resources);
+      const b = AmapPoiSearch.searchAroundNames(1, 2, 3000, 3, 'key', second.cancellation, second.resources);
+      const rejectedA = assert.rejects(a, /请求已取消/);
+      await first.abort('cancelled');
+      await rejectedA;
+      assert.equal(requests[0].destroyCount, 1);
+      assert.equal(requests[1].destroyCount, undefined);
+      await assert.rejects(AmapPoiSearch.searchAroundNames(1, 2, 3000, 3, 'key', first.cancellation, first.resources), /请求已取消/);
+      assert.equal(requests.length, 2);
+      const rejectedB = assert.rejects(b, /请求已取消/);
+      await second.abort('cancelled');
+      await rejectedB;
+    } finally { AppRequests.createHttp = original; }
+  }],
+  ['REC-POI-02 failed destruction retains the lease and emits an alert', async () => {
+    const original = AppRequests.createHttp, alerts = [];
+    let request, fail = true;
+    AppRequests.createHttp = () => {
+      request = original.call(AppRequests);
+      request.request = () => new Promise(() => {});
+      request.destroy = () => { if (fail) throw new Error('destroy failed'); };
+      return request;
+    };
+    try {
+      const operation = new ManagedOperation('poi-leak', 'trace', null, { resourceLeak(...args) { alerts.push(args); } });
+      operation.start();
+      const pending = AmapPoiSearch.searchAroundNames(1, 2, 3000, 3, 'key', operation.cancellation, operation.resources);
+      const rejected = assert.rejects(pending, /请求已取消/);
+      await operation.abort('cancelled');
+      await rejected;
+      assert.equal(operation.resources.activeCount(), 1);
+      assert.equal(alerts.length, 1);
+      fail = false;
+      assert.equal(AppRequests.destroyHttp(request), true);
+      assert.equal(operation.resources.activeCount(), 0);
+    } finally { AppRequests.createHttp = original; }
+  }],
+  ['GALLERY-04 location cancellation isolates requests and prevents later stages', async () => {
+    const original = AppRequests.createHttp;
+    const requests = [];
+    AppRequests.createHttp = () => {
+      const request = original.call(AppRequests);
+      request.request = () => new Promise(() => {});
+      requests.push(request);
+      return request;
+    };
+    try {
+      const first = new GalleryReverseGeocoder(), second = new GalleryReverseGeocoder();
+      const firstCall = first.reverse(1, 2, 'key'), secondCall = second.reverse(3, 4, 'key');
+      first.cancel();
+      await assert.rejects(firstCall, /请求已取消/);
+      assert.equal(requests[0].destroyCount, 1);
+      assert.equal(requests[1].destroyCount, undefined);
+      await assert.rejects(first.reverse(1, 2, 'key'), /请求已取消/);
+      assert.equal(requests.length, 2);
+      second.cancel();
+      await assert.rejects(secondCall, /请求已取消/);
+    } finally { AppRequests.createHttp = original; }
+  }],
+  ['REC-GEOCODE-01 cancellation isolates operations and stops the second request', async () => {
+    const original = AppRequests.createHttp, requests = [];
+    AppRequests.createHttp = () => {
+      const request = original.call(AppRequests);
+      request.request = () => new Promise(() => {});
+      requests.push(request);
+      return request;
+    };
+    try {
+      const first = new ManagedOperation('geo-1', 'trace-1'), second = new ManagedOperation('geo-2', 'trace-2');
+      first.start(); second.start();
+      const a = new GalleryReverseGeocoder(first.cancellation, first.resources).reverse(1, 2, 'key');
+      const b = new GalleryReverseGeocoder(second.cancellation, second.resources).reverse(3, 4, 'key');
+      const rejectedA = assert.rejects(a, /请求已取消/);
+      await first.abort('cancelled');
+      await rejectedA;
+      assert.equal(requests.length, 2);
+      assert.equal(requests[0].destroyCount, 1);
+      assert.equal(requests[1].destroyCount, undefined);
+      await assert.rejects(new GalleryReverseGeocoder(first.cancellation, first.resources).reverse(1, 2, 'key'), /请求已取消/);
+      assert.equal(requests.length, 2);
+      const rejectedB = assert.rejects(b, /请求已取消/);
+      await second.abort('cancelled');
+      await rejectedB;
+    } finally { AppRequests.createHttp = original; }
+  }],
+  ['REC-GEOCODE-02 failed destruction remains registered until confirmed', async () => {
+    const original = AppRequests.createHttp, alerts = [];
+    let request, fail = true;
+    AppRequests.createHttp = () => {
+      request = original.call(AppRequests);
+      request.request = () => new Promise(() => {});
+      request.destroy = () => { if (fail) throw new Error('destroy failed'); };
+      return request;
+    };
+    try {
+      const operation = new ManagedOperation('geo-leak', 'trace', null, { resourceLeak(...args) { alerts.push(args); } });
+      operation.start();
+      const pending = new GalleryReverseGeocoder(operation.cancellation, operation.resources).reverse(1, 2, 'key');
+      const rejected = assert.rejects(pending, /请求已取消/);
+      await operation.abort('cancelled');
+      await rejected;
+      assert.equal(operation.resources.activeCount(), 1);
+      assert.equal(alerts.length, 1);
+      fail = false;
+      assert.equal(AppRequests.destroyHttp(request), true);
+      assert.equal(operation.resources.activeCount(), 0);
+    } finally { AppRequests.createHttp = original; }
+  }],
+  ['REC-GEOCODE-03 cancellation stops an in-flight address lookup', async () => {
+    const original = AppRequests.createHttp, requests = [];
+    let secondStarted;
+    const started = new Promise(resolve => { secondStarted = resolve; });
+    AppRequests.createHttp = () => {
+      const request = original.call(AppRequests);
+      requests.push(request);
+      request.request = requests.length === 1
+        ? async () => ({ responseCode: 200, result: JSON.stringify({ status: '1', locations: '2,1' }) })
+        : () => { secondStarted(); return new Promise(() => {}); };
+      return request;
+    };
+    try {
+      const operation = new ManagedOperation('geo-second', 'trace');
+      operation.start();
+      const pending = new GalleryReverseGeocoder(operation.cancellation, operation.resources).reverse(1, 2, 'key');
+      const rejected = assert.rejects(pending, /请求已取消/);
+      await started;
+      assert.equal(requests[0].destroyCount, 1);
+      await operation.abort('cancelled');
+      await rejected;
+      assert.equal(requests[1].destroyCount, 1);
+      assert.equal(operation.resources.activeCount(), 0);
+    } finally { AppRequests.createHttp = original; }
+  }],
+  ['GALLERY-03 transient location lookup does not write cache', async () => {
+    let writes = 0, requests = 0;
+    globalThis.__galleryAnalyzerTest = { saveLocation() { writes++; } };
+    try {
+      const analyzer = new GalleryAnalyzer('/files', {});
+      analyzer.logInfo = () => {};
+      analyzer.reverseGeocoder = { async reverse() { requests++; return { address: 'address' }; } };
+      const config = { amapWebKey: 'key' };
+      await Promise.all([analyzer.resolveLocationForCoordinates(1, 2, config, 'one', false),
+        analyzer.resolveLocationForCoordinates(1, 2, config, 'two', true)]);
+      assert.equal(requests, 2);
+      assert.equal(writes, 1);
+    } finally { delete globalThis.__galleryAnalyzerTest; }
+  }],
+  ['GALLERY-02 transient analysis never persists gallery results', async () => {
+    let writes = 0;
+    globalThis.__galleryAnalyzerTest = { async persist(_dir, _input, result) { writes++; return result; } };
+    try {
+      const analyzer = new GalleryAnalyzer('/files', {});
+      analyzer.logInfo = () => {};
+      analyzer.elapsed = () => 0;
+      analyzer.analyzeOne = async () => ({ result: { id: 'share-one', error: '' }, cached: false });
+      const results = await analyzer.analyzeInputs([{ uri: 'one' }], { ocrConcurrency: 1, modelConcurrency: 1 },
+        () => {}, undefined, { persistResults: false });
+      assert.equal(writes, 0);
+      assert.deepEqual(results, [{ id: 'share-one', error: '' }]);
+    } finally { delete globalThis.__galleryAnalyzerTest; }
+  }],
+  ['SHARE-06 insight uses injected model and falls back on failure', async () => {
+    let calls = 0;
+    const client = { async chatPlanner(prompt, config) { calls++; assert.match(prompt, /标题/); assert.equal(config.key, 'key'); throw new Error('offline'); } };
+    const insight = await ShareInsightService.analyze({ title: 'title', category: '出行', summary: 'summary',
+      details: [], ocrText: '' }, { key: 'key' }, client);
+    assert.equal(calls, 1);
+    assert.deepEqual(insight.domains, ['旅游', '日程']);
+    assert.equal(insight.modelGenerated, false);
+  }],
+  ['SHARE-06 failed unregister is retained, blocks replacement and can recover', async () => {
+    let fail = true;
+    const removed = [];
+    globalThis.__knockTest.platform.off = kind => { if (kind === 'knockShare' && fail) throw new Error('busy'); removed.push(kind); };
+    const service = new ProfileKnockShareService();
+    service.sendCapability = { windowId: 1 };
+    service.knockShareCallback = () => {};
+    service.recvCapability = { windowId: 1 };
+    service.dataReceiveCallback = () => {};
+    service.dispose();
+    assert.deepEqual(removed, ['dataReceive']);
+    assert.equal(await service.settleCleanup(), false);
+    assert.throws(() => service.configure({ filesDir: '/files', windowId: 2 }), /尚未注销/);
+    fail = false;
+    assert.equal(await service.settleCleanup(), true);
+    assert.deepEqual(removed, ['dataReceive', 'knockShare']);
+  }],
+  ['SHARE-04 registration failure rolls back installed callbacks', async () => {
+    const events = [];
+    globalThis.__knockTest.platform.on = (kind) => { events.push('on:' + kind); if (kind === 'dataReceive') throw new Error('registration failed'); };
+    globalThis.__knockTest.platform.off = (kind) => { events.push('off:' + kind); };
+    const service = new ProfileKnockShareService();
+    assert.throws(() => service.configure({ filesDir: '/files', windowId: 1 }), /registration failed/);
+    assert.deepEqual(events, ['on:knockShare', 'on:dataReceive', 'off:knockShare', 'off:dataReceive']);
+    service.dispose();
+    assert.equal(events.length, 4);
+  }],
+  ['SHARE-05 disposed receive callbacks cannot start processing', async () => {
+    const service = new ProfileKnockShareService();
+    service.options = { filesDir: '/files' };
+    service.inboxDir = () => '/files/inbox';
+    service.inboxDirUri = () => 'file://inbox';
+    let handlers;
+    let processed = 0;
+    service.handleSharedData = async () => { processed++; return false; };
+    service.scanInboxForProfile = async () => { processed++; return false; };
+    await service.receiveProfileData({ async receive(_uri, callbacks) { handlers = callbacks; } }, service.generation);
+    service.dispose();
+    handlers.onDataReceived({});
+    handlers.onResult(0);
+    await Promise.resolve();
+    assert.equal(processed, 0);
+  }],
+  ['AVATAR-03 network calls settle when globally cancelled', async () => {
+    const original = AppRequests.createHttp;
+    const requests = [];
+    AppRequests.createHttp = () => {
+      const request = original.call(AppRequests);
+      request.request = () => new Promise(() => {});
+      requests.push(request);
+      return request;
+    };
+    try {
+      const provider = new SeedreamAvatarProvider();
+      const download = provider.downloadImageToBase64('https://example.invalid/image', 1000);
+      AppRequests.cancelAll();
+      await assert.rejects(download, /请求已取消/);
+      const generation = provider.generateTextToImage({ imageBaseUrl: 'https://example.invalid', apiKey: 'key',
+        textToImageModel: 'model', timeoutMs: 1000 }, { prompt: 'prompt', model: 'model', params: {} });
+      AppRequests.cancelAll();
+      await assert.rejects(generation, /请求已取消/);
+      assert.deepEqual(requests.map(request => request.destroyCount), [1, 1]);
+    } finally {
+      AppRequests.createHttp = original;
+    }
+  }],
+  ['AVATAR-04 operation cancellation isolates pending downloads', async () => {
+    const original = AppRequests.createHttp;
+    const requests = [];
+    AppRequests.createHttp = () => {
+      const request = original.call(AppRequests);
+      request.request = () => new Promise(() => {});
+      requests.push(request);
+      return request;
+    };
+    try {
+      const first = new ManagedOperation('avatar-first', 'trace');
+      const second = new ManagedOperation('avatar-second', 'trace');
+      const provider = new SeedreamAvatarProvider();
+      const firstCall = provider.downloadImageToBase64('https://example.invalid/one', 1000, first.cancellation);
+      const secondCall = provider.downloadImageToBase64('https://example.invalid/two', 1000, second.cancellation);
+      await first.abort();
+      await assert.rejects(firstCall, /请求已取消/);
+      assert.equal(requests[0].destroyCount, 1);
+      assert.equal(requests[1].destroyCount, undefined);
+      await assert.rejects(provider.downloadImageToBase64('https://example.invalid/late', 1000, first.cancellation), /请求已取消/);
+      assert.equal(requests.length, 2);
+      await second.abort();
+      await assert.rejects(secondCall, /请求已取消/);
+      assert.equal(requests[1].destroyCount, 1);
+    } finally {
+      AppRequests.createHttp = original;
+    }
+  }],
+  ['AVATAR-09 closed resource registry prevents request creation', async () => {
+    const registry = new ManagedResourceRegistry();
+    await registry.closeAll();
+    const original = AppRequests.createHttp;
+    let created = 0;
+    AppRequests.createHttp = () => { created++; return original.call(AppRequests); };
+    try {
+      const provider = new SeedreamAvatarProvider();
+      await assert.rejects(provider.downloadImageToBase64('https://example.invalid/image', 1000, undefined, registry), /registry is closed/);
+      assert.equal(created, 0);
+    } finally {
+      AppRequests.createHttp = original;
+    }
+  }],
+  ['AVATAR-08 failed HTTP destruction retains the concurrency lease', async () => {
+    const original = AppRequests.createHttp;
+    let request;
+    AppRequests.createHttp = () => {
+      request = original.call(AppRequests);
+      request.request = () => new Promise(() => {});
+      request.destroy = () => { throw new Error('destroy failed'); };
+      return request;
+    };
+    try {
+      const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1 });
+      const alerts = [];
+      const provider = new SeedreamAvatarProvider();
+      const data = { buildRequest() { return {}; }, generate(_config, _request, token, resources) {
+        return provider.downloadImageToBase64('https://example.invalid/image', 1000, token, resources);
+      } };
+      const service = new MainAvatarService(data, null, { resourceLeak(_id, _trace, active) { alerts.push(active); } }, limiter);
+      const running = service.generateFromPort('mode', '', '', { read() { return {}; }, onOperationEvent() {} });
+      await Promise.resolve();
+      service.cancel();
+      await assert.rejects(running, /已取消生成/);
+      assert.equal(limiter.activeCount(), 1);
+      assert.equal(alerts.length, 1);
+      request.destroy = () => {};
+      AppRequests.destroyHttp(request);
+      assert.equal(limiter.activeCount(), 0);
+    } finally {
+      AppRequests.createHttp = original;
+    }
+  }],
+  ['AVATAR-05 cancellation restores the previous persisted state', async () => {
+    const service = new AvatarService({}, {});
+    const previous = { current_version_id: 'old', profile_snapshot_hash: 'hash', status: 'current',
+      last_error_code: '', last_error_message: '', updated_at: 'before', reference_photo_path: '' };
+    const states = [];
+    let release, saves = 0;
+    service.avatarStorage = { ensureReady() {}, loadState() { return previous; }, saveState(state) { states.push(state); },
+      saveAssetBase64() { saves++; return ''; } };
+    service.provider = { generateTextToImage(_config, _request, token) {
+      assert.ok(token);
+      return new Promise(resolve => { release = resolve; });
+    } };
+    const operation = new ManagedOperation('avatar-cancel', 'trace');
+    const pending = service.generate({ size: '', responseFormat: '', outputFormat: '', sequentialImageGeneration: '',
+      stream: false, textToImageModel: 'model' }, { mode: 'text_to_image', prompt: 'prompt', sourceImage: '' }, operation.cancellation);
+    await operation.abort();
+    release({ imageBytesBase64: 'image' });
+    await assert.rejects(pending, /请求已取消/);
+    assert.equal(saves, 0);
+    assert.equal(states.length, 2);
+    assert.deepEqual(states[1], previous);
+    assert.equal(states[0].status, 'generating');
+    let writes = 0;
+    service.avatarStorage.saveState = () => { if (++writes === 2) throw new Error('disk failure'); };
+    const failedOperation = new ManagedOperation('avatar-rollback-fail', 'trace');
+    const failed = service.generate({ size: '', responseFormat: '', outputFormat: '', sequentialImageGeneration: '',
+      stream: false, textToImageModel: 'model' }, { mode: 'text_to_image', prompt: 'prompt', sourceImage: '' }, failedOperation.cancellation);
+    await failedOperation.abort();
+    release({ imageBytesBase64: 'image' });
+    await assert.rejects(failed, /avatar_rollback_failed/);
+  }],
+  ['AVATAR-12 rollback recovery refuses to overwrite newer state', async () => {
+    const service = new AvatarService({}, {});
+    const previous = { current_version_id: 'old', profile_snapshot_hash: 'hash', status: 'current',
+      last_error_code: '', last_error_message: '', updated_at: 'before', reference_photo_path: '' };
+    let state = previous, fail = false, release;
+    service.avatarStorage = { ensureReady() {}, loadState() { return state; }, saveState(value) {
+      if (fail) throw new Error('disk'); state = value;
+    } };
+    service.provider = { generateTextToImage() { return new Promise(resolve => { release = resolve; }); } };
+    const operation = new ManagedOperation('avatar-recover', 'trace');
+    const pending = service.generate({ size: '', responseFormat: '', outputFormat: '', sequentialImageGeneration: '',
+      stream: false, textToImageModel: 'model' }, { mode: 'text_to_image', prompt: 'prompt', sourceImage: '' }, operation.cancellation);
+    await operation.abort();
+    fail = true;
+    release({ imageBytesBase64: 'image' });
+    await assert.rejects(pending, /avatar_rollback_failed/);
+    assert.equal(service.recoverCancelledGeneration(), false);
+    fail = false;
+    const generating = state;
+    state = { ...state, reference_photo_path: 'new-photo' };
+    assert.equal(service.recoverCancelledGeneration(), false);
+    assert.equal(state.reference_photo_path, 'new-photo');
+    state = { ...generating, profile_snapshot_hash: 'new-hash' };
+    assert.equal(service.recoverCancelledGeneration(), false);
+    assert.equal(state.profile_snapshot_hash, 'new-hash');
+    state = generating;
+    assert.equal(service.recoverCancelledGeneration(), true);
+    assert.deepEqual(state, previous);
+  }],
+  ['AVATAR-07 post-commit cancellation cannot restore old state', async () => {
+    const service = new AvatarService({}, {});
+    const previous = { current_version_id: 'old', profile_snapshot_hash: 'hash', status: 'current',
+      last_error_code: '', last_error_message: '', updated_at: 'before', reference_photo_path: '' };
+    const states = [];
+    let release;
+    service.avatarStorage = { ensureReady() {}, loadState() { return previous; }, saveState(state) { states.push(state); },
+      saveAssetBase64() { return 'path'; }, saveVersion() {}, homeViewFromState() { throw new Error('projection failed'); } };
+    service.nextVersionId = () => 'new';
+    service.provider = { async generateTextToImage() { return { imageBytesBase64: 'image' }; } };
+    service.ensureForegroundBestEffort = () => new Promise(resolve => { release = resolve; });
+    const operation = new ManagedOperation('avatar-post-commit', 'trace');
+    const pending = service.generate({ size: '', responseFormat: '', outputFormat: '', sequentialImageGeneration: '',
+      stream: false, textToImageModel: 'model' }, { mode: 'text_to_image', prompt: 'prompt', sourceImage: '' }, operation.cancellation);
+    await Promise.resolve();
+    await operation.abort();
+    release();
+    await assert.rejects(pending, /projection failed/);
+    assert.equal(states.at(-1).current_version_id, 'new');
+    assert.equal(states.at(-1).status, 'current');
+    assert.equal(states.length, 2);
+  }],
+  ['AVATAR-01 observer failures cannot change generation outcome', async () => {
+    let fail = false;
+    const data = { buildRequest() { return {}; }, async generate() { if (fail) throw new Error('provider failed'); return { id: 'avatar' }; } };
+    const config = { read() { return {}; }, onOperationEvent() { throw new Error('observer failed'); } };
+    const service = new MainAvatarService(data);
+    assert.deepEqual(await service.generateFromPort('mode', '', '', config), { id: 'avatar' });
+    fail = true;
+    await assert.rejects(service.generateFromPort('mode', '', '', config), /provider failed/);
+  }],
+  ['AVATAR-02 concurrent generation is rejected and lock recovers', async () => {
+    let release, calls = 0;
+    const events = [];
+    const data = { buildRequest() { return {}; }, async generate() {
+      calls++;
+      if (calls === 1) await new Promise(resolve => { release = resolve; });
+      if (calls === 2) throw new Error('provider failed');
+      return { id: 'avatar' };
+    } };
+    const config = { read() { return {}; }, onOperationEvent(id, status) { events.push({ id, status }); } };
+    const service = new MainAvatarService(data);
+    const first = service.generateFromPort('mode', '', '', config);
+    await assert.rejects(service.generateFromPort('mode', '', '', config), /正在生成/);
+    assert.equal(calls, 1);
+    release();
+    await first;
+    await assert.rejects(service.generateFromPort('mode', '', '', config), /provider failed/);
+    await service.generateFromPort('mode', '', '', config);
+    const starts = events.filter(event => event.status === 'started').map(event => event.id);
+    assert.equal(new Set(starts).size, 3);
+    assert.equal(calls, 3);
+  }],
+  ['AVATAR-11 failed rollback is reported and retains capacity', async () => {
+    let failWork;
+    const alerts = [];
+    let canRecover = false;
+    const limiter = new ManagedConcurrencyLimiter({ global: 1, user: 1, agent: 1 });
+    const service = new MainAvatarService({ recoverCancelledGeneration() { return canRecover; }, buildRequest() { return {}; }, generate() {
+      return new Promise((_resolve, reject) => { failWork = reject; });
+    } }, null, { resourceLeak(_id, _trace, count, report) { alerts.push({ count, report }); } }, limiter);
+    const running = service.generateFromPort('mode', '', '', { read() { return {}; }, onOperationEvent() {} });
+    await Promise.resolve();
+    service.cancel();
+    failWork(new Error('avatar_rollback_failed'));
+    await assert.rejects(running, /已取消生成/);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].report.failures, 1);
+    assert.equal(limiter.activeCount(), 1);
+    assert.equal(await service.settlePrevious(), false);
+    await assert.rejects(service.generateFromPort('mode', '', '', { read() { return {}; }, onOperationEvent() {} }), /状态恢复失败/);
+    canRecover = true;
+    const next = service.generateFromPort('mode', '', '', { read() { return {}; }, onOperationEvent() {} });
+    await Promise.resolve();
+    assert.equal(limiter.activeCount(), 1);
+    service.cancel();
+    failWork(new Error('cancelled'));
+    await assert.rejects(next, /已取消生成/);
+    assert.equal(limiter.activeCount(), 0);
+  }],
+  ['VOICE-TTS-01 immediate stream cancellation prevents HTTP start', async () => {
+    let started = 0, destroyed = 0, listeners = 0;
+    const request = { on() { listeners++; }, off() {}, requestInStream() { started++; return Promise.resolve(200); } };
+    Object.assign(globalThis.__mimoRequests, { createHttp: () => request, onHttpCancel() {}, destroyHttp() { destroyed++; return true; } });
+    const client = new MimoVoiceClient();
+    await assert.rejects(client.synthesizeSpeechStream('hello', { baseUrl: 'https://example.test', apiKey: '',
+      model: 'model', voice: 'voice', stylePrompt: '' }, { onRequest(control) { control.cancel(); } }), /cancelled/);
+    assert.equal(started, 0);
+    assert.equal(listeners, 0);
+    assert.equal(destroyed, 1);
+  }],
+  ['VOICE-TTS-04 cleanup waits for an active nonstream request to finish', async () => {
+    let finish, done = false;
+    const request = { request() { return new Promise((_resolve, reject) => { finish = reject; }); } };
+    Object.assign(globalThis.__mimoRequests, { createHttp: () => request, onHttpCancel() {}, destroyHttp: () => true });
+    const client = new MimoVoiceClient();
+    const work = client.synthesizeSpeech('hello', { baseUrl: 'https://example.test', apiKey: '', model: 'm', voice: 'v' });
+    const rejected = assert.rejects(work, /network/);
+    const cleanup = client.waitTtsCleanup().then(value => { done = true; return value; });
+    await Promise.resolve();
+    assert.equal(done, false);
+    finish(new Error('network'));
+    await rejected;
+    assert.equal(await cleanup, true);
+  }],
+  ['VOICE-TTS-05 nonstream cancellation aborts request and ignores late response', async () => {
+    let rejectCancel, resolveRequest, destroyed = 0, cancel;
+    const request = { request() { return new Promise(resolve => { resolveRequest = resolve; }); } };
+    Object.assign(globalThis.__mimoRequests, { createHttp: () => request,
+      onHttpCancel(_request, callback) { rejectCancel = callback; },
+      cancelHttp() { rejectCancel(); destroyed++; }, destroyHttp() { return true; } });
+    const client = new MimoVoiceClient();
+    const work = client.synthesizeSpeech('hello', { baseUrl: 'https://example.test', apiKey: '', model: 'm', voice: 'v' },
+      control => { cancel = control.cancel; });
+    const rejected = assert.rejects(work, /已取消/);
+    cancel();
+    await rejected;
+    assert.equal(destroyed, 1);
+    resolveRequest({ responseCode: 200, result: '{}' });
+    assert.equal(await client.waitTtsCleanup(), true);
+    resolveRequest = null;
+    await assert.rejects(client.synthesizeSpeech('hello', { baseUrl: 'https://example.test', apiKey: '', model: 'm', voice: 'v' },
+      control => control.cancel()), /已取消/);
+    assert.equal(resolveRequest, null);
+  }],
+  ['VOICE-TTS-03 failed HTTP destruction stays tracked until retry succeeds', async () => {
+    let attempts = 0, started = 0;
+    const request = { on() {}, off() {}, requestInStream() { started++; return Promise.resolve(200); } };
+    Object.assign(globalThis.__mimoRequests, { createHttp: () => request, onHttpCancel() {},
+      destroyHttp() { attempts++; return attempts > 2; } });
+    const client = new MimoVoiceClient();
+    await assert.rejects(client.synthesizeSpeechStream('hello', { baseUrl: 'https://example.test', apiKey: '',
+      model: 'model', voice: 'voice', stylePrompt: '' }, { onRequest(control) { control.cancel(); } }), /voice_tts_cleanup_failed/);
+    assert.equal(started, 0);
+    assert.equal(client.settleTtsCleanup(), false);
+    assert.equal(client.settleTtsCleanup(), true);
+  }],
+  ['VOICE-TTS-06 old stream completion cannot clear a newer cancel handle', async () => {
+    let current = 1;
+    const completions = [], cancels = [];
+    const voice = new VoiceStreamStartTest();
+    voice.host = { ttsConfig: () => ({ voice: 'voice' }) };
+    voice.voiceController = { beginSynthesizing() {} };
+    voice.emitSnapshot = () => {};
+    voice.updateMessageVoiceMetadataForSession = () => {};
+    voice.voicePlaybackGenerationActive = generation => generation === current;
+    voice.voicePcmStreamPlayback = { async start() {} };
+    voice.voiceTtsClient = { synthesizeSpeechStream(_text, _config, callbacks) {
+      const cancel = () => {};
+      cancels.push(cancel); callbacks.onRequest({ cancel });
+      return new Promise(resolve => { completions.push(resolve); });
+    } };
+    const old = voice.playStreamingVoiceAudio('s', 'old', 'hello', 1);
+    while (completions.length < 1) await Promise.resolve();
+    current = 2;
+    const next = voice.playStreamingVoiceAudio('s', 'new', 'hello', 2);
+    while (completions.length < 2) await Promise.resolve();
+    completions[0]();
+    await old;
+    assert.equal(voice.voiceTtsStreamCancel, cancels[1]);
+    current = 3;
+    completions[1]();
+    await next;
+  }],
+  ['VOICE-TTS-02 invalidated renderer startup cannot begin a TTS request', async () => {
+    let release, requests = 0, active = true;
+    const voice = new VoiceStreamStartTest();
+    voice.host = { ttsConfig: () => ({ voice: 'voice' }) };
+    voice.voiceController = { beginSynthesizing() {} };
+    voice.emitSnapshot = () => {};
+    voice.updateMessageVoiceMetadataForSession = () => {};
+    voice.voicePlaybackGenerationActive = () => active;
+    voice.voicePcmStreamPlayback = { start: () => new Promise(resolve => { release = resolve; }) };
+    voice.voiceTtsClient = { async synthesizeSpeechStream() { requests++; } };
+    const pending = voice.playStreamingVoiceAudio('s', 'm', 'hello', 1);
+    active = false;
+    release();
+    await pending;
+    assert.equal(requests, 0);
+  }],
+  ['VOICE-ASR-01 shutdown rejects late engine and retries failed cleanup', async () => {
+    let created, shutdowns = 0, starts = 0, fail = true;
+    globalThis.__asrRecognizer.createEngine = (_options, callback) => { created = callback; };
+    const provider = new HarmonySpeechRecognizerAsrProvider();
+    const pending = provider.start({}, { language: 'zh-CN', sessionId: 's' });
+    const rejected = assert.rejects(pending, /取消/);
+    provider.shutdown();
+    let settled = false;
+    const cleanup = provider.settleCleanup().then(value => { settled = true; return value; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    created(null, { shutdown() { shutdowns++; if (fail) throw new Error('shutdown'); },
+      setListener() {}, startListening() { starts++; } });
+    await rejected;
+    assert.equal(await cleanup, false);
+    assert.equal(starts, 0);
+    await assert.rejects(provider.start({}, { language: 'zh-CN', sessionId: 'next' }), /尚未释放/);
+    fail = false;
+    provider.shutdown();
+    assert.equal(shutdowns, 2);
+    assert.equal(await provider.settleCleanup(), true);
+    provider.engine = { cancel() { throw new Error('cancel'); }, shutdown() { shutdowns++; } };
+    provider.sessionId = 'active';
+    provider.shutdown();
+    assert.equal(shutdowns, 3);
+    assert.equal(provider.engine, null);
+  }],
+  ['VOICE-PCM-02 stop during renderer start releases the renderer once', async () => {
+    let finishStart, releases = 0, stopped = false;
+    globalThis.__pcmAudio.createAudioRenderer = async () => ({ on() {}, off() {}, async stop() {},
+      start() { return new Promise(resolve => { finishStart = resolve; }); }, async release() { releases++; } });
+    const playback = new HarmonyPcmStreamPlayback();
+    const starting = playback.start();
+    while (!finishStart) await Promise.resolve();
+    const stopping = playback.stop().then(() => { stopped = true; });
+    await Promise.resolve();
+    assert.equal(stopped, false);
+    finishStart();
+    await Promise.all([starting, stopping]);
+    assert.equal(releases, 1);
+  }],
+  ['VOICE-PCM-01 stop waits for late creation and retries failed renderer release', async () => {
+    let create, releaseCalls = 0, fail = true, stopped = false;
+    globalThis.__pcmAudio.createAudioRenderer = () => new Promise(resolve => { create = resolve; });
+    const playback = new HarmonyPcmStreamPlayback();
+    const starting = playback.start();
+    while (!create) await Promise.resolve();
+    const stopping = playback.stop().then(() => { stopped = true; });
+    await Promise.resolve();
+    assert.equal(stopped, false);
+    create({ off() {}, async stop() {}, async release() { releaseCalls++; if (fail) throw new Error('release'); } });
+    await assert.rejects(starting, /voice_pcm_cleanup_failed/);
+    await assert.rejects(stopping, /voice_pcm_cleanup_failed/);
+    fail = false;
+    await playback.stop();
+    assert.equal(releaseCalls >= 2, true);
+  }],
+  ['VOICE-PLAYER-02 failed player and file cleanup is reported and retried', async () => {
+    let playerAttempts = 0, fileAttempts = 0;
+    Object.assign(globalThis.__audioFiles, { async close() { fileAttempts++; if (fileAttempts === 1) throw new Error('close failed'); } });
+    const playback = new HarmonyAudioPlayback();
+    playback.avPlayer = { async stop() {}, async release() { playerAttempts++; if (playerAttempts === 1) throw new Error('release failed'); } };
+    playback.openedFile = { fd: 1 };
+    await assert.rejects(playback.stop(), /voice_audio_cleanup_failed/);
+    assert.equal(playerAttempts, 1);
+    assert.equal(fileAttempts, 1);
+    await playback.stop();
+    assert.equal(playerAttempts, 2);
+    assert.equal(fileAttempts, 2);
+    await playback.stop();
+    assert.equal(playerAttempts, 2);
+  }],
+  ['VOICE-PLAYER-01 stop closes late file and releases late player creation', async () => {
+    let resolveOpen, resolvePlayer, creates = 0, closed = 0, released = 0;
+    Object.assign(globalThis.__audioFiles, { OpenMode: { READ_ONLY: 0 },
+      open: () => new Promise(resolve => { resolveOpen = resolve; }), async close() { closed++; } });
+    Object.assign(globalThis.__audioMedia, { createAVPlayer: () => { creates++; return new Promise(resolve => { resolvePlayer = resolve; }); } });
+    const playback = new HarmonyAudioPlayback();
+    const first = playback.playFile('/voice');
+    while (!resolveOpen) await Promise.resolve();
+    let stopped = false;
+    const firstStop = playback.stop().then(() => { stopped = true; });
+    await Promise.resolve();
+    assert.equal(stopped, false);
+    resolveOpen({ fd: 1 });
+    await first;
+    await firstStop;
+    assert.equal(closed, 1);
+    assert.equal(creates, 0);
+    resolveOpen = null;
+    const second = playback.playFile('/voice');
+    while (!resolveOpen) await Promise.resolve();
+    resolveOpen({ fd: 2 });
+    await Promise.resolve();
+    assert.equal(creates, 1);
+    stopped = false;
+    const secondStop = playback.stop().then(() => { stopped = true; });
+    await Promise.resolve();
+    assert.equal(stopped, false);
+    resolvePlayer({ async release() { released++; } });
+    await second;
+    await secondStop;
+    assert.equal(closed, 2);
+    assert.equal(released, 1);
+    let finishRelease, secondFinished = false;
+    playback.avPlayer = { async stop() {}, release() { return new Promise(resolve => { finishRelease = resolve; }); } };
+    const one = playback.stop();
+    while (!finishRelease) await Promise.resolve();
+    const two = playback.stop().then(() => { secondFinished = true; });
+    await Promise.resolve();
+    assert.equal(secondFinished, false);
+    finishRelease();
+    await Promise.all([one, two]);
+    assert.equal(secondFinished, true);
+  }],
+  ['AVATAR-REFERENCE-02 invalidated encoding does not persist a reference photo', async () => {
+    let release, writes = 0;
+    const service = new AvatarService({}, {});
+    service.ensureReady = () => {};
+    service.encodeReferencePhotoToJpeg = () => new Promise(resolve => { release = resolve; });
+    service.avatarStorage = { saveReferencePhotoBytes() { writes++; return 'reference.jpg'; } };
+    let current = true;
+    const pending = service.saveReferencePhoto('source', () => current);
+    current = false;
+    release(new Uint8Array([1]));
+    await assert.rejects(pending, /取消保存/);
+    assert.equal(writes, 0);
+  }],
+  ['AVATAR-REFERENCE-01 cancellation waits for encoding and rejects stale commit', async () => {
+    let release, commit = 0;
+    const service = new MainAvatarService({ async saveReferencePhoto(_source, canCommit) {
+      await new Promise(resolve => { release = resolve; });
+      if (!canCommit()) throw new Error('cancelled');
+      commit++;
+      return { avatarReferencePhotoUri: 'saved' };
+    } });
+    const saving = service.saveReferencePhoto('source');
+    const rejected = assert.rejects(saving, /cancelled/);
+    service.cancel();
+    let settled = false;
+    const cleanup = service.settlePrevious().then(value => { settled = true; return value; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    release();
+    await rejected;
+    assert.equal(await cleanup, true);
+    assert.equal(commit, 0);
+  }],
+  ['AVATAR-06 cancellation waits for work cleanup before unlocking', async () => {
+    let release, receivedToken;
+    const data = { buildRequest() { return {}; }, generate(_config, _request, token) {
+      receivedToken = token;
+      return new Promise(resolve => { release = resolve; });
+    } };
+    const config = { read() { return {}; }, onOperationEvent() {} };
+    const service = new MainAvatarService(data);
+    const running = service.generateFromPort('mode', '', '', config);
+    service.cancel();
+    assert.equal(receivedToken.cancelled, true);
+    await assert.rejects(service.generateFromPort('mode', '', '', config), /正在生成/);
+    let settled = false;
+    const cleanup = service.settlePrevious().then(value => { settled = true; return value; });
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(settled, false);
+    release({ id: 'late' });
+    await assert.rejects(running, /已取消生成/);
+    assert.equal(await cleanup, true);
+  }],
+  ['AVATAR-10 timeout waits for cleanup and reports timed out', async () => {
+    let now = 0, fire, release;
+    const deadline = { clock: { monotonicNow: () => now }, scheduler: { schedule(_delay, callback) {
+      fire = callback; return { cancel() {} };
+    } }, deadlineMs: 100 };
+    const events = [];
+    const service = new MainAvatarService({ buildRequest() { return {}; }, generate() {
+      return new Promise(resolve => { release = resolve; });
+    } }, deadline);
+    const running = service.generateFromPort('mode', '', '', { read() { return {}; },
+      onOperationEvent(_id, status) { events.push(status); } });
+    now = 100;
+    fire();
+    await assert.rejects(service.generateFromPort('mode', '', '', { read() { return {}; }, onOperationEvent() {} }), /正在生成/);
+    release({ id: 'late' });
+    await assert.rejects(running, /生成超时/);
+    assert.deepEqual(events, ['started', 'timed_out']);
+  }],
+  ['VOICE-OWNER-03 failed synchronous disposal releases ownership after confirmed recovery', async () => {
+    let first = true;
+    const service = new MainVoiceService(() => ({ dispose() { if (first) { first = false; throw new Error('cleanup'); } },
+      async settleCleanup() { return true; } }));
+    const port = { contract: {}, config: { readTtsConfig() {} } };
+    assert.ok(service.acquire('first', port));
+    assert.throws(() => service.release('first'), /cleanup/);
+    assert.equal(await service.settleCleanup(), true);
+    assert.ok(service.acquire('second', port));
+    service.release('second');
+    await service.settleCleanup();
+  }],
+  ['VOICE-OWNER-02 cleanup blocks new ownership until resources settle', async () => {
+    let release, clean = false;
+    const service = new MainVoiceService(() => ({ dispose() {}, settleCleanup() {
+      return clean ? Promise.resolve(true) : new Promise(resolve => { release = resolve; });
+    } }));
+    const port = { contract: {}, config: { readTtsConfig() {} } };
+    assert.ok(service.acquire('first', port));
+    assert.equal(service.release('first'), true);
+    assert.equal(service.acquire('second', port), null);
+    clean = true;
+    release(true);
+    assert.equal(await service.settleCleanup(), true);
+    assert.ok(service.acquire('second', port));
+    service.release('second');
+    await service.settleCleanup();
+  }],
+  ['VOICE-OWNER-01 failed creation does not reserve ownership', async () => {
+    globalThis.__voiceServiceTest = { fail: true, failDispose: false };
+    try {
+      const service = new MainVoiceService(() => {
+        if (globalThis.__voiceServiceTest.fail) throw new Error('create failed');
+        return { dispose() { if (globalThis.__voiceServiceTest.failDispose) throw new Error('dispose failed'); },
+          async settleCleanup() { return true; } };
+      });
+      const port = { contract: {}, config: { readTtsConfig() {} } };
+      assert.throws(() => service.acquire('first', port), /create failed/);
+      globalThis.__voiceServiceTest.fail = false;
+      assert.ok(service.acquire('second', port));
+      assert.equal(service.acquire('first', port), null);
+      globalThis.__voiceServiceTest.failDispose = true;
+      assert.throws(() => service.release('second'), /dispose failed/);
+      assert.equal(service.acquire('first', port), null);
+      globalThis.__voiceServiceTest.failDispose = false;
+      assert.equal(service.release('second'), true);
+      await service.settleCleanup();
+      assert.ok(service.acquire('first', port));
+      service.release('first');
+    } finally {
+      delete globalThis.__voiceServiceTest;
+    }
+  }],
+  ['REC-01 coordinator serializes refresh and publishes trigger results', async () => {
+    const calls = [];
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    const service = { async onTrigger(trigger) { calls.push(trigger.kind); if (trigger.kind === 'first') await wait; },
+      poolItems() { return [calls.length]; }, async recordFeedback(id, kind) { calls.push(id + ':' + kind); } };
+    const callbacks = { setRefreshing(value) { calls.push('refresh:' + value); },
+      setItems(items) { calls.push('items:' + items[0]); },
+      buildTriggers() { return [{ kind: 'first' }, { kind: 'second' }]; },
+      async runProbe() { calls.push('probe'); }, logError(scope) { calls.push('error:' + scope); } };
+    const coordinator = new RecommendationCoordinatorService(service, callbacks);
+    const running = coordinator.refresh();
+    await coordinator.refresh();
+    assert.deepEqual(calls, ['refresh:true', 'first']);
+    release();
+    await running;
+    assert.deepEqual(calls, ['refresh:true', 'first', 'second', 'items:3', 'probe', 'items:5', 'refresh:false']);
+    coordinator.trigger({ kind: 'express' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.at(-1), 'items:8');
+    coordinator.recordFeedback('item', 'like');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.at(-1), 'items:10');
+  }],
+  ['REC-05 disposal stops later triggers and suppresses late callbacks', async () => {
+    const calls = [];
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    const service = { async onTrigger(trigger) { calls.push(trigger.kind); await wait; },
+      poolItems() { return []; }, async recordFeedback() { calls.push('feedback'); } };
+    const callbacks = { setRefreshing(value) { calls.push('refresh:' + value); },
+      setItems() { calls.push('items'); }, buildTriggers() { return [{ kind: 'first' }, { kind: 'second' }]; },
+      async runProbe() { calls.push('probe'); }, logError() { calls.push('error'); } };
+    const coordinator = new RecommendationCoordinatorService(service, callbacks);
+    const running = coordinator.refresh();
+    coordinator.dispose();
+    coordinator.trigger({ kind: 'late' });
+    coordinator.recordFeedback('item', 'like');
+    release();
+    await running;
+    await coordinator.refresh();
+    assert.deepEqual(calls, ['refresh:true', 'first']);
+  }],
+  ['REC-06 observer failures do not lock refresh and disposed queued commands never start', async () => {
+    let triggers = 0, probes = 0, feedback = 0;
+    const service = { async onTrigger() { triggers++; }, poolItems() { return []; }, async recordFeedback() { feedback++; } };
+    const callbacks = { setRefreshing() { throw new Error('observer'); }, setItems() { throw new Error('observer'); },
+      buildTriggers() { return [{ kind: 'tick' }]; }, async runProbe() { probes++; }, logError() { throw new Error('observer'); } };
+    const coordinator = new RecommendationCoordinatorService(service, callbacks);
+    await coordinator.refresh();
+    await coordinator.refresh();
+    assert.equal(triggers, 2);
+    assert.equal(probes, 2);
+    coordinator.trigger({ kind: 'queued' });
+    coordinator.recordFeedback('id', 'like');
+    coordinator.dispose();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(triggers, 2);
+    assert.equal(feedback, 0);
+  }],
+  ['REC-08 hidden refresh is invalidated and next refresh waits for its work to settle', async () => {
+    let pending = [], published = 0;
+    const service = { onTrigger(_trigger, canContinue) { return new Promise(resolve => pending.push({ resolve, canContinue })); },
+      poolItems: () => [], async recordFeedback() {} };
+    const callbacks = { setRefreshing() {}, setItems() { published++; }, buildTriggers: () => [{ kind: 'tick' }],
+      async runProbe() {}, logError() {} };
+    const coordinator = new RecommendationCoordinatorService(service, callbacks);
+    const first = coordinator.refresh();
+    coordinator.invalidate();
+    await coordinator.refresh();
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].canContinue(), false);
+    pending[0].resolve();
+    await first;
+    assert.equal(pending.length, 2);
+    assert.equal(pending[1].canContinue(), true);
+    assert.equal(published, 0);
+    pending[1].resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(published, 2);
+  }],
+  ['REC-09 leaked resource keeps refresh occupied until closure is confirmed', async () => {
+    let calls = 0, registry, lease, alerts = 0;
+    const service = { async onTrigger() {}, poolItems: () => [], async recordFeedback() {} };
+    const callbacks = { setRefreshing() {}, setItems() {}, buildTriggers: () => [], logError() {},
+      async runProbe(_service, _canContinue, operation) {
+        calls++;
+        if (calls === 1) {
+          registry = operation.resources;
+          lease = registry.register('network', { async close() { throw new Error('still active'); } });
+        }
+      } };
+    const coordinator = new RecommendationCoordinatorService(service, callbacks, { resourceLeak() { alerts++; } });
+    await coordinator.refresh();
+    assert.equal(alerts, 1);
+    assert.equal(await coordinator.settleCleanup(), false);
+    coordinator.invalidate();
+    await coordinator.refresh();
+    assert.equal(calls, 1);
+    registry.confirmClosed(lease);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 2);
+    assert.equal(await coordinator.settleCleanup(), true);
+  }],
+  ['REC-10 disposal waits for started feedback and suppresses stale publication', async () => {
+    let release, published = 0, settled = false;
+    const service = { async onTrigger() {}, poolItems: () => [], recordFeedback() {
+      return new Promise(resolve => { release = resolve; });
+    } };
+    const coordinator = new RecommendationCoordinatorService(service, { setRefreshing() {}, setItems() { published++; },
+      buildTriggers: () => [], async runProbe() {}, logError() {} });
+    coordinator.recordFeedback('id', 'like');
+    while (!release) await Promise.resolve();
+    coordinator.dispose();
+    const cleanup = coordinator.settleCleanup().then(result => { settled = true; return result; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    release();
+    assert.equal(await cleanup, true);
+    assert.equal(published, 0);
+  }],
+  ['CAMERA-01 capture preserves URI and cleans cancelled or failed files', async () => {
+    const fixture = globalThis.__cameraTest;
+    const adapter = new ChatCameraAdapter({});
+    fixture.calls = [];
+    fixture.outcome = { resultCode: 0, mediaType: 1, resultUri: 'content://photo' };
+    assert.equal(await adapter.capture('/files'), 'content://photo');
+    assert.deepEqual(fixture.calls.map(call => call[0]), ['open', 'close']);
+    fixture.calls = [];
+    fixture.outcome = { resultCode: 0, mediaType: 1, resultUri: '' };
+    assert.match(await adapter.capture('/files'), /^file:\/\/\/files\/chat-camera-.*\.jpg$/);
+    fixture.calls = [];
+    fixture.outcome = { resultCode: 1, mediaType: 1, resultUri: '' };
+    assert.equal(await adapter.capture('/files'), null);
+    assert.deepEqual(fixture.calls.map(call => call[0]), ['open', 'close', 'unlink']);
+    fixture.calls = [];
+    fixture.outcome = new Error('camera failed');
+    await assert.rejects(adapter.capture('/files'), /camera failed/);
+    assert.deepEqual(fixture.calls.map(call => call[0]), ['open', 'close', 'unlink']);
+    fixture.calls = [];
+    await assert.rejects(adapter.capture(''), /文件目录未初始化/);
+    assert.deepEqual(fixture.calls, []);
+  }],
+  ['RACE-01 terminal transition is unique', async () => {
+    const operation = new ManagedOperation('operation-1', 'trace-1');
+    let closed = 0;
+    operation.resources.register('network', { async close() { closed++; } });
+    assert.equal(operation.start(), true);
+    const cancellation = operation.abort();
+    assert.equal(await operation.finishSuccess(undefined), false);
+    assert.equal(await cancellation, true);
+    assert.equal(await operation.abort(), false);
+    assert.equal(operation.state, 'cancelled');
+    assert.equal(operation.resources.activeCount(), 0);
+    assert.equal(closed, 1);
+  }],
+  ['RES-01 cleanup order and failure isolation', async () => {
+    const registry = new ManagedResourceRegistry();
+    const closed = [];
+    registry.register('timer', { async close() { closed.push('timer'); } });
+    registry.register('network', { async close() { closed.push('network'); throw new Error('close failed'); } });
+    registry.register('child', { async close() { closed.push('child'); } });
+    const first = registry.closeAll();
+    const second = registry.closeAll();
+    assert.equal(first, second);
+    const report = await first;
+    assert.deepEqual(closed, ['child', 'network', 'timer']);
+    assert.equal(report.failures, 1);
+    assert.equal(registry.activeCount(), 1);
+  }],
+  ['RES-02 cleanup failure prevents success', async () => {
+    const operation = new ManagedOperation('operation-2', 'trace-2');
+    operation.resources.register('stream', { async close() { throw new Error('close failed'); } });
+    assert.equal(operation.start(), true);
+    assert.equal(await operation.finishSuccess(undefined), true);
+    assert.equal(operation.state, 'failed');
+  }],
+  ['RES-04 cleanup failures are reported without exposing messages', async () => {
+    const alerts = [];
+    const sink = { resourceLeak(id, trace, active, report) {
+      alerts.push({ id, trace, active, report });
+      throw new Error('sink failure');
+    } };
+    const operation = new ManagedOperation('leak', 'trace', null, sink);
+    operation.resources.register('network', { async close() { throw new TypeError('secret'); } });
+    operation.resources.register('timer', { async close() {} });
+    operation.start();
+    assert.equal(await operation.finishSuccess(undefined), true);
+    assert.equal(operation.state, 'failed');
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].active, 1);
+    assert.deepEqual(alerts[0].report.failureDetails, [{ leaseId: 1, kind: 'network', errorName: 'TypeError' }]);
+    assert.equal(JSON.stringify(alerts).includes('secret'), false);
+  }],
+  ['RES-06 delayed closure notification waits for all resources', async () => {
+    const registry = new ManagedResourceRegistry();
+    const one = registry.register('network', { async close() { throw new Error('pending'); } });
+    const two = registry.register('network', { async close() { throw new Error('pending'); } });
+    await registry.closeAll();
+    let notifications = 0;
+    registry.onActiveCountAtMost(0, () => { notifications++; });
+    registry.confirmClosed(one);
+    assert.equal(notifications, 0);
+    registry.confirmClosed(two);
+    assert.equal(notifications, 1);
+    assert.equal(registry.confirmClosed(two), false);
+  }],
+  ['RES-08 confirmed resource is not closed twice', async () => {
+    const registry = new ManagedResourceRegistry();
+    let laterLease;
+    let laterCloseCalls = 0;
+    registry.register('stream', { async close() { registry.confirmClosed(laterLease); } });
+    laterLease = registry.register('network', { async close() { laterCloseCalls++; throw new Error('already closed'); } });
+    const report = await registry.closeAll();
+    assert.equal(report.failures, 0);
+    assert.equal(laterCloseCalls, 0);
+    assert.equal(registry.activeCount(), 0);
+    assert.doesNotThrow(() => registry.onActiveCountAtMost(0, () => { throw new Error('observer'); }));
+  }],
+  ['RES-07 nested late closure updates parent listeners', async () => {
+    const parent = new ManagedResourceRegistry();
+    const child = parent.createChild('child');
+    const grandchild = child.createChild('grandchild');
+    const lease = grandchild.register('network', { async close() { throw new Error('pending'); } });
+    const report = await parent.closeAll();
+    assert.equal(report.failures, 1);
+    let notifications = 0;
+    parent.onActiveCountAtMost(0, () => { notifications++; });
+    grandchild.confirmClosed(lease);
+    assert.equal(parent.activeCount(), 0);
+    assert.equal(notifications, 1);
+  }],
+  ['RES-03 child registries close first and propagate nested leaks', async () => {
+    const registry = new ManagedResourceRegistry();
+    const closed = [];
+    registry.register('network', { async close() { closed.push('parent network'); } });
+    const child = registry.createChild('child-owner');
+    child.register('timer', { async close() { closed.push('child timer'); } });
+    child.createChild('grandchild-owner').register('stream', { async close() { closed.push('grandchild stream'); } });
+    assert.equal(registry.activeCount(), 5);
+    assert.equal((await registry.closeAll()).failures, 0);
+    assert.deepEqual(closed, ['grandchild stream', 'child timer', 'parent network']);
+    assert.equal(registry.activeCount(), 0);
+    assert.throws(() => registry.createChild('late'));
+
+    const leaking = new ManagedResourceRegistry();
+    const failedChild = leaking.createChild('child');
+    failedChild.register('network', { async close() { throw new TypeError('secret'); } });
+    failedChild.createChild('grandchild').register('stream', { async close() { throw new Error('secret'); } });
+    let parentClosed = false;
+    leaking.register('timer', { async close() { parentClosed = true; } });
+    const report = await leaking.closeAll();
+    assert.equal(report.failures, 2);
+    assert.deepEqual(report.failureDetails, [
+      { leaseId: 1, kind: 'stream', errorName: 'Error', registryPath: '1/2' },
+      { leaseId: 1, kind: 'network', errorName: 'TypeError', registryPath: '1' }
+    ]);
+    assert.equal(JSON.stringify(report).includes('secret'), false);
+    assert.equal(parentClosed, true);
+    assert.equal(leaking.activeCount(), 4);
+  }],
+  ['RACE-02 cancel before start and timeout are terminal', async () => {
+    const operation = new ManagedOperation('operation-3', 'trace-3');
+    let notifications = 0;
+    operation.onCancel(() => { notifications++; });
+    assert.equal(await operation.abort('timeout'), true);
+    assert.equal(operation.start(), false);
+    assert.equal(await operation.finishSuccess(undefined), false);
+    assert.equal(operation.state, 'timed_out');
+    assert.equal(notifications, 1);
+  }],
+  ['RACE-06 injected deadline cancels work and cleans its timer', async () => {
+    let now = 100;
+    const scheduled = [];
+    const clock = { monotonicNow: () => now };
+    const scheduler = { schedule(delay, callback) {
+      const task = { delay, callback, cancelled: false, cancel() { this.cancelled = true; } };
+      scheduled.push(task);
+      return task;
+    } };
+    const operation = new ManagedOperation('deadline', 'trace', { clock, scheduler, deadlineMs: 50 });
+    assert.equal(operation.deadlineAt, 150);
+    now = 110;
+    assert.equal(operation.start(), true);
+    assert.equal(scheduled[0].delay, 40);
+    const child = operation.createChild('deadline-child');
+    assert.equal(child.deadlineAt, 150);
+    assert.equal(child.start(), true);
+    now = 150;
+    scheduled[0].callback();
+    await operation.close();
+    assert.equal(operation.state, 'closed');
+    await assert.rejects(operation.result, /timeout/);
+    assert.equal(child.state, 'closed');
+    assert.equal(operation.resources.activeCount(), 0);
+    assert.equal(scheduled[0].cancelled, true);
+    assert.equal(scheduled[1].cancelled, true);
+
+    const expired = new ManagedOperation('expired', 'trace', { clock, scheduler, deadlineMs: 10 });
+    now = 160;
+    assert.equal(expired.start(), false);
+    await expired.close();
+    assert.equal(expired.state, 'closed');
+    await assert.rejects(expired.result, /timeout/);
+    assert.equal(scheduled.length, 2);
+  }],
+  ['RACE-13 invalid deadline inputs cannot create an unbounded operation', async () => {
+    const scheduler = { schedule() { throw new Error('must not schedule'); } };
+    const clock = { monotonicNow: () => 1 };
+    for (const absoluteDeadlineAt of [NaN, Infinity, -Infinity]) {
+      assert.throws(() => new ManagedOperation('invalid', 'trace',
+        { clock, scheduler, deadlineMs: 10, absoluteDeadlineAt }), /deadline/);
+    }
+    assert.throws(() => new ManagedOperation('invalid-clock', 'trace',
+      { clock: { monotonicNow: () => NaN }, scheduler, deadlineMs: 10 }), /clock/);
+    assert.throws(() => new ManagedOperation('overflow', 'trace',
+      { clock: { monotonicNow: () => Number.MAX_VALUE }, scheduler, deadlineMs: Number.MAX_VALUE }), /deadline/);
+  }],
+  ['RACE-07 late scheduler cannot permit success beyond deadline', async () => {
+    let now = 0;
+    const tasks = [];
+    const clock = { monotonicNow: () => now++ };
+    const scheduler = { schedule(delay, callback) {
+      const task = { delay, callback, cancel() {} };
+      tasks.push(task);
+      return task;
+    } };
+    const parent = new ManagedOperation('late-parent', 'trace', { clock, scheduler, deadlineMs: 20 });
+    assert.equal(parent.start(), true);
+    const child = parent.createChild('late-child');
+    assert.equal(child.deadlineAt, parent.deadlineAt);
+    now = parent.deadlineAt;
+    assert.equal(await parent.finishSuccess(undefined), false);
+    assert.equal(parent.state, 'timed_out');
+    assert.equal(child.state, 'closed');
+    tasks[0].callback();
+    assert.equal(parent.state, 'timed_out');
+
+    let cancelled = false;
+    const immediate = new ManagedOperation('immediate', 'trace', { clock: { monotonicNow: () => 0 },
+      deadlineMs: 1, scheduler: { schedule(_delay, callback) {
+        callback();
+        return { cancel() { cancelled = true; } };
+      } } });
+    assert.equal(immediate.start(), false);
+    await immediate.close();
+    assert.equal(immediate.state, 'closed');
+    await assert.rejects(immediate.result, /timeout/);
+    assert.equal(cancelled, true);
+  }],
+  ['RACE-03 parent cancellation waits for child cleanup', async () => {
+    const parent = new ManagedOperation('parent', 'trace');
+    parent.start();
+    const child = parent.createChild('child');
+    child.start();
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    let closed = false;
+    child.resources.register('network', { async close() { await wait; closed = true; } });
+    const cancellation = parent.abort();
+    await Promise.resolve();
+    assert.equal(closed, false);
+    release();
+    assert.equal(await cancellation, true);
+    assert.equal(child.state, 'closed');
+    assert.equal(parent.resources.activeCount(), 0);
+    assert.equal(child.resources.activeCount(), 0);
+    assert.equal(closed, true);
+  }],
+  ['RACE-04 parent waits for an already finishing child', async () => {
+    const parent = new ManagedOperation('parent-2', 'trace');
+    parent.start();
+    const child = parent.createChild('child-2');
+    child.start();
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    child.resources.register('stream', { async close() { await wait; } });
+    const finish = child.finishSuccess(undefined);
+    const cancellation = parent.abort();
+    release();
+    assert.equal(await finish, true);
+    assert.equal(await cancellation, true);
+    assert.equal(child.state, 'closed');
+    assert.equal(parent.resources.activeCount(), 0);
+  }],
+  ['RACE-05 event gate rejects duplicates and late callbacks', async () => {
+    const operation = new ManagedOperation('gate-op', 'gate-trace');
+    operation.start();
+    const gate = new ManagedEventGate(operation, { nowMs: () => 42 }, 2);
+    const first = gate.emit({ kind: 'progress', completed: 3 });
+    assert.equal(first.seq, 1);
+    assert.equal(first.at, 42);
+    assert.deepEqual(first.payload, { kind: 'progress', completed: 3 });
+    assert.equal(gate.accept(first), false);
+    assert.equal(gate.accept({ ...first, eventId: 'old-generation', generation: 1, seq: 2 }), false);
+    assert.equal(gate.accept({ ...first, eventId: 'nan', seq: NaN }), false);
+    assert.equal(gate.accept({ ...first, eventId: 'fraction', seq: 1.5 }), false);
+    assert.equal(gate.accept({ ...first, eventId: 'overflow', seq: Number.MAX_SAFE_INTEGER + 1 }), false);
+    assert.equal(gate.accept({ ...first, eventId: 'bad-time', seq: 2, at: Infinity }), false);
+    assert.equal(gate.accept({ ...first, eventId: 'bad-version', seq: 2, payloadVersion: 0 }), false);
+    assert.equal(gate.accept({ ...first, eventId: 'bad-payload', seq: 2, payload: { kind: '' } }), false);
+    assert.equal(gate.accept({ ...first, eventId: 'second', seq: 2 }), true);
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    operation.resources.register('network', { async close() { await wait; } });
+    const cancellation = operation.abort();
+    assert.equal(gate.emit({ kind: 'late' }), null);
+    assert.equal(gate.accept({ ...first, eventId: 'late', seq: 3 }), false);
+    release();
+    await cancellation;
+    assert.equal(gate.emit({ kind: 'after-terminal' }), null);
+  }],
+  ['RACE-12 generated event IDs skip IDs already accepted from external events', async () => {
+    const operation = new ManagedOperation('collision-op', 'trace');
+    operation.start();
+    const gate = new ManagedEventGate(operation, { nowMs: () => 42 }, 1);
+    assert.equal(gate.accept({ eventId: 'collision-op:1:2', operationId: 'collision-op', traceId: 'trace',
+      generation: 1, seq: 1, at: 42, payloadVersion: 1, payload: { kind: 'progress' } }), true);
+    const emitted = gate.emit({ kind: 'progress' });
+    assert.equal(emitted.seq, 3);
+    assert.equal(emitted.eventId, 'collision-op:1:3');
+    assert.equal(gate.emit({ kind: 'progress' }).seq, 4);
+    await operation.abort();
+  }],
+  ['HOME-CHAT-01 validates input and sends context via port', async () => {
+    let calls = 0;
+    let received;
+    const planner = { async completeMessages(messages) { calls++; received = messages; return '<think>hidden</think>  reply  '; } };
+    const useCase = new HomeComfortChatUseCase(planner);
+    const concern = { title: 'test concern', summary: 'summary', category: 'life', evidence: [] };
+    await assert.rejects(useCase.send(concern, [], [], '2026-01-01'), /请先输入想聊的内容/);
+    assert.equal(calls, 0);
+    const result = await useCase.send(concern, [{ role: 'user', content: 'hello' }], [], '2026-01-01');
+    assert.equal(result.reply, 'reply');
+    assert.equal(result.contextMessageCount, 2);
+    assert.deepEqual(received[1], { role: 'user', content: 'hello' });
+    assert.match(received[0].content, /test concern/);
+    assert.equal(calls, 1);
+  }],
+  ['HOME-CHAT-02 propagates planner failure', async () => {
+    const useCase = new HomeComfortChatUseCase({ async completeMessages() { throw new Error('planner failed'); } });
+    const concern = { title: 'test', summary: 'summary', category: 'life', evidence: [] };
+    await assert.rejects(useCase.send(concern, [{ role: 'user', content: 'hello' }], [], '2026-01-01'), /planner failed/);
+  }],
+  ['CHAT-SUMMARY-01 formats context and avoids empty requests', async () => {
+    let requests = 0;
+    let prompt = '';
+    const useCase = new ChatContextSummaryUseCase({ async summarize(_system, user) { requests++; prompt = user; return ' summary '; } });
+    assert.equal(await useCase.summarize('', []), '');
+    assert.equal(requests, 0);
+    assert.equal(await useCase.summarize(' old ', [{ role: 'user', content: 'hello\n world' }]), 'summary');
+    assert.match(prompt, /已有摘要】\nold/);
+    assert.match(prompt, /\[用户\] hello world/);
+    assert.equal(requests, 1);
+  }],
+  ['CHAT-SUMMARY-02 propagates model failures', async () => {
+    const useCase = new ChatContextSummaryUseCase({ async summarize() { throw new Error('model failure'); } });
+    await assert.rejects(useCase.summarize('old', []), /model failure/);
+  }],
+  ['PLANNER-01 diagnostic uses injectable model and propagates failure', async () => {
+    let prompt = '';
+    const useCase = new PlannerConnectionTestUseCase({ async completePrompt(value) { prompt = value; return 'ok'; } });
+    assert.equal(await useCase.test(), 'ok');
+    assert.equal(prompt, '请只回复 ok');
+    const failing = new PlannerConnectionTestUseCase({ async completePrompt() { throw new Error('offline'); } });
+    await assert.rejects(failing.test(), /offline/);
+  }],
+  ['CHAT-RUN-01 cancellation is idempotent and next run can start', async () => {
+    const state = new MainChatRunStateService();
+    assert.equal(state.begin(), true);
+    assert.equal(state.begin(), false);
+    assert.equal(state.requestCancel(), true);
+    assert.equal(state.requestCancel(), false);
+    await state.finish();
+    assert.equal(state.cancelRequested, false);
+    assert.equal(state.begin(), true);
+    await state.finish();
+  }],
+  ['MODEL-01 scripted streaming matches non-streaming result', async () => {
+    const steps = [{ content: 'hello world', toolCalls: [scriptedToolCall('call-1', 'lookup', '{}')] }];
+    const direct = new ScriptedModelPort(steps);
+    const streamed = new ScriptedModelPort(steps, { streamChunkSize: 3 });
+    let content = '';
+    const first = await direct.chatCompletion({});
+    const second = await streamed.chatCompletionStream({}, { onContentDelta(delta) { content += delta; } });
+    assert.deepEqual(second, first);
+    assert.equal(content, first.content);
+    assert.equal(second.finishReason, 'tool_calls');
+  }],
+  ['MODEL-02 scripted cancellation rejects pending requests', async () => {
+    const model = new ScriptedModelPort([], { hangOnStep: 0 });
+    const pending = model.chatCompletion({});
+    model.cancelActiveRequests();
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(model.wasCancelRequested(), true);
+  }],
+  ['HTTP-01 cancel notifies and destroys a request exactly once', async () => {
+    const request = AppRequests.createHttp();
+    let notifications = 0;
+    AppRequests.onHttpCancel(request, () => { notifications++; AppRequests.destroyHttp(request); });
+    AppRequests.cancelHttp(request);
+    AppRequests.cancelHttp(request);
+    assert.equal(notifications, 1);
+    assert.equal(request.destroyCount, 1);
+  }],
+  ['HTTP-02 failing cancellation still destroys request', async () => {
+    const request = AppRequests.createHttp();
+    AppRequests.onHttpCancel(request, () => { throw new Error('cancel callback failed'); });
+    AppRequests.cancelHttp(request);
+    assert.equal(request.destroyCount, 1);
+  }],
+  ['HTTP-03 operation cancellation isolates concurrent request groups', async () => {
+    const groups = new RequestGroupRegistry();
+    const chat = AppRequests.createHttp();
+    const home = AppRequests.createHttp();
+    let chatCancelled = 0;
+    let homeCancelled = 0;
+    AppRequests.onHttpCancel(chat, () => { chatCancelled++; });
+    AppRequests.onHttpCancel(home, () => { homeCancelled++; });
+    groups.register(chat, 'chat-run');
+    groups.register(home, 'home-run');
+    for (const request of groups.takeOperation('chat-run')) AppRequests.cancelHttp(request);
+    assert.equal(chatCancelled, 1);
+    assert.equal(homeCancelled, 0);
+    assert.deepEqual(groups.takeOperation('chat-run'), []);
+    assert.equal(groups.finishOperation('chat-run'), false);
+    groups.unregister(chat);
+    assert.equal(groups.finishOperation('chat-run'), true);
+    for (const request of groups.takeAll()) AppRequests.cancelHttp(request);
+    assert.equal(homeCancelled, 1);
+    assert.equal(groups.finishOperation('home-run'), false);
+    groups.unregister(home);
+    assert.equal(groups.finishOperation('home-run'), true);
+  }],
+  ['HTTP-04 cancelled operation rejects late request registration', async () => {
+    const groups = new RequestGroupRegistry();
+    assert.deepEqual(groups.takeOperation('cancelled'), []);
+    assert.equal(groups.register('late', 'cancelled'), false);
+    assert.equal(groups.register('other', 'active'), true);
+    assert.equal(groups.finishOperation('active'), false);
+    assert.equal(groups.finishOperation('cancelled'), true);
+    assert.equal(groups.register('new', 'cancelled'), true);
+    assert.deepEqual(groups.takeAll(), ['other', 'new']);
+  }],
+  ['HTTP-05 cancellation settles a pending non-stream request before late success', async () => {
+    const request = AppRequests.createHttp();
+    let complete;
+    request.request = () => new Promise(resolve => { complete = resolve; });
+    const pending = AppRequests.requestCancellable(request, 'https://example.invalid', {});
+    AppRequests.cancelHttp(request);
+    await assert.rejects(pending, /请求已取消/);
+    complete({ responseCode: 200, result: 'late' });
+    await Promise.resolve();
+    assert.equal(request.destroyCount, 1);
+  }],
+  ['MODEL-03 scoped cancellation leaves another request pending', async () => {
+    const model = new ScriptedModelPort([], { hangOnStep: 0 });
+    const first = model.chatCompletion({ operationId: 'first' });
+    const second = model.chatCompletion({ operationId: 'second' });
+    let secondSettled = false;
+    const observedSecond = second.catch(error => { secondSettled = true; throw error; });
+    model.cancelOperation('first');
+    await assert.rejects(first, /cancelled/);
+    await Promise.resolve();
+    assert.equal(secondSettled, false);
+    await assert.rejects(model.chatCompletion({ operationId: 'first' }), /cancelled/);
+    model.cancelOperation('second');
+    await assert.rejects(observedSecond, /cancelled/);
+  }],
+  ['CHAT-RUN-02 preparation failure releases the run lock', async () => {
+    const state = new MainChatRunStateService();
+    await assert.rejects(state.run(async () => { throw new Error('preparation failed'); }), /preparation failed/);
+    assert.equal(state.isRunning, false);
+    assert.equal(await state.run(async () => {}), true);
+    assert.equal(state.isRunning, false);
+  }],
+  ['CHAT-RUN-03 concurrent run is rejected until the active run finishes', async () => {
+    const state = new MainChatRunStateService();
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    const first = state.run(async () => { await wait; });
+    let ran = false;
+    assert.equal(await state.run(async () => { ran = true; }), false);
+    assert.equal(ran, false);
+    release();
+    assert.equal(await first, true);
+  }],
+  ['CHAT-RUN-04 late events cannot cross cancellation or a later run', async () => {
+    const state = new MainChatRunStateService();
+    assert.equal(state.begin(), true);
+    const first = state.generation;
+    assert.equal(state.acceptsEvents(first), true);
+    state.requestCancel();
+    assert.equal(state.acceptsEvents(first), false);
+    await state.finish();
+    assert.equal(state.begin(), true);
+    const second = state.generation;
+    assert.notEqual(second, first);
+    assert.equal(state.acceptsEvents(first), false);
+    assert.equal(state.acceptsEvents(second), true);
+    await state.finish();
+    assert.equal(state.acceptsEvents(second), false);
+  }],
+  ['CHAT-RUN-05 cancelled preparation cannot commit results', async () => {
+    const state = new MainChatRunStateService();
+    state.begin();
+    const generation = state.generation;
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    let committed = false;
+    const prepare = (async () => { await pending; state.requireActive(generation); committed = true; })();
+    state.requestCancel();
+    release();
+    await assert.rejects(prepare, /已取消/);
+    assert.equal(committed, false);
+    await state.finish();
+  }],
+  ['CHAT-STREAM-04 closed stream ignores late content and tool events', async () => {
+    const first = new MainChatStreamViewModel(false);
+    const second = new MainChatStreamViewModel(false);
+    first.apply('message_update', 'first');
+    first.apply('tool_end', 'ok', 'tool', '{}');
+    first.close();
+    first.apply('message_update', 'late');
+    first.apply('tool_end', 'late', 'other', '{}');
+    second.apply('message_update', 'second');
+    assert.equal(first.snapshot().content, 'first');
+    assert.equal(first.snapshot().toolTraceLines.length, 1);
+    assert.equal(second.snapshot().content, 'second');
+    assert.deepEqual(second.snapshot().toolTraceLines, []);
+  }],
+  ['AGENT-ROUTE-01 consumes only matching requests and maps domain targets', () => {
+    let pending = '行程#2';
+    const vm = new AgentRouteViewModel({ consumeIfMatches(request) {
+      if (!request || request !== pending) return false;
+      pending = ''; return true;
+    } });
+    assert.equal(vm.consume('health#1'), '');
+    assert.equal(pending, '行程#2');
+    assert.equal(vm.consume('行程#2'), 'travel');
+    assert.equal(vm.consume('行程#2'), '');
+    pending = ' HEALTH#3 ';
+    assert.equal(vm.consume(' HEALTH#3 '), 'health');
+  }],
+  ['PAGE-WINDOW-01 deduplicates updates and reapplies after invalidation', () => {
+    const calls = [];
+    const vm = new PageWindowViewModel({ apply: (background, navigation) => calls.push([background, navigation]) });
+    vm.update('#111111', '#222222');
+    vm.update('#111111', '#222222');
+    vm.invalidate();
+    vm.restore();
+    vm.update('#111111', '#222222');
+    assert.deepEqual(calls, [['#111111', '#222222'], ['#FFFFFF', '#FFFFFF'], ['#111111', '#222222']]);
+  }],
+  ['SYNC-REMINDER-02 owns display and suppression selection', () => {
+    const vm = new SyncReminderViewModel({ isReady: () => true, hasActiveBatch: () => false,
+      nowMs: () => 42, nowIso: () => 'first', shouldRemind: () => true });
+    assert.deepEqual(vm.viewSnapshot(), { visible: false, dontRemindAgain: false });
+    vm.evaluate({ collectionRequest: '', suppressed: false, refreshing: false, onboarding: false, firstOpenedAt: '' });
+    assert.deepEqual(vm.viewSnapshot(), { visible: true, dontRemindAgain: false });
+    const selected = vm.toggleSuppression();
+    assert.deepEqual(selected, { visible: true, dontRemindAgain: true });
+    selected.visible = false;
+    assert.equal(vm.viewSnapshot().visible, true);
+    assert.deepEqual(vm.dismiss(), { visible: false, dontRemindAgain: true });
+  }],
+  ['SYNC-REMINDER-01 respects blockers, records first open and shows only once', () => {
+    let batch = false, ready = true, fail = false, checks = 0;
+    const vm = new SyncReminderViewModel({ isReady: () => ready, hasActiveBatch: () => batch,
+      nowMs: () => 42, nowIso: () => 'first', shouldRemind(now, first) {
+        checks++; assert.equal(now, 42); assert.equal(first, 'first');
+        if (fail) throw new Error('read failed');
+        return true;
+      } });
+    const input = { collectionRequest: '', suppressed: false, refreshing: false, onboarding: false, firstOpenedAt: '' };
+    batch = true;
+    assert.equal(vm.evaluate(input).show, false);
+    batch = false; ready = false;
+    assert.equal(vm.evaluate(input).show, false);
+    ready = true; fail = true;
+    const failed = vm.evaluate(input);
+    assert.equal(failed.firstOpenedAt, 'first');
+    assert.equal(failed.error.message, 'read failed');
+    fail = false;
+    assert.equal(vm.evaluate({ ...input, firstOpenedAt: failed.firstOpenedAt }).show, true);
+    assert.equal(vm.evaluate(input).show, false);
+    assert.equal(checks, 2);
+  }],
+  ['SYNC-SETTING-01 publishes persisted state only after a successful write', () => {
+    const calls = [];
+    let fail = false;
+    const vm = new StartupSyncSettingViewModel({ readEnabled: dir => { calls.push(['read', dir]); return true; },
+      writeEnabled: (dir, value) => { calls.push(['write', dir, value]); if (fail) throw new Error('write failed'); },
+      publishEnabled: value => calls.push(['publish', value]) });
+    vm.refresh('/files');
+    vm.disable('/files');
+    assert.deepEqual(calls, [['read', '/files'], ['publish', true], ['write', '/files', false], ['publish', false]]);
+    fail = true;
+    assert.throws(() => vm.disable('/files'), /write failed/);
+    assert.deepEqual(calls.at(-1), ['write', '/files', false]);
+  }],
+  ['SHARE-SAVE-01 consumes only the current request and stops after disposal', () => {
+    let pending = 'new';
+    const scheduler = { schedule() { return { cancel() {} }; } };
+    const route = { readPending: () => '', open: async () => {}, consumeSaveRequest(token) {
+      if (!token || token !== pending) return false;
+      pending = '';
+      return true;
+    } };
+    const coordinator = new ShareImageNavigationCoordinator(scheduler, route);
+    assert.equal(coordinator.consumeSaveRequest('old'), false);
+    assert.equal(pending, 'new');
+    assert.equal(coordinator.consumeSaveRequest('new'), true);
+    assert.equal(coordinator.consumeSaveRequest('new'), false);
+    pending = 'later';
+    coordinator.dispose();
+    assert.equal(coordinator.consumeSaveRequest('later'), false);
+    assert.equal(pending, 'later');
+  }],
+  ['SESSION-BUSY-01 all active chat operations prevent session mutations', () => {
+    assert.equal(chatSessionMutationIsBusy(false, false, false), false);
+    assert.equal(chatSessionMutationIsBusy(true, false, false), true);
+    assert.equal(chatSessionMutationIsBusy(false, true, false), true);
+    assert.equal(chatSessionMutationIsBusy(false, false, true), true);
+  }],
+  ['CLOUD-LOG-01 debug gating, projection and storage use the injected port', () => {
+    let enabled = false;
+    const published = [], logged = [];
+    const vm = new CloudLogViewModel({ isEnabled: () => enabled, timestamp: () => '12:00',
+      publish: value => published.push(value), log: value => logged.push(value) });
+    assert.equal(vm.append('old', 'hidden', false), null);
+    assert.deepEqual(published, []);
+    assert.deepEqual(logged, []);
+    enabled = true;
+    const result = vm.append('old', 'model response {"action":"tap"}', false);
+    assert.equal(result.output, 'old\n[12:00] model response {"action":"tap"}');
+    assert.equal(result.trace, '动作：tap');
+    assert.deepEqual(published, [result.output]);
+    assert.deepEqual(logged, ['model response {"action":"tap"}']);
+    assert.equal(vm.append(result.output, 'fresh', true).output, '[12:00] fresh');
+  }],
+  ['VOICE-FALLBACK-01 cancelled timer cannot displace the next turn', async () => {
+    const tasks = [];
+    const scheduler = { schedule(delay, callback) {
+      const task = { delay, callback, cancelled: false, cancel() { this.cancelled = true; } };
+      tasks.push(task);
+      return task;
+    } };
+    const service = new VoiceFallbackTest(scheduler);
+    service.current = { turnId: 'old', status: 'transcribing', finalTranscript: '', partialTranscript: '' };
+    service.scheduleVoiceInputStopFallback('old');
+    service.current = { turnId: 'new', status: 'transcribing', finalTranscript: '', partialTranscript: '' };
+    service.scheduleVoiceInputStopFallback('new');
+    assert.equal(tasks[0].cancelled, true);
+    tasks[0].callback();
+    service.clearVoiceInputStopFallbackTimer();
+    assert.equal(tasks[1].cancelled, true);
+    tasks[1].callback();
+    assert.equal(service.finished, 0);
+  }],
+  ['CHAT-STREAM-06 reentrant newer update is not overwritten by older publication', () => {
+    const writes = [];
+    let service, reentered = false;
+    globalThis.__streamTestTimers = { schedule: () => 1, clear() {} };
+    try {
+      service = new MainChatStreamPersistenceService((_session, _message, content) => writes.push(content), () => {
+        if (!reentered) { reentered = true; service.schedule('s', 'm', 'new', []); }
+      }, { nowMs: () => 1000 }, streamTestScheduler);
+      service.schedule('s', 'm', 'old', []);
+      service.dispose();
+      assert.deepEqual(writes, ['new']);
+    } finally { delete globalThis.__streamTestTimers; }
+  }],
+  ['CHAT-STREAM-05 reset during display publication prevents stale persistence', () => {
+    const writes = [];
+    let service, reset = false;
+    globalThis.__streamTestTimers = { schedule: () => 1, clear() {} };
+    try {
+      service = new MainChatStreamPersistenceService((_session, _message, content) => writes.push(content), () => {
+        if (!reset) { reset = true; service.reset(); }
+      }, streamTestClock, streamTestScheduler);
+      service.schedule('old', 'message', 'stale', []);
+      service.dispose();
+      assert.deepEqual(writes, []);
+    } finally { delete globalThis.__streamTestTimers; }
+  }],
+  ['CHAT-STREAM-01 stale timers cannot flush or displace a new run', async () => {
+    let nextId = 0;
+    const timers = new Map();
+    globalThis.__streamTestTimers = {
+      schedule(fn, delay) { const id = ++nextId; timers.set(id, { fn, delay, cleared: false }); return id; },
+      clear(id) { const timer = timers.get(id); if (timer) timer.cleared = true; }
+    };
+    try {
+      const flushed = [];
+      const service = new MainChatStreamPersistenceService((session, message, content) => {
+        flushed.push({ session, message, content });
+      }, () => {}, streamTestClock, streamTestScheduler);
+      service.schedule('old', 'old-message', 'a', []);
+      service.schedule('old', 'old-message', 'ab', []);
+      const oldDisplay = timers.get(1).fn;
+      const oldFlush = timers.get(2).fn;
+      service.reset();
+      service.schedule('new', 'new-message', 'x', []);
+      service.schedule('new', 'new-message', 'xy', []);
+      const newDisplay = timers.get(3);
+      const newFlush = timers.get(4);
+      assert.ok(newDisplay && newFlush);
+      const before = flushed.length;
+      oldDisplay();
+      oldFlush();
+      assert.equal(flushed.length, before);
+      service.schedule('new', 'new-message', 'xyz', []);
+      assert.equal(timers.size, 4);
+      newFlush.fn();
+      assert.deepEqual(flushed.at(-1), { session: 'new', message: 'new-message', content: 'xyz' });
+      service.reset();
+    } finally {
+      delete globalThis.__streamTestTimers;
+    }
+  }],
+  ['CHAT-STREAM-07 dispose rejects reentrant updates from final persistence', () => {
+    let nextId = 0, service, displays = 0;
+    const writes = [];
+    globalThis.__streamTestTimers = { schedule() { return ++nextId; }, clear() {} };
+    try {
+      service = new MainChatStreamPersistenceService((_session, _message, content) => {
+        writes.push(content);
+        if (content === 'ab') service.schedule('s', 'm', 'late', []);
+      }, () => { displays++; }, { nowMs: () => 1000 }, streamTestScheduler);
+      service.schedule('s', 'm', 'a', []);
+      service.schedule('s', 'm', 'ab', []);
+      const before = displays;
+      service.dispose();
+      assert.deepEqual(writes, ['a', 'ab']);
+      assert.equal(displays, before);
+    } finally { delete globalThis.__streamTestTimers; }
+  }],
+  ['CHAT-STREAM-02 dispose flushes pending content and ignores late callbacks', async () => {
+    let nextId = 0;
+    const timers = new Map();
+    globalThis.__streamTestTimers = {
+      schedule(fn) { const id = ++nextId; timers.set(id, fn); return id; }, clear() {}
+    };
+    try {
+      const flushed = [];
+      const displayed = [];
+      const service = new MainChatStreamPersistenceService((session, message, content) => {
+        flushed.push(content);
+      }, snapshot => displayed.push(snapshot), streamTestClock, streamTestScheduler);
+      service.schedule('session', 'message', 'a', []);
+      service.schedule('session', 'message', 'ab', []);
+      service.dispose();
+      assert.deepEqual(flushed, ['a', 'ab']);
+      const displayCount = displayed.length;
+      for (const callback of timers.values()) callback();
+      service.schedule('session', 'message', 'late', []);
+      service.finish('session', 'message', 'late', []);
+      service.dispose();
+      assert.deepEqual(flushed, ['a', 'ab']);
+      assert.equal(displayed.length, displayCount);
+    } finally {
+      delete globalThis.__streamTestTimers;
+    }
+  }],
+  ['CHAT-STREAM-03 cleanup survives a failing final persistence callback', async () => {
+    let nextId = 0;
+    const timers = new Map();
+    globalThis.__streamTestTimers = {
+      schedule(fn) { const id = ++nextId; timers.set(id, fn); return id; }, clear() {}
+    };
+    try {
+      let writes = 0;
+      let displays = 0;
+      const service = new MainChatStreamPersistenceService(() => {
+        if (++writes === 2) throw new Error('write failed');
+      }, () => { displays++; }, streamTestClock, streamTestScheduler);
+      service.schedule('session', 'message', 'a', []);
+      service.schedule('session', 'message', 'ab', []);
+      assert.throws(() => service.dispose(), /write failed/);
+      const displayCount = displays;
+      for (const callback of timers.values()) callback();
+      service.schedule('session', 'message', 'late', []);
+      service.dispose();
+      assert.equal(writes, 2);
+      assert.equal(displays, displayCount);
+    } finally {
+      delete globalThis.__streamTestTimers;
+    }
+  }],
+  ['CHAT-CONTEXT-03 summary fallback respects cancellation', async () => {
+    let cancelled = false, warnings = 0, fail = false, calls = 0;
+    const model = { async summarize() { calls++; if (fail) throw new Error('offline'); return 'summary'; } };
+    const fallback = new ChatContextSummaryFallbackUseCase(model, () => cancelled, () => { warnings++; });
+    const messages = [createChatMessage('id', 'user', CHAT_MESSAGE_KIND_CHAT, 'hello', 1)];
+    assert.equal(await fallback.summarize('', messages), 'summary');
+    fail = true;
+    assert.match(await fallback.summarize('', messages), /hello/);
+    assert.equal(warnings, 1);
+    cancelled = true;
+    await assert.rejects(fallback.summarize('', messages), /cancelled/);
+    assert.equal(calls, 2);
+    assert.equal(warnings, 1);
+    cancelled = false;
+    let complete;
+    const waiting = new ChatContextSummaryFallbackUseCase({ summarize: () => new Promise(resolve => { complete = resolve; }) },
+      () => cancelled, () => { warnings++; });
+    const pending = waiting.summarize('', messages);
+    cancelled = true;
+    complete('late');
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(warnings, 1);
+  }],
+  ['CHAT-CONTEXT-02 invalid numeric budgets use defaults', async () => {
+    const settings = normalizeChatContextBudgetSettings({ maxContextTokens: NaN, thresholdPercent: Infinity,
+      keepRecentTurns: NaN, reservedOutputTokens: -Infinity });
+    assert.deepEqual(settings, { maxContextTokens: 256000, thresholdPercent: 85,
+      keepRecentTurns: 8, reservedOutputTokens: 32768 });
+    assert.equal(normalizeChatContextBudgetSettings({ reservedOutputTokens: 0 }).reservedOutputTokens, 0);
+    assert.equal(normalizeChatContextBudgetSettings({ maxContextTokens: 0.5 }).maxContextTokens, 1);
+  }],
+  ['CHAT-CONTEXT-01 oversized local summary preserves uncovered history', async () => {
+    const history = [];
+    for (let i = 0; i < 4; i++) {
+      history.push(createChatMessage('user-' + i, 'user', CHAT_MESSAGE_KIND_CHAT, 'u'.repeat(3000), i * 2));
+      history.push(createChatMessage('assistant-' + i, 'assistant', CHAT_MESSAGE_KIND_CHAT, 'a'.repeat(3000), i * 2 + 1));
+    }
+    const current = createChatMessage('current', 'user', CHAT_MESSAGE_KIND_CHAT, 'question', 10);
+    const summarized = [];
+    const composer = new ChatContextComposer({ settings: { maxContextTokens: 1000, thresholdPercent: 50,
+      keepRecentTurns: 3, reservedOutputTokens: 0 }, systemMessage: { role: 'system', content: 'system' },
+      async summarize(_previous, messages) { summarized.push(messages.map(message => message.id)); return 'summary'; } });
+    const result = await composer.compose({ messages: [...history, current] }, current);
+    assert.equal(summarized.length, 1);
+    assert.deepEqual(summarized[0], history.slice(0, 2).map(message => message.id));
+    assert.equal(result.summaryUntilMessageId, 'assistant-0');
+    assert.equal(result.retainedRounds, 3);
+    assert.equal(result.overBudgetAfterCompression, true);
+    assert.ok(result.messages.some(message => message.content === history[7].content));
+    assert.equal(result.currentRequestAtTail, true);
+  }],
+  ['CHAT-DOMAIN-01 message normalization preserves reasoning and attachments', async () => {
+    const message = createChatMessage('id', 'assistant', CHAT_MESSAGE_KIND_CHAT,
+      '<think>reason</think>answer', 10, [], ' image ', ['image', 'second']);
+    assert.equal(message.content, 'answer');
+    assert.equal(message.thinkingContent, 'reason');
+    assert.deepEqual(message.imagePaths, ['image', 'second']);
+  }],
+  ['MIG-AUDIT-02 existing unreadable or future records are never overwritten', async () => {
+    const legacy = JSON.parse(await fs.readFile(new URL('./fixtures/legacy-agent-audit.json', import.meta.url), 'utf8'));
+    const record = normalizeAgentAuditRecord(legacy, 'health', 'legacy-run');
+    let existing = null, writes = 0;
+    const writer = new SandboxAuditWriter({ readTextForUpdate: () => existing === null ? '{invalid' : JSON.stringify(existing), resolve: path => path,
+      storageRef: () => ({ async writeAtomic() { writes++; } }) });
+    assert.equal(await writer.writeFinish({ ...record, schemaVersion: 2 }), false);
+    assert.equal(await writer.writeFinish(record), false);
+    existing = { ...legacy, schemaVersion: 2 };
+    assert.equal(await writer.writeFinish(record), false);
+    existing = { ...legacy, agentId: 'travel' };
+    assert.equal(await writer.writeFinish(record), false);
+    assert.equal(writes, 0);
+    const unreadable = new SandboxAuditWriter({ readTextForUpdate() { throw new Error('permission denied'); },
+      resolve: path => path, storageRef: () => ({ async writeAtomic() { writes++; } }) });
+    assert.equal(await unreadable.writeFinish(record), false);
+    assert.equal(writes, 0);
+    existing = legacy;
+    assert.equal(await writer.writeFinish(record), true);
+    assert.equal(writes, 1);
+  }],
+  ['MIG-AUDIT-01 legacy audit is normalized and writes a versioned safe record', async () => {
+    const legacy = JSON.parse(await fs.readFile(new URL('./fixtures/legacy-agent-audit.json', import.meta.url), 'utf8'));
+    const migrated = normalizeAgentAuditRecord(legacy, 'health', 'legacy-run');
+    assert.equal(migrated.schemaVersion, 1);
+    assert.equal(migrated.toolCalls[0].toolName, 'lookup');
+    assert.equal(migrated.toolCalls[0].argumentsText, '');
+    assert.deepEqual(migrated.registeredTools, []);
+    assert.equal(Object.hasOwn(migrated, 'unknownLegacyField'), false);
+    assert.equal(normalizeAgentAuditRecord({ ...legacy, schemaVersion: 2 }, 'health', 'legacy-run'), null);
+    assert.equal(normalizeAgentAuditRecord(legacy, 'travel', 'legacy-run'), null);
+    let written;
+    const writer = new SandboxAuditWriter({ readTextForUpdate() { return null; }, resolve: path => path,
+      storageRef: () => ({ async writeAtomic(_path, text) { written = JSON.parse(text); } }) });
+    assert.equal(await writer.writeFinish(migrated), true);
+    assert.equal(written.schemaVersion, 1);
+    assert.deepEqual(normalizeAgentAuditRecord(written, 'health', 'legacy-run'), migrated);
+  }],
+  ['MIG-CONFIG-01 legacy settings preserve MCP and avoid cross-provider credentials', async () => {
+    const legacy = JSON.parse(await fs.readFile(new URL('./fixtures/legacy-cloud-config.json', import.meta.url), 'utf8'));
+    const defaults = { plannerBaseUrl: 'https://default.example/v1', deciderBaseUrl: 'https://default.example/v1',
+      plannerModel: 'default', deciderModel: 'default', plannerApiKey: 'builtin', deciderApiKey: 'builtin', apiKey: 'builtin',
+      mcpBaseUrl: '', mcpApiKey: '' };
+    const resolved = testResolveCloudSettings(legacy, defaults);
+    assert.equal(resolved.plannerApiKey, 'legacy-user-key');
+    assert.equal(resolved.mcpBaseUrl, 'https://mcp.example');
+    assert.equal(resolved.mcpApiKey, 'mcp-user-key');
+    assert.equal(Object.hasOwn(resolved, 'unknownLegacyField'), false);
+    const updated = testUpdateUnifiedCloudSetting(resolved, 'model', 'new-model');
+    assert.equal(updated.mcpBaseUrl, resolved.mcpBaseUrl);
+    assert.equal(updated.mcpApiKey, resolved.mcpApiKey);
+    const unsafe = testResolveCloudSettings({ ...legacy, plannerApiKey: 'builtin', apiKey: 'builtin' }, defaults);
+    assert.equal(unsafe.plannerApiKey, '');
+    const cleared = testResolveCloudSettings({ ...legacy, plannerApiKey: '' }, defaults);
+    assert.equal(cleared.plannerApiKey, '');
+  }],
+  ['MODEL-CONFIG-02 shared readiness and sync projection respect legacy and explicit keys', async () => {
+    globalThis.__cloudConfigAdapterValue = { plannerBaseUrl: ' planner ', plannerModel: 'model',
+      deciderBaseUrl: ' decider ', apiKey: ' shared ' };
+    const config = new TestCloudConfigAdapter();
+    assert.deepEqual(config.syncModel(), { baseUrl: ' planner ', apiKey: 'shared', model: 'model', enabled: true });
+    assert.equal(config.plannerReady(), true);
+    assert.equal(config.chatReady(), true);
+    globalThis.__cloudConfigAdapterValue.deciderApiKey = '';
+    assert.equal(config.plannerReady(), true);
+    assert.equal(config.chatReady(), false);
+    globalThis.__cloudConfigAdapterValue.plannerBaseUrl = ' ';
+    assert.equal(config.syncModel().enabled, false);
+  }],
+  ['MODEL-CONFIG-01 retains legacy shared key fallback', async () => {
+    const config = { apiKey: ' shared ' };
+    assert.equal(cloudPlannerApiKey(config), 'shared');
+    assert.equal(cloudDeciderApiKey(config), 'shared');
+    assert.equal(cloudPlannerApiKey({ ...config, plannerApiKey: ' planner ' }), 'planner');
+    assert.equal(cloudDeciderApiKey({ ...config, deciderApiKey: '' }), '');
+  }],
+  ['CHAT-RUN-06 operation control owns cancel and cleanup', async () => {
+    const events = [];
+    const control = {
+      createOperationId(generation) { return `run-${generation}`; },
+      cancelOperation(id) { events.push(`cancel:${id}`); },
+      finishOperation(id) { events.push(`finish:${id}`); },
+      revokeAll() { events.push('revoke'); }
+    };
+    const state = new MainChatRunStateService(control);
+    await assert.rejects(state.run(async () => {
+      assert.equal(state.operationId, 'run-1');
+      assert.equal(state.requestCancel(), true);
+      assert.equal(state.requestCancel(), false);
+      throw new Error('failure');
+    }), /failure/);
+    assert.equal(state.operationId, '');
+    assert.equal(state.isRunning, false);
+    state.revokeAll();
+    assert.deepEqual(events, ['cancel:run-1', 'finish:run-1', 'revoke']);
+  }],
+  ['SYNC-VM-01 forwards retries through an injected command port', async () => {
+    const calls = [];
+    const viewModel = new MainDataSyncViewModel({ async retry(kind, handlers) { calls.push(kind); await handlers.mail(); } });
+    await viewModel.retry('mail', { async mail() { calls.push('mail'); }, async calendar() {}, async startup() {}, async refresh() {} });
+    assert.deepEqual(calls, ['mail', 'mail']);
+    await assert.rejects(new MainDataSyncViewModel().retry('mail', {}), /not configured/);
+  }],
+  ['SYNC-VM-05 retry uses the last accepted operation kind', async () => {
+    const kinds = [];
+    const commands = { async retry(kind) { kinds.push(kind); } };
+    const lifecycle = { begin() { return 1; }, end() { return true; }, currentOperationId() { return 'op'; },
+      isActive() { return true; } };
+    const vm = new MainDataSyncViewModel(commands, lifecycle);
+    vm.begin('calendar', '', '', {});
+    await vm.retryLast({});
+    assert.deepEqual(kinds, ['calendar']);
+  }],
+  ['SYNC-MANUAL-OUTCOME-01 projects login, empty, partial and completed results', async () => {
+    const policy = new DataSyncManualOutcomePolicy();
+    const base = { status: 'login_required', sourceError: '', calendarEnabled: true, mailEnabled: false, summary: null };
+    assert.deepEqual([policy.project(base).stage, policy.project(base).success, policy.project(base).percent], ['等待登录', false, -1]);
+    const empty = policy.project({ ...base, status: 'no_data', mailEnabled: true });
+    assert.equal(empty.toast, '近三天邮件已更新，暂无其他待同步数据');
+    assert.equal(empty.toastMs, 2000);
+    const summary = { message: 'done', skipped: false, failedEventCount: 2 };
+    const completed = policy.project({ ...base, status: 'refreshed', summary });
+    assert.equal(completed.toast, '同步完成，本次跳过 2 条失败事件');
+    assert.equal(completed.toastMs, 3000);
+    const partial = policy.project({ ...base, status: 'refreshed', sourceError: 'mail failed', summary });
+    assert.equal(partial.message, '其他记忆已同步；mail failed');
+    assert.equal(partial.failed, true);
+    assert.equal(partial.success, false);
+    assert.throws(() => policy.project({ ...base, status: 'refreshed' }), /同步结果缺失/);
+    const lifecycle = { begin: () => 1, end: () => true, isActive: () => true, currentOperationId: () => 'id' };
+    const vm = new MainDataSyncViewModel(null, lifecycle, null, null, null, policy);
+    vm.begin('manual', '', '', {});
+    assert.equal(vm.projectManualOutcome(1, base).stage, '等待登录');
+    vm.invalidateCurrent();
+    assert.equal(vm.projectManualOutcome(1, base), null);
+  }],
+  ['SYNC-VM-09 startup outcomes preserve partial progress and reject stale results', () => {
+    const lifecycle = { begin: () => 1, end: () => true, currentOperationId: () => 'op', isActive: () => true };
+    const vm = new MainDataSyncViewModel(null, lifecycle);
+    vm.begin('startup', '', '', {}); vm.resetProgress('working', '');
+    vm.updateOperationProgress(1, { percent: 35 });
+    let snapshot = vm.commitStartupOutcome(1, { failed: true, stage: 'partial', message: 'mail', percent: 100 });
+    assert.equal(snapshot.failed, true); assert.equal(snapshot.progress.percent, 35);
+    snapshot = vm.commitStartupOutcome(1, { failed: false, stage: 'done', message: '', percent: 100 });
+    assert.equal(snapshot.failed, false); assert.equal(snapshot.progress.percent, 100);
+    snapshot = vm.recordStartupFailure(1, 'offline');
+    assert.equal(snapshot.failed, true); assert.equal(snapshot.progress.message, 'offline');
+    vm.invalidateCurrent();
+    assert.equal(vm.commitStartupOutcome(1, { failed: false, stage: 'late', message: '', percent: 100 }), null);
+    assert.equal(vm.recordStartupFailure(1, 'late'), null);
+    assert.equal(vm.viewSnapshot().progress.message, 'offline');
+  }],
+  ['SYNC-VM-08 manual outcomes commit atomically only for the active operation', () => {
+    const lifecycle = { begin: () => 1, end: () => true, currentOperationId: () => 'op', isActive: () => true };
+    const vm = new MainDataSyncViewModel(null, lifecycle);
+    vm.begin('manual', '', '', {});
+    vm.resetProgress('working', 'start');
+    const outcome = { stage: 'partial', message: 'mail failed', failed: true, percent: 75 };
+    let snapshot = vm.commitManualOutcome(1, outcome);
+    assert.equal(snapshot.failed, true); assert.equal(snapshot.progress.stage, 'partial');
+    assert.equal(snapshot.progress.percent, 75);
+    snapshot = vm.commitManualOutcome(1, { ...outcome, failed: false, percent: -1 });
+    assert.equal(snapshot.failed, false); assert.equal(snapshot.progress.percent, 75);
+    snapshot = vm.recordManualFailure(1, 'offline');
+    assert.equal(snapshot.failed, true); assert.equal(snapshot.progress.message, 'offline');
+    vm.invalidateCurrent();
+    assert.equal(vm.commitManualOutcome(1, outcome), null);
+    assert.equal(vm.recordManualFailure(1, 'late'), null);
+    assert.equal(vm.viewSnapshot().progress.message, 'offline');
+  }],
+  ['SYNC-VM-06 outcome projection is scoped to the active operation', async () => {
+    let active = true;
+    const lifecycle = { begin() { return 1; }, end() { active = false; return true; },
+      currentOperationId() { return 'op'; }, isActive(epoch) { return active && epoch === 1; } };
+    const source = { sourceError(calendar, mail) { return `${calendar}:${mail}`; } };
+    const startup = { project(result) { return { failed: result.failed.length > 0, stage: 'done', message: '', percent: 100 }; } };
+    const vm = new MainDataSyncViewModel(null, lifecycle, null, source, startup);
+    vm.begin('startup', '', '', {});
+    assert.equal(vm.sourceError('calendar', 'mail'), 'calendar:mail');
+    assert.equal(vm.projectStartupOutcome(1, { updated: [], failed: ['mail'] }, false, true).failed, true);
+    vm.end(1, {});
+    assert.equal(vm.projectStartupOutcome(1, { updated: [], failed: [] }, false, true), null);
+  }],
+  ['SYNC-PAGE-01 invalidated completion unlocks without publishing after foreground return', async () => {
+    const viewModel = new MainDataSyncViewModel(null, new DataSyncLifecycleService());
+    const page = new PageSyncTest(viewModel);
+    const first = page.beginMemoryOperation('mail', 'mail');
+    assert.equal(page.dataSyncState.running, true);
+    page.pageLifecycleState.visible = false;
+    viewModel.invalidateCurrent();
+    page.pageLifecycleState.visible = true;
+    assert.equal(page.endMemoryOperation(first), false);
+    assert.equal(page.dataSyncState.running, false);
+    assert.equal(page.refreshes, 0);
+    assert.equal(await viewModel.settlePrevious(), true);
+    const second = page.beginMemoryOperation('calendar', 'calendar');
+    assert.notEqual(second, first);
+    assert.equal(page.endMemoryOperation(first), false);
+    assert.equal(page.dataSyncState.running, true);
+    assert.equal(page.endMemoryOperation(second), true);
+    assert.equal(page.dataSyncState.running, false);
+    assert.equal(page.refreshes, 1);
+  }],
+  ['SYNC-READINESS-HIDDEN-01 hidden page does not start or publish readiness', async () => {
+    let reads = 0, visible = false;
+    const vm = new MainDataSyncViewModel(null, null, null, null, null, null,
+      { async readiness() { reads++; return [true, true]; } });
+    assert.equal(await vm.refreshReadiness('/files', () => visible), null);
+    assert.equal(await vm.refreshReadiness('', () => visible), null);
+    assert.equal(reads, 0);
+    visible = true;
+    const snapshot = await vm.refreshReadiness('/files', () => visible);
+    assert.deepEqual([snapshot.calendar, snapshot.mail], [true, true]);
+    assert.equal(reads, 1);
+  }],
+  ['SYNC-QUICK-REENTRANT-01 cancellation during pending notification prevents readiness', async () => {
+    let reads = 0, runs = 0;
+    const pending = [];
+    const vm = new MainDataSyncViewModel(null, null, null, null, null, null,
+      { async readiness() { reads++; return [true, true]; } });
+    await vm.runQuickSync('calendar', '/files', {
+      isVisible: () => true,
+      onPending(value) { pending.push(value); if (value) vm.invalidateReadiness(); },
+      onReadiness() {}, onUnavailable() {}, async run() { runs++; }
+    });
+    assert.equal(reads, 0);
+    assert.equal(runs, 0);
+    assert.deepEqual(pending, ['calendar', '']);
+    assert.equal(vm.viewSnapshot().sourcePending, '');
+  }],
+  ['ACCOUNT-CLEANUP-01 logout continues revocation after a failing cancellation', async () => {
+    const calls = [];
+    globalThis.__accountAllowed = false;
+    const watcher = new AccountWatcherTest({ invalidateReadiness() { calls.push('readiness'); },
+      invalidateCurrent() { calls.push('sync'); throw new Error('sync failed'); } });
+    let avatarInvalidations = 0;
+    watcher.mainAvatar = { invalidate() { avatarInvalidations++; } };
+    watcher.mainSourceSyncService = { cancelMail() { calls.push('mail'); } };
+    watcher.mainDataManagerService = { cancelSync() { calls.push('data'); } };
+    watcher.mainAvatarService = null;
+    watcher.cancelProfileShareAnalysis = () => calls.push('share');
+    watcher.invalidateHomeAi = () => calls.push('home');
+    watcher.cancelCurrentCloudChat = () => calls.push('chat');
+    watcher.mainChatRunState = { revokeAll() { calls.push('revoke'); } };
+    watcher.mainVoiceService = { release() { calls.push('voice'); } };
+    try {
+      watcher.onAiAccountSessionChanged();
+      assert.deepEqual(calls, ['readiness', 'sync', 'mail', 'data', 'share', 'home', 'chat', 'revoke', 'voice']);
+      assert.equal(avatarInvalidations, 1);
+    } finally { globalThis.__accountAllowed = true; }
+  }],
+  ['SYNC-QUICK-02 account change invalidates a pending source command', async () => {
+    let release, runs = 0;
+    const vm = new MainDataSyncViewModel(null, null, null, null, null, null,
+      { readiness: () => new Promise(resolve => { release = resolve; }) });
+    const watcher = new AccountWatcherTest(vm);
+    const pending = vm.runQuickSync('mail', '/files', { isVisible: () => true, onPending() {}, onReadiness() {},
+      onUnavailable() {}, async run() { runs++; } });
+    watcher.onAiAccountSessionChanged();
+    release([true, true]);
+    await pending;
+    assert.equal(watcher.starts, 1);
+    assert.equal(watcher.pageLifecycle.accountGeneration, 1);
+    assert.equal(runs, 0);
+  }],
+  ['SYNC-QUICK-01 serializes source commands and suppresses stale readiness errors', async () => {
+    let release, rejectReadiness, visible = true, runs = 0;
+    const pending = [], unavailable = [], snapshots = [];
+    const port = { readiness: () => new Promise((resolve, reject) => { release = resolve; rejectReadiness = reject; }) };
+    const vm = new MainDataSyncViewModel(null, null, null, null, null, null, port);
+    const bindings = { isVisible: () => visible, onPending: value => pending.push(value),
+      onReadiness: snapshot => snapshots.push(snapshot), onUnavailable: source => unavailable.push(source),
+      async run() { runs++; } };
+    const first = vm.runQuickSync('mail', '/files', bindings);
+    await vm.runQuickSync('calendar', '/files', bindings);
+    release([true, false]);
+    await first;
+    assert.deepEqual(pending, ['mail', '']);
+    assert.deepEqual(unavailable, ['mail']);
+    assert.equal(runs, 0);
+    const stale = vm.runQuickSync('calendar', '/files', bindings);
+    visible = false; vm.invalidateReadiness(); visible = true;
+    rejectReadiness(new Error('late error'));
+    await stale;
+    assert.equal(runs, 0);
+    const success = vm.runQuickSync('calendar', '/files', bindings);
+    release([true, true]);
+    await success;
+    assert.equal(runs, 1);
+    assert.equal(snapshots.length, 2);
+    assert.deepEqual(pending, ['mail', '', 'calendar', '', 'calendar', '']);
+  }],
+  ['SYNC-READINESS-01 view model isolates concurrent and invalidated source checks', async () => {
+    const pending = [];
+    const port = { readiness(_dir, canContinue) { return new Promise(resolve => pending.push({ resolve, canContinue })); } };
+    const vm = new MainDataSyncViewModel(null, null, null, null, null, null, port);
+    let visible = true;
+    const old = vm.refreshReadiness('/files', () => visible);
+    const current = vm.refreshReadiness('/files', () => visible);
+    assert.equal(pending[0].canContinue(), false);
+    pending[1].resolve([true, false]);
+    const snapshot = await current;
+    assert.deepEqual([snapshot.calendar, snapshot.mail], [true, false]);
+    pending[0].resolve([false, true]);
+    assert.equal(await old, null);
+    assert.equal(vm.isReadinessCurrent(snapshot.generation), true);
+    const hidden = vm.refreshReadiness('/files', () => visible);
+    visible = false; vm.invalidateReadiness(); visible = true;
+    pending[2].resolve([true, true]);
+    assert.equal(await hidden, null);
+    const empty = await vm.refreshReadiness('', () => true);
+    assert.deepEqual([empty.calendar, empty.mail], [false, false]);
+    vm.dispose();
+    assert.equal(vm.isReadinessCurrent(empty.generation), false);
+    assert.equal(await vm.refreshReadiness('/files', () => true), null);
+  }],
+  ['SYNC-OPERATION-02 page operation cancellation reaches mail and waits for cleanup', async () => {
+    let finish, mailToken, settled = false;
+    globalThis.__sourceSyncTest = { marks: [], attempts: [], failures: [], refresh: (...args) => {
+      mailToken = args[5]; return new Promise(resolve => { finish = resolve; });
+    } };
+    const mailOperation = new ManagedOperation('mail-child', 'trace');
+    const sources = new MainSourceSyncService(() => ({}), () => mailOperation);
+    const useCase = new SingleSourceSyncUseCase(sources, {});
+    const lifecycle = new DataSyncLifecycleService(id => new ManagedOperation(id, id));
+    const vm = new MainDataSyncViewModel(null, lifecycle);
+    const callbacks = { clearActivities() {}, stopProgressTimer() {}, startProgressTimer() {}, refreshActivities() {},
+      setStartupRunning() {}, resetProgress() {}, setRunning() {} };
+    const epoch = vm.begin('mail', '', '', callbacks);
+    const work = useCase.mail({ filesDir: '/files', config: () => ({}), cancellation: vm.cancellation(epoch),
+      parentResources: vm.resources(epoch),
+      canContinue: () => vm.acceptsProgress(epoch), onProgress() {} });
+    const rejected = assert.rejects(work, /取消/).then(() => { settled = true; });
+    vm.invalidateCurrent();
+    assert.equal(mailToken.cancelled, true);
+    await Promise.resolve();
+    assert.equal(settled, false);
+    assert.equal(vm.begin('calendar', '', '', callbacks), null);
+    finish();
+    await rejected;
+    assert.equal(vm.end(epoch, callbacks), true);
+    assert.deepEqual(globalThis.__sourceSyncTest.marks, []);
+    assert.deepEqual(globalThis.__sourceSyncTest.failures, []);
+    assert.equal(await vm.settlePrevious(), true);
+    assert.notEqual(vm.begin('calendar', '', '', callbacks), null);
+    vm.end(vm.epoch, callbacks);
+  }],
+  ['SYNC-OPERATION-03 parent tracks leaked mail resource until recovery', async () => {
+    let reject, recovered, parent;
+    globalThis.__sourceSyncTest = { marks: [], attempts: [], failures: [], refresh: (...args) => {
+      recovered = args[6]; return new Promise((_, fail) => { reject = fail; });
+    } };
+    const child = new ManagedOperation('mail-child-leak', 'trace');
+    const sources = new MainSourceSyncService(() => ({}), () => child);
+    const useCase = new SingleSourceSyncUseCase(sources, {});
+    const lifecycle = new DataSyncLifecycleService(id => { parent = new ManagedOperation(id, id); return parent; });
+    const vm = new MainDataSyncViewModel(null, lifecycle);
+    const callbacks = { clearActivities() {}, stopProgressTimer() {}, startProgressTimer() {}, refreshActivities() {},
+      setStartupRunning() {}, resetProgress() {}, setRunning() {} };
+    const epoch = vm.begin('mail', '', '', callbacks);
+    const work = useCase.mail({ filesDir: '/files', config: () => ({}), cancellation: vm.cancellation(epoch),
+      parentResources: vm.resources(epoch), canContinue: () => vm.acceptsProgress(epoch), onProgress() {} });
+    const rejected = assert.rejects(work, /取消/);
+    vm.invalidateCurrent();
+    reject(new Error('mail_socket_close_failed'));
+    await rejected;
+    assert.equal(vm.end(epoch, callbacks), true);
+    await parent.whenTerminal();
+    assert.equal(parent.resources.activeCount(), 1);
+    assert.equal(await vm.settlePrevious(), false);
+    assert.equal(vm.begin('calendar', '', '', callbacks), null);
+    recovered();
+    assert.equal(child.resources.activeCount(), 0);
+    assert.equal(parent.resources.activeCount(), 0);
+    assert.equal(await vm.settlePrevious(), true);
+    const next = vm.begin('calendar', '', '', callbacks);
+    assert.notEqual(next, null);
+    vm.end(next, callbacks);
+  }],
+  ['SYNC-OPERATION-05 settling a cancelled active operation waits for work to end', async () => {
+    const lifecycle = new DataSyncLifecycleService();
+    const callbacks = { clearActivities() {}, stopProgressTimer() {}, startProgressTimer() {}, refreshActivities() {},
+      setStartupRunning() {}, resetProgress() {}, setRunning() {} };
+    const epoch = lifecycle.begin('manual', '', '', callbacks);
+    lifecycle.cancelCurrent();
+    let settled = false;
+    const pending = lifecycle.settlePrevious().then(result => { settled = true; return result; });
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(settled, false);
+    assert.equal(lifecycle.end(epoch, callbacks), true);
+    assert.equal(await pending, true);
+  }],
+  ['SYNC-OPERATION-04 cancelled handle immediately rejects progress while work drains', async () => {
+    let operation;
+    const lifecycle = new DataSyncLifecycleService(id => { operation = new ManagedOperation(id, id); return operation; });
+    const vm = new MainDataSyncViewModel(null, lifecycle);
+    const callbacks = { clearActivities() {}, stopProgressTimer() {}, startProgressTimer() {}, refreshActivities() {},
+      setStartupRunning() {}, resetProgress() {}, setRunning() {} };
+    const epoch = vm.begin('manual', 'sync', 'sync', callbacks);
+    assert.equal(vm.acceptsProgress(epoch), true);
+    const aborted = operation.abort('timeout');
+    assert.equal(vm.acceptsProgress(epoch), false);
+    assert.equal(lifecycle.begin('manual', 'sync', 'sync', callbacks), null);
+    assert.equal(vm.end(epoch, callbacks), true);
+    await aborted;
+    assert.equal(operation.state, 'timed_out');
+    assert.equal(await lifecycle.settlePrevious(), true);
+  }],
+  ['SYNC-OPERATION-01 invalidation cancels only the current managed token', async () => {
+    const operations = [];
+    const lifecycle = new DataSyncLifecycleService(id => { const op = new ManagedOperation(id, id); operations.push(op); return op; });
+    const vm = new MainDataSyncViewModel(null, lifecycle);
+    const callbacks = { clearActivities() {}, stopProgressTimer() {}, startProgressTimer() {}, refreshActivities() {},
+      setStartupRunning() {}, resetProgress() {}, setRunning() {} };
+    const first = vm.begin('mail', '', '', callbacks);
+    const token = vm.cancellation(first);
+    let notifications = 0;
+    token.subscribe(() => { notifications++; });
+    vm.invalidateCurrent();
+    assert.equal(token.cancelled, true);
+    assert.equal(notifications, 1);
+    let terminal = false;
+    operations[0].whenTerminal().then(() => { terminal = true; });
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(terminal, false);
+    assert.equal(vm.begin('calendar', '', '', callbacks), null);
+    assert.equal(vm.end(first, callbacks), true);
+    await operations[0].whenTerminal();
+    assert.equal(terminal, true);
+    assert.equal(operations[0].state, 'cancelled');
+    const second = vm.begin('calendar', '', '', callbacks);
+    const nextToken = vm.cancellation(second);
+    assert.notEqual(nextToken, token);
+    assert.equal(vm.end(first, callbacks), false);
+    assert.equal(nextToken.cancelled, false);
+    assert.equal(vm.end(second, callbacks), true);
+    await operations[1].whenTerminal();
+    assert.equal(operations[1].state, 'succeeded');
+    assert.equal(operations[1].resources.activeCount(), 0);
+    const failed = vm.begin('manual', '', '', callbacks);
+    assert.equal(vm.end(failed, callbacks, new Error('sync_failed')), true);
+    await operations[2].whenTerminal();
+    assert.equal(operations[2].state, 'failed');
+    await assert.rejects(operations[2].result, /sync_failed/);
+  }],
+  ['SYNC-VM-07 invalidation during begin cannot revive the new operation', async () => {
+    const lifecycle = new DataSyncLifecycleService();
+    const vm = new MainDataSyncViewModel(null, lifecycle);
+    const callbacks = { clearActivities() {}, stopProgressTimer() {}, startProgressTimer() {}, refreshActivities() {},
+      setStartupRunning() {}, resetProgress() {}, setRunning(running) { if (running) vm.invalidateCurrent(); } };
+    const epoch = vm.begin('manual', 'sync', '', callbacks);
+    assert.equal(epoch, 1);
+    assert.equal(vm.acceptsProgress(epoch), false);
+    assert.equal(vm.end(epoch, callbacks), true);
+    callbacks.setRunning = () => {};
+    assert.equal(await vm.settlePrevious(), true);
+    const next = vm.begin('manual', 'sync', '', callbacks);
+    assert.equal(vm.acceptsProgress(next), true);
+    assert.equal(vm.end(next, callbacks), true);
+  }],
+  ['SYNC-VM-02 lifecycle port controls epoch and busy state', async () => {
+    let busy = false;
+    let epoch = 0;
+    const lifecycle = {
+      begin() { if (busy) return null; busy = true; return ++epoch; },
+      end(value) { if (!busy || value !== epoch) return false; busy = false; return true; },
+      currentOperationId() { return busy ? `op-${epoch}` : ''; },
+      isActive(value) { return busy && value === epoch; }
+    };
+    const viewModel = new MainDataSyncViewModel(null, lifecycle);
+    assert.equal(viewModel.begin('manual', 'title', '', {}), 1);
+    assert.equal(viewModel.kind, 'manual');
+    assert.equal(viewModel.epoch, 1);
+    assert.equal(viewModel.operationId(), 'op-1');
+    assert.equal(viewModel.acceptsProgress(1), true);
+    assert.equal(viewModel.begin('mail', 'title', '', {}), null);
+    assert.equal(viewModel.kind, 'manual');
+    assert.equal(viewModel.epoch, 1);
+    viewModel.invalidateCurrent();
+    assert.equal(viewModel.acceptsProgress(1), false);
+    assert.equal(viewModel.begin('mail', 'title', '', {}), null);
+    viewModel.end(1, {});
+    assert.equal(viewModel.acceptsProgress(1), false);
+    assert.equal(viewModel.begin('mail', 'title', '', {}), 2);
+    assert.equal(viewModel.kind, 'mail');
+    assert.equal(viewModel.epoch, 2);
+    assert.equal(viewModel.end(1, {}), false);
+    assert.equal(viewModel.operationId(), 'op-2');
+    assert.equal(viewModel.acceptsProgress(1), false);
+    assert.equal(viewModel.acceptsProgress(2), true);
+    viewModel.dispose();
+    assert.equal(viewModel.acceptsProgress(2), false);
+    assert.equal(viewModel.begin('mail', 'title', '', {}), null);
+    assert.equal(viewModel.end(2, {}), true);
+  }],
+  ['SYNC-VM-03 progress projection rejects stale operations', async () => {
+    let active = true;
+    let calls = 0;
+    const lifecycle = { begin() { return 3; }, end() { active = false; return true; },
+      currentOperationId() { return active ? 'op-3' : ''; }, isActive(epoch) { return active && epoch === 3; } };
+    const projector = { project(progress, start, span, operationId) {
+      calls++; return { ...progress, operationId, percent: start + progress.percent * span / 100 };
+    } };
+    const viewModel = new MainDataSyncViewModel(null, lifecycle, projector);
+    viewModel.begin('manual', '', '', {});
+    const progress = { stage: 'sync', message: '', percent: 50, current: 1, total: 2 };
+    assert.equal(viewModel.projectProgress(2, progress), null);
+    assert.equal(viewModel.projectProgress(3, progress, 25, 50).percent, 50);
+    viewModel.end(3, {});
+    assert.equal(viewModel.projectProgress(3, progress), null);
+    assert.equal(calls, 1);
+  }],
+  ['SYNC-VM-04 startup progress is monotonic within a source', async () => {
+    const lifecycle = { begin() { return 1; }, end() { return true; }, currentOperationId() { return 'op'; },
+      isActive(epoch) { return epoch === 1; } };
+    const projector = { project(progress, start, span, operationId) {
+      return { ...progress, operationId, percent: start + progress.percent * span / 100 };
+    } };
+    const vm = new MainDataSyncViewModel(null, lifecycle, projector);
+    vm.begin('startup', '', '', {});
+    assert.equal(vm.updateStartupProgress(1, { completed: 1, total: 2, finished: false }, '邮件').percent, 50);
+    const progress = { stage: '', message: '', percent: 80, current: 0, total: 0 };
+    assert.equal(vm.updateStartupWork(1, progress, 0, 100).overallPercent, 90);
+    assert.equal(vm.updateStartupProgress(1, { completed: 1, total: 2, finished: false }, '邮件').percent, 90);
+    assert.equal(vm.updateStartupWork(1, { ...progress, percent: 20 }, 0, 100).overallPercent, 90);
+    assert.equal(vm.updateStartupProgress(1, { completed: 0, total: 2, finished: false }, '邮件'), null);
+    vm.updateStartupProgress(1, { completed: 2, total: 2, finished: true }, '邮件');
+    assert.equal(vm.updateStartupWork(1, { ...progress, percent: 0 }, 0, 100).overallPercent, 100);
+    assert.equal(vm.updateStartupWork(2, progress, 0, 100), null);
+  }],
+  ['SYNC-LIFECYCLE-01 start failure cleans up and unlocks', async () => {
+    const service = new DataSyncLifecycleService();
+    const events = [];
+    const callbacks = {
+      clearActivities() {}, stopProgressTimer() { events.push('stop'); }, startProgressTimer() { throw new Error('start failed'); },
+      refreshActivities() {}, setRunning(value) { events.push(`running:${value}`); },
+      setStartupRunning(value) { events.push(`startup:${value}`); }, resetProgress() {}
+    };
+    assert.throws(() => service.begin('manual', '', '', callbacks), /start failed/);
+    assert.deepEqual(events.slice(-3), ['stop', 'startup:false', 'running:false']);
+    callbacks.startProgressTimer = () => {};
+    assert.equal(await service.settlePrevious(), true);
+    const next = service.begin('manual', '', '', callbacks);
+    assert.notEqual(next, null);
+    service.end(next, callbacks);
+  }],
+  ['SYNC-LIFECYCLE-02 cleanup errors do not block other cleanup or unlock', async () => {
+    const operations = [];
+    const service = new DataSyncLifecycleService(id => { const op = new ManagedOperation(id, id); operations.push(op); return op; });
+    const events = [];
+    const callbacks = {
+      clearActivities() {}, stopProgressTimer() { events.push('stop'); }, startProgressTimer() {},
+      refreshActivities() { throw new Error('refresh failed'); }, setRunning(value) { events.push(`running:${value}`); },
+      setStartupRunning(value) { events.push(`startup:${value}`); }, resetProgress() {}
+    };
+    const first = service.begin('manual', '', '', callbacks);
+    assert.throws(() => service.end(first, callbacks), /refresh failed/);
+    await operations[0].whenTerminal();
+    assert.equal(operations[0].state, 'failed');
+    await assert.rejects(operations[0].result, /refresh failed/);
+    assert.deepEqual(events.slice(-3), ['stop', 'startup:false', 'running:false']);
+    const second = service.begin('mail', '', '', callbacks);
+    assert.notEqual(second, null);
+    assert.equal(service.end(first, callbacks), false);
+    callbacks.refreshActivities = () => {};
+    service.end(second, callbacks);
+  }],
+  ['HOME-TIMER-01 start stop and late callbacks are isolated', async () => {
+    const scheduled = [];
+    const scheduler = { every(delay, callback) {
+      const timer = { delay, callback, cancelled: false, cancel() { this.cancelled = true; } };
+      scheduled.push(timer);
+      return timer;
+    } };
+    const timer = new HomeDateRefreshTimer(scheduler);
+    let ticks = 0;
+    timer.start(() => { ticks++; });
+    timer.start(() => { ticks++; });
+    assert.equal(scheduled.length, 1);
+    assert.equal(scheduled[0].delay, 60000);
+    scheduled[0].callback();
+    timer.stop();
+    timer.stop();
+    timer.start(() => { ticks++; });
+    scheduled[0].callback();
+    assert.equal(ticks, 1);
+    scheduled[1].callback();
+    assert.equal(ticks, 2);
+    timer.stop();
+    assert.equal(scheduled[0].cancelled, true);
+    assert.equal(scheduled[1].cancelled, true);
+  }],
+  ['SYNC-TIMER-01 resume preserves start and rejects stale callbacks', async () => {
+    let now = 10000;
+    const timers = [];
+    const scheduler = { every(delay, callback) {
+      const timer = { delay, callback, cancelled: false, cancel() { this.cancelled = true; } };
+      timers.push(timer);
+      return timer;
+    } };
+    const timer = new SyncProgressTimer(scheduler, { nowMs: () => now });
+    const ticks = [];
+    timer.start(true, elapsed => ticks.push(elapsed));
+    assert.equal(timers[0].delay, 1000);
+    now = 12500;
+    timers[0].callback();
+    timer.stop();
+    now = 15000;
+    timer.start(false, elapsed => ticks.push(elapsed));
+    timers[0].callback();
+    timers[1].callback();
+    assert.deepEqual(ticks, [2, 5]);
+    assert.equal(timer.startedAt, 10000);
+    timer.stop();
+    assert.equal(timers[1].cancelled, true);
+  }],
+  ['HOME-VM-09 suggestion results commit before reentrant refresh', async () => {
+    const pending = [], previousInputs = [], displayed = [];
+    const ai = { ensureReady() {}, cancelAll() {}, suggest(_events, _domains, previous) {
+      previousInputs.push(previous);
+      return new Promise(resolve => pending.push(resolve));
+    } };
+    const vm = new MainHomeViewModel({ queryEvents: () => [] }, ai);
+    let next;
+    const start = listener => vm.runSuggestionRefresh([], '2026-01-01', () => 'id',
+      items => displayed.push(items[0].id), listener);
+    const first = start(state => { if (!state.loading) next = start(() => {}); });
+    pending[0]([{ id: 'first' }]);
+    await first;
+    assert.equal(previousInputs[1][0].id, 'first');
+    pending[1]([{ id: 'second' }]);
+    await next;
+    assert.deepEqual(displayed, ['first', 'second']);
+  }],
+  ['HOME-VM-08 suggestion refresh owns busy, error and cancellation state', async () => {
+    const pending = [], states = [], observed = [];
+    const ai = { ensureReady() {}, suggest(events, domains, previous) {
+      observed.push({ events, domains, previous });
+      return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+    }, cancelAll() {} };
+    const vm = new MainHomeViewModel({ queryEvents: () => [{ id: 'event' }] }, ai);
+    const run = () => vm.runSuggestionRefresh([], '2026-01-01', () => 'id', () => {}, s => states.push(s));
+    const first = run();
+    assert.equal(await run(), null);
+    assert.equal(observed[0].events[0].id, 'event');
+    assert.deepEqual(observed[0].previous, []);
+    vm.invalidateAi();
+    const second = run();
+    pending[0].resolve([{ id: 'old' }]);
+    assert.equal(await first, null);
+    assert.equal(states.at(-1).loading, true);
+    pending[1].reject(new Error('failed'));
+    await assert.rejects(second, /failed/);
+    assert.deepEqual(states.at(-1), { loading: false, error: 'failed' });
+  }],
+  ['HOME-VM-14 AI snapshot reflects refresh state and isolates its collections', async () => {
+    let release;
+    const vm = new MainHomeViewModel({ queryEvents: () => [{ id: 'event' }] },
+      { ensureReady() {}, suggest: () => new Promise(resolve => { release = resolve; }), cancelAll() {} });
+    const run = vm.runSuggestionRefresh([], '2026-01-01', () => 'id', () => {}, () => {});
+    assert.equal(vm.aiSnapshot().suggestionsLoading, true);
+    release([{ id: 'one', title: 'title', task: 'task', reason: 'reason', category: 'news',
+      evidence: [{ ref: 'ref', kind: 'kind', title: 'evidence', summary: 'summary', meta: 'meta' }] }]);
+    await run;
+    const snapshot = vm.aiSnapshot();
+    assert.equal(snapshot.suggestionsLoading, false);
+    snapshot.suggestions[0].title = 'changed';
+    snapshot.suggestions[0].evidence[0].title = 'changed';
+    assert.equal(vm.aiSnapshot().suggestions[0].title, 'title');
+    assert.equal(vm.aiSnapshot().suggestions[0].evidence[0].title, 'evidence');
+    snapshot.suggestions.length = 0;
+    assert.equal(vm.aiSnapshot().suggestions.length, 1);
+  }],
+  ['HOME-VM-18 home projection keeps collections and avatar versions across profile updates', () => {
+    const initial = { home: { id: 'first' }, collections: [{ id: 'collection' }], avatarVersions: [{ id: 'avatar' }] };
+    const vm = new MainHomeViewModel({ loadHomeProjection: () => initial,
+      loadHomeProfile: () => ({ id: 'next' }), setRecommendationCompleted: () => ({ id: 'completed' }) });
+    vm.load();
+    vm.loadProfile();
+    assert.equal(vm.homeProjection().home.id, 'next');
+    vm.setRecommendationCompleted('r', true);
+    const snapshot = vm.homeProjection();
+    assert.equal(snapshot.home.id, 'completed');
+    snapshot.collections.length = 0;
+    assert.equal(vm.homeProjection().collections.length, 1);
+    assert.equal(vm.homeProjection().avatarVersions.length, 1);
+  }],
+  ['HOME-VM-19 projection does not share nested data with its source or callers', () => {
+    const input = { home: { domains: [{ claims: ['original'] }] },
+      collections: [{ groups: [{ events: [{ galleryDetails: [{ tags: ['tag'] }] }] }] }],
+      avatarVersions: [{ profileSnapshot: { domains: [{ claims: ['avatar'] }] } }] };
+    const vm = new MainHomeViewModel({ loadHomeProjection: () => input });
+    vm.load();
+    input.home.domains[0].claims[0] = 'source';
+    const view = vm.homeProjection();
+    view.collections[0].groups[0].events[0].galleryDetails[0].tags[0] = 'caller';
+    view.avatarVersions[0].profileSnapshot.domains[0].claims[0] = 'caller';
+    const fresh = vm.homeProjection();
+    assert.equal(fresh.home.domains[0].claims[0], 'original');
+    assert.equal(fresh.collections[0].groups[0].events[0].galleryDetails[0].tags[0], 'tag');
+    assert.equal(fresh.avatarVersions[0].profileSnapshot.domains[0].claims[0], 'avatar');
+  }],
+  ['HOME-VM-15 comfort snapshot isolates concerns and nested evidence', async () => {
+    const concern = { id: 'one', title: 'title', summary: 'summary', opening: 'opening', category: 'life',
+      evidence: [{ ref: 'ref', kind: 'kind', title: 'evidence', summary: 'summary', meta: 'meta' }] };
+    const vm = new MainHomeViewModel({ queryEvents: () => [{ id: 'event' }] },
+      { concerns: async () => [concern], cancelAll() {} }, () => ({ load: () => null, save() {} }));
+    await vm.runComfortRefresh('/user', new Date(), 'today', false, () => 'id', () => {}, () => {}, () => {});
+    const snapshot = vm.aiSnapshot();
+    snapshot.concerns[0].title = 'changed';
+    snapshot.concerns[0].evidence[0].title = 'changed';
+    assert.equal(vm.aiSnapshot().concerns[0].title, 'title');
+    assert.equal(vm.aiSnapshot().concerns[0].evidence[0].title, 'evidence');
+  }],
+  ['HOME-VM-16 refresh results cannot mutate committed suggestion state', async () => {
+    const suggestion = { id: 'one', title: 'title', task: 'task', reason: 'reason', category: 'news',
+      evidence: [{ ref: 'ref', kind: 'kind', title: 'evidence', summary: 'summary', meta: 'meta' }] };
+    const vm = new MainHomeViewModel({ queryEvents: () => [{ id: 'event' }] },
+      { ensureReady() {}, suggest: async () => [suggestion], cancelAll() {} });
+    const result = await vm.runSuggestionRefresh([], 'today', () => 'id', items => {
+      items[0].title = 'callback';
+      items[0].evidence[0].title = 'callback';
+    }, () => {});
+    suggestion.title = 'provider';
+    result[0].evidence[0].title = 'return';
+    assert.equal(vm.aiSnapshot().suggestions[0].title, 'title');
+    assert.equal(vm.aiSnapshot().suggestions[0].evidence[0].title, 'evidence');
+  }],
+  ['HOME-VM-17 comfort callbacks and results cannot mutate committed state', async () => {
+    const concern = { id: 'one', title: 'title', summary: 'summary', opening: 'opening', category: 'life',
+      evidence: [{ ref: 'ref', kind: 'kind', title: 'evidence', summary: 'summary', meta: 'meta' }] };
+    const vm = new MainHomeViewModel({ queryEvents: () => [{ id: 'event' }] },
+      { concerns: async () => [concern], cancelAll() {} }, () => ({ load: () => null, save() {} }));
+    const result = await vm.runComfortRefresh('/user', new Date(), 'today', true, () => 'id', () => {},
+      value => { value.concerns[0].title = 'callback'; }, () => {});
+    concern.title = 'provider';
+    result.concerns[0].evidence[0].title = 'return';
+    assert.equal(vm.aiSnapshot().concerns[0].title, 'title');
+    assert.equal(vm.aiSnapshot().concerns[0].evidence[0].title, 'evidence');
+  }],
+  ['HOME-VM-10 comfort results publish before reentrant refresh', async () => {
+    const pending = [], displayed = [], lifecycle = [];
+    const ai = { concerns: () => new Promise(resolve => pending.push(resolve)), cancelAll() {} };
+    const vm = new MainHomeViewModel({ queryEvents: () => [{ id: 'one' }] }, ai,
+      () => ({ load: () => null, save() {} }),
+      { clear() { lifecycle.push('clear'); }, cancelPending() { lifecycle.push('cancel'); } });
+    let second;
+    const run = listener => vm.runComfortRefresh('/user', new Date('2026-01-01T00:00:00Z'), '2026-01-01', true,
+      () => 'id', () => {}, result => displayed.push(result.concerns[0].id), listener);
+    const first = run(state => { if (!state.loading) second = run(() => {}); });
+    pending[0]([{ id: 'first' }]);
+    await first;
+    pending[1]([{ id: 'second' }]);
+    await second;
+    assert.deepEqual(displayed, ['first', 'second']);
+    assert.deepEqual(lifecycle, ['clear', 'clear']);
+    vm.invalidateAi();
+    assert.deepEqual(lifecycle, ['clear', 'clear', 'cancel']);
+  }],
+  ['HOME-VM-13 invalidation during readiness or query prevents suggestion requests', async () => {
+    let vm, phase = 'ready', queries = 0, requests = 0;
+    const ai = { ensureReady() { if (phase === 'ready') vm.invalidateAi(); }, cancelAll() {},
+      suggest: async () => { requests++; return []; } };
+    vm = new MainHomeViewModel({ queryEvents: () => { queries++; if (phase === 'query') vm.invalidateAi(); return []; } }, ai);
+    const run = () => vm.runSuggestionRefresh([], '2026-01-01', () => 'id', () => {}, () => {});
+    assert.equal(await run(), null);
+    assert.equal(queries, 0);
+    phase = 'query';
+    assert.equal(await run(), null);
+    assert.equal(queries, 1);
+    assert.equal(requests, 0);
+  }],
+  ['HOME-VM-12 conversation cannot start during invalidation or after disposal', async () => {
+    let vm, nested, calls = 0;
+    const ai = { ensureReady() { calls++; }, reply: async () => { calls++; return {}; },
+      cancelAll() { nested = vm.replyToConcern({}, [], new Date(0), '1970-01-01'); } };
+    vm = new MainHomeViewModel({ queryEvents: () => [] }, ai);
+    vm.invalidateAi();
+    await assert.rejects(nested, /取消/);
+    assert.equal(calls, 0);
+    vm.dispose();
+    await assert.rejects(nested, /取消/);
+    await assert.rejects(vm.replyToConcern({}, [], new Date(0), '1970-01-01'), /取消/);
+    assert.equal(calls, 0);
+  }],
+  ['HOME-VM-11 cancellation cannot start new work before cleanup completes', async () => {
+    let vm, nested, starts = 0;
+    const ai = { ensureReady() {}, suggest: async () => { starts++; return []; },
+      cancelAll() { nested = vm.runSuggestionRefresh([], '2026-01-01', () => 'id', () => {}, () => {}); } };
+    vm = new MainHomeViewModel({ queryEvents: () => [] }, ai);
+    vm.invalidateAi();
+    assert.equal(await nested, null);
+    assert.equal(starts, 0);
+    assert.deepEqual(await vm.runSuggestionRefresh([], '2026-01-01', () => 'id', () => {}, () => {}), []);
+    assert.equal(starts, 1);
+  }],
+  ['HOME-VM-07 invalidation cancels old work before notifying reentrant refresh', async () => {
+    const pending = [], active = new Set(), states = [];
+    const ai = { concerns: () => new Promise((resolve, reject) => {
+      const work = { resolve, reject }; pending.push(work); active.add(work);
+    }), cancelAll() { for (const work of active) work.reject(new Error('cancelled')); active.clear(); } };
+    const vm = new MainHomeViewModel({ queryEvents: () => [{ id: 'one' }] }, ai,
+      () => ({ load: () => null, save() {} }));
+    let second;
+    const run = listener => vm.runComfortRefresh('/user', new Date('2026-01-01T00:00:00Z'), '2026-01-01', true,
+      () => 'id', () => {}, () => {}, listener);
+    const first = run(state => { states.push(state); if (!state.loading) second = run(next => states.push(next)); });
+    vm.invalidateAi();
+    assert.equal(pending.length, 2);
+    assert.equal(await first, null);
+    pending[1].resolve([{ id: 'new' }]);
+    assert.equal((await second).concerns[0].id, 'new');
+    assert.equal(states.at(-1).loading, false);
+  }],
+  ['HOME-VM-06 comfort state rejects overlap and isolates cancelled refreshes', async () => {
+    const pending = [], states = [], saved = [];
+    const ai = { concerns: () => new Promise(resolve => pending.push(resolve)), cancelAll() {} };
+    const vm = new MainHomeViewModel({ queryEvents: () => [{ id: 'one' }] }, ai,
+      () => ({ load: () => null, save: (...args) => saved.push(args) }));
+    const run = () => vm.runComfortRefresh('/user', new Date('2026-01-01T00:00:00Z'), '2026-01-01', true,
+      () => 'id', () => {}, () => {}, state => states.push(state));
+    const first = run();
+    assert.equal(await run(), null);
+    assert.equal(pending.length, 1);
+    vm.invalidateAi();
+    const second = run();
+    pending[0]([{ id: 'old' }]);
+    assert.equal(await first, null);
+    assert.equal(states.at(-1).loading, true);
+    pending[1]([{ id: 'new' }]);
+    assert.equal((await second).concerns[0].id, 'new');
+    assert.equal(states.at(-1).loading, false);
+    assert.equal(saved.length, 1);
+  }],
+  ['HOME-VM-05 comfort refresh handles cache, empty input and cancellation', async () => {
+    let events = [{ id: 'one' }], saved = [], resolve;
+    let cached = { schema: 'home-comfort-v1', day: '2026-01-01', input: '2026-01-01:1', concerns: [{ id: 'cached' }] };
+    const data = { queryEvents: () => events };
+    const ai = { concerns: () => new Promise(r => { resolve = r; }), cancelAll() {} };
+    const vm = new MainHomeViewModel(data, ai, () => ({ load: () => cached, save: (...args) => saved.push(args) }));
+    const day = new Date('2026-01-01T00:00:00Z');
+    const hit = await vm.refreshComfortConcerns('/user', day, '2026-01-01', false, () => 'id', () => {});
+    assert.equal(hit.source, 'cache');
+    assert.equal(hit.clearConversation, false);
+    events = [];
+    const empty = await vm.refreshComfortConcerns('/user', day, '2026-01-01', false, () => 'id', () => {});
+    assert.equal(empty.source, 'empty');
+    assert.equal(empty.clearConversation, true);
+    assert.equal(saved.length, 1);
+    events = [{ id: 'one' }]; cached = null;
+    const pending = vm.refreshComfortConcerns('/user', day, '2026-01-01', true, () => 'id', () => {});
+    vm.invalidateAi();
+    resolve([{ id: 'late' }]);
+    assert.equal(await pending, null);
+    assert.equal(saved.length, 1);
+  }],
+  ['HOME-VM-04 comfort cache uses injected storage for the requested directory', async () => {
+    const calls = [];
+    const snapshot = { schema: 'home-comfort-v1', day: '2026-01-01', input: 'input', concerns: [] };
+    const vm = new MainHomeViewModel({}, null, dir => ({
+      load(day) { calls.push(['load', dir, day]); return snapshot; },
+      save(day, input, concerns) { calls.push(['save', dir, day, input, concerns]); }
+    }));
+    assert.equal(vm.loadComfortCache('/user', '2026-01-01'), snapshot);
+    vm.saveComfortCache('/user', '2026-01-01', 'input', []);
+    assert.deepEqual(calls, [['load', '/user', '2026-01-01'], ['save', '/user', '2026-01-01', 'input', []]]);
+  }],
+  ['HOME-VM-01 profile and recommendation actions use the data port', async () => {
+    const profile = { recommendations: [] };
+    const calls = [];
+    const vm = new MainHomeViewModel({
+      loadHomeProjection() { return null; },
+      loadHomeProfile() { calls.push('load'); return profile; },
+      setRecommendationCompleted(id, completed) { calls.push(`${id}:${completed}`); return profile; }
+    });
+    assert.equal(vm.loadProfile(), profile);
+    assert.equal(vm.setRecommendationCompleted('item', true), profile);
+    assert.deepEqual(calls, ['load', 'item:true']);
+  }],
+  ['HOME-VM-02 event queries distinguish empty results and read failure', async () => {
+    let options;
+    let result = [];
+    const vm = new MainHomeViewModel({ queryEvents(value) { options = value; return result; } });
+    assert.deepEqual(vm.recentSuggestionEvents(), []);
+    assert.equal(options.limit, 72);
+    assert.deepEqual(vm.recentComfortEvents(new Date('2026-01-07T00:00:00Z')), []);
+    assert.equal(options.startDate, '2026-01-01');
+    assert.equal(options.endDate, '2026-01-07');
+    assert.deepEqual(options.workflowSceneIds, [3]);
+    result = null;
+    assert.throws(() => vm.recentComfortEvents(new Date()));
+    assert.deepEqual(vm.recentSuggestionEvents(), []);
+  }]
+];
+
+let failures = 0;
+for (const [name, run] of tests) {
+  try {
+    await run();
+    console.log(`PASS ${name}`);
+  } catch (error) {
+    failures++;
+    console.error(`FAIL ${name}:`, error);
+  }
+}
+console.log(`${tests.length - failures}/${tests.length} contract checks passed`);
+if (failures) process.exitCode = 1;

@@ -1,4 +1,4 @@
-import { ChatMessage } from '../../pages/chat/ChatSessionTypes';
+import { ChatMessage } from '../../domain/chat/ChatSessionTypes';
 
 export interface ProfileShareSessionTitleSource { id: string; title: string; }
 

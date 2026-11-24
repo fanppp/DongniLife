@@ -9,6 +9,8 @@ import { AvatarPromptBuilder } from './AvatarPromptBuilder';
 import { AvatarForegroundService } from './AvatarForegroundService';
 import { AvatarStorage } from './AvatarStorage';
 import { SeedreamAvatarProvider } from './SeedreamAvatarProvider';
+import { ManagedCancellationToken, ManagedResourceRegistry } from '../../agent-core/runtime/OperationLifecycle';
+import { AVATAR_ROLLBACK_FAILED } from '../../domain/avatar/AvatarOperationError';
 import {
   AvatarGenerateRequest,
   AvatarGenerationMode,
@@ -28,6 +30,8 @@ export class AvatarService {
   private foregroundService: AvatarForegroundService;
   private promptBuilder: AvatarPromptBuilder;
   private provider: SeedreamAvatarProvider;
+  private pendingRollback: AvatarState | null = null;
+  private pendingGeneratingState: AvatarState | null = null;
 
   constructor(paths: DataManagerPaths, storage: DataManagerStorage) {
     this.avatarStorage = new AvatarStorage(paths, storage);
@@ -38,6 +42,29 @@ export class AvatarService {
 
   ensureReady(): void {
     this.avatarStorage.ensureReady();
+  }
+
+  recoverCancelledGeneration(): boolean {
+    if (this.pendingRollback === null) return true;
+    try {
+      let current = this.avatarStorage.loadState();
+      if (!this.isRollbackState(current, this.pendingRollback)) {
+        if (this.pendingGeneratingState === null || !this.isRollbackState(current, this.pendingGeneratingState)) return false;
+        this.avatarStorage.saveState(this.pendingRollback);
+      }
+      let restored = this.avatarStorage.loadState();
+      if (!this.isRollbackState(restored, this.pendingRollback)) return false;
+      this.pendingRollback = null;
+      this.pendingGeneratingState = null;
+      return true;
+    } catch (_error) { return false; }
+  }
+
+  private isRollbackState(actual: AvatarState, expected: AvatarState): boolean {
+    return actual.status === expected.status && actual.updated_at === expected.updated_at &&
+      actual.current_version_id === expected.current_version_id && actual.profile_snapshot_hash === expected.profile_snapshot_hash &&
+      actual.reference_photo_path === expected.reference_photo_path && actual.last_error_code === expected.last_error_code &&
+      actual.last_error_message === expected.last_error_message;
   }
 
   homeView(profile: ProfileState, completeness: number): AvatarHomeViewModel {
@@ -107,7 +134,7 @@ export class AvatarService {
     return this.avatarStorage.currentHomeView();
   }
 
-  async saveReferencePhoto(sourceUri: string): Promise<AvatarHomeViewModel> {
+  async saveReferencePhoto(sourceUri: string, canCommit?: () => boolean): Promise<AvatarHomeViewModel> {
     this.ensureReady();
     let normalized = sourceUri.trim();
     if (normalized.length === 0) {
@@ -115,6 +142,7 @@ export class AvatarService {
     }
     // 选择器 URI 的读权限不一定长期有效，保存时转成应用沙箱内的 JPEG 缓存供下次打开复用。
     let bytes = await this.encodeReferencePhotoToJpeg(normalized);
+    if (canCommit !== undefined && !canCommit()) throw new Error('已取消保存参考照片');
     let relativePath = this.avatarStorage.saveReferencePhotoBytes(bytes, 'reference.jpg');
     let state = this.avatarStorage.loadState();
     state.reference_photo_path = relativePath;
@@ -157,7 +185,9 @@ export class AvatarService {
     };
   }
 
-  async generate(config: AvatarProviderConfig, request: AvatarGenerateRequest): Promise<AvatarHomeViewModel> {
+  async generate(config: AvatarProviderConfig, request: AvatarGenerateRequest,
+    cancellation?: ManagedCancellationToken, resources?: ManagedResourceRegistry): Promise<AvatarHomeViewModel> {
+    if (cancellation !== undefined && cancellation.cancelled) throw new Error('请求已取消');
     this.ensureReady();
     let previousState = this.avatarStorage.loadState();
     let generatingState: AvatarState = {
@@ -171,6 +201,7 @@ export class AvatarService {
     };
     this.avatarStorage.saveState(generatingState);
 
+    let committed = false;
     try {
       let params: AvatarGenerationParams = {
         size: config.size,
@@ -189,8 +220,9 @@ export class AvatarService {
         params: params
       };
       let result: AvatarProviderResult = request.mode === 'image_to_image' ?
-        await this.provider.generateImageToImage(config, providerRequest) :
-        await this.provider.generateTextToImage(config, providerRequest);
+        await this.provider.generateImageToImage(config, providerRequest, cancellation, resources) :
+        await this.provider.generateTextToImage(config, providerRequest, cancellation, resources);
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('请求已取消');
       if (result.imageBytesBase64.trim().length === 0) {
         throw new Error('Avatar provider returned empty image data');
       }
@@ -223,9 +255,20 @@ export class AvatarService {
         reference_photo_path: previousState.reference_photo_path
       };
       this.avatarStorage.saveState(currentState);
+      committed = true;
       await this.ensureForegroundBestEffort(version);
       return this.avatarStorage.homeViewFromState(currentState, version);
     } catch (e) {
+      if (committed) throw e as Error;
+      if (cancellation !== undefined && cancellation.cancelled) {
+        try { this.avatarStorage.saveState(previousState); }
+        catch (_error) {
+          this.pendingRollback = previousState;
+          this.pendingGeneratingState = generatingState;
+          throw new Error(AVATAR_ROLLBACK_FAILED);
+        }
+        throw new Error('请求已取消');
+      }
       let message = avatarErrorMessage(e as Error | Object | string | number | boolean | null | undefined,
         'Avatar generation failed');
       let failedState: AvatarState = {

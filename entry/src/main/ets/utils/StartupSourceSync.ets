@@ -1,16 +1,13 @@
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { dataManagerInfo, dataManagerWarn } from '../datamanager/DataManagerLog';
+import { SyncCancelledError } from '../domain/data/SyncCancelledError';
+import { StartupSourceKey, StartupSourceSelection, StartupSourceActions, StartupSyncResult,
+  StartupSyncProgress, StartupSyncProgressCallback, StartupSyncPort } from '../ports/data/StartupSyncPort';
+export { StartupSourceKey, STARTUP_SOURCE_SYNC_ENABLED_KEY, StartupSourceSelection, StartupSourceActions,
+  StartupSyncResult, StartupSyncProgress, StartupSyncProgressCallback } from '../ports/data/StartupSyncPort';
 
-export type StartupSourceKey = 'mail' | 'calendar' | 'chat';
-export const STARTUP_SOURCE_SYNC_ENABLED_KEY: string = 'startupSourceSyncEnabled';
 const SOURCES: StartupSourceKey[] = ['mail', 'calendar', 'chat'];
 export const STARTUP_SOURCE_SYNC_INTERVAL_MS: number = 24 * 60 * 60 * 1000;
-export interface StartupSourceSelection { mail: boolean; calendar: boolean; chat: boolean; }
-export interface StartupSourceActions {
-  mail: () => Promise<void>;
-  calendar: () => Promise<void>;
-  chat: () => Promise<void>;
-}
 interface SourceSyncStamp { successAt: number; attemptedAt: number; failedAt?: number; }
 interface StartupSyncState {
   mail: SourceSyncStamp;
@@ -19,17 +16,9 @@ interface StartupSyncState {
   memoryCheckedAt?: number;
 }
 interface StartupSyncPreferences { enabled: boolean; }
-export interface StartupSyncResult { updated: string[]; failed: string[]; }
-export interface StartupSyncProgress {
-  source: StartupSourceKey;
-  completed: number;
-  total: number;
-  finished: boolean;
-}
-export type StartupSyncProgressCallback = (progress: StartupSyncProgress) => void;
 
 // Foreground-only daily refresh. Neither a timer nor an HDC task scheduler.
-export class StartupSourceSync {
+export class StartupSourceSync implements StartupSyncPort {
   private storage: DataManagerStorage = new DataManagerStorage();
   private path: string;
   private preferencesPath: string;
@@ -126,8 +115,11 @@ export class StartupSourceSync {
     return pending;
   }
   async run(selection: StartupSourceSelection, actions: StartupSourceActions,
-    now: number = Date.now(), progress?: StartupSyncProgressCallback, retryFailed: boolean = false): Promise<StartupSyncResult> {
+    now: number = Date.now(), progress?: StartupSyncProgressCallback, retryFailed: boolean = false,
+    canContinue?: () => boolean): Promise<StartupSyncResult> {
     let result: StartupSyncResult = { updated: [], failed: [] };
+    let checkActive = (): void => { if (canContinue && !canContinue()) throw new SyncCancelledError(); };
+    checkActive();
     if ((!retryFailed && !this.isEnabled()) || StartupSourceSync.running) { return result; }
     StartupSourceSync.running = true;
     let runStarted = Date.now();
@@ -136,6 +128,7 @@ export class StartupSourceSync {
       let pending = this.pendingSelection(selection, now, retryFailed);
       let sources = SOURCES.filter((source: StartupSourceKey): boolean => this.enabled(pending, source));
       for (let source of sources) {
+        checkActive();
         if (!retryFailed && !this.isEnabled()) { break; }
         if (!this.enabled(selection, source) || !this.due(this.stamp(this.state(), source), clockNow(), retryFailed)) { continue; }
         let attemptedAt = clockNow();
@@ -144,20 +137,26 @@ export class StartupSourceSync {
         let begin: StartupSyncProgress = { source: source, completed: result.updated.length + result.failed.length,
           total: sources.length, finished: false };
         if (progress) { progress(begin); }
+        checkActive();
         dataManagerInfo('STARTUP_SYNC_BEGIN source=' + source + ' total=' + sources.length);
         try {
           await this.execute(actions, source);
+          checkActive();
           this.markSynced(source, clockNow()); result.updated.push(source);
           dataManagerInfo('STARTUP_SYNC success source=' + source + ' elapsedMs=' + (Date.now() - started));
         } catch (e) {
+          if (e instanceof SyncCancelledError) throw e as SyncCancelledError;
+          checkActive();
           this.markFailed(source, Math.max(attemptedAt + 1, clockNow()));
           result.failed.push(source);
           dataManagerWarn('STARTUP_SYNC failed source=' + source + ' elapsedMs=' + (Date.now() - started) + '; content omitted');
         }
         let end: StartupSyncProgress = { source: source, completed: result.updated.length + result.failed.length,
           total: sources.length, finished: true };
+        checkActive();
         if (progress) { progress(end); }
       }
+      checkActive();
       return result;
     } finally { StartupSourceSync.running = false; }
   }

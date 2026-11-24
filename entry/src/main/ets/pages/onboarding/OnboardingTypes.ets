@@ -5,7 +5,7 @@
  * 这样 Index 只需要判断是否展示，引导页组件只负责渲染，单元测试也能直接覆盖
  * “以后不再出现”的版本化行为。
  */
-export const FIRST_LAUNCH_ONBOARDING_STORAGE_KEY: string = 'firstLaunchOnboardingVersion';
+export { FIRST_LAUNCH_ONBOARDING_STORAGE_KEY } from '../../ports/platform/MainPageStorageKeys';
 export const FIRST_LAUNCH_ONBOARDING_VERSION: string = '2026-07-core-preview-usage-guide';
 
 export const FIRST_LAUNCH_ONBOARDING_SLIDE_DATA_HOME: string = 'data_home';

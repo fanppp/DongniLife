@@ -1,11 +1,7 @@
 import { audio } from '@kit.AudioKit';
 import { AppLogger } from '../AppLogger';
-
-export interface PcmStreamPlaybackCallbacks {
-  onStarted?: () => void;
-  onCompleted?: () => void;
-  onError?: (message: string) => void;
-}
+import { PcmStreamPlaybackCallbacks, VoicePcmPlaybackPort } from '../../ports/voice/VoicePlaybackPort';
+export { PcmStreamPlaybackCallbacks } from '../../ports/voice/VoicePlaybackPort';
 
 interface QueuedPcmChunk {
   bytes: Uint8Array;
@@ -15,7 +11,7 @@ interface QueuedPcmChunk {
 const PCM_SILENCE_DRAIN_LIMIT: number = 8;
 
 // 专门播放 MiMO 流式 TTS 的 24kHz/mono/S16LE PCM chunk；缓存复播继续交给 AVPlayer 文件播放封装。
-export class HarmonyPcmStreamPlayback {
+export class HarmonyPcmStreamPlayback implements VoicePcmPlaybackPort {
   private renderer: audio.AudioRenderer | null = null;
   private callbacks: PcmStreamPlaybackCallbacks = {};
   private queue: QueuedPcmChunk[] = [];
@@ -25,11 +21,23 @@ export class HarmonyPcmStreamPlayback {
   private completionScheduled: boolean = false;
   private silenceDrainCount: number = 0;
   private lifecycleSerial: number = 0;
+  private pendingStarts: Promise<void>[] = [];
+  private pendingReleases: Promise<void>[] = [];
+  private failedRenderers: audio.AudioRenderer[] = [];
 
   async start(callbacks: PcmStreamPlaybackCallbacks = {}): Promise<void> {
-    this.lifecycleSerial++;
-    let serial = this.lifecycleSerial;
-    await this.releaseCurrentRenderer();
+    let serial = ++this.lifecycleSerial;
+    let work = this.startRenderer(callbacks, serial);
+    this.pendingStarts.push(work);
+    try { await work; }
+    finally { this.pendingStarts = this.pendingStarts.filter((item: Promise<void>): boolean => item !== work); }
+  }
+
+  private async startRenderer(callbacks: PcmStreamPlaybackCallbacks, serial: number): Promise<void> {
+    let releases = this.pendingReleases.slice();
+    releases.push(this.releaseTracked());
+    await this.waitCleanup(releases);
+    if (serial !== this.lifecycleSerial) return;
     this.callbacks = callbacks;
     this.queue = [];
     this.ended = false;
@@ -55,9 +63,19 @@ export class HarmonyPcmStreamPlayback {
     }
     this.renderer = renderer;
     renderer.on('writeData', (buffer: ArrayBuffer) => this.fillBuffer(buffer));
-    await renderer.start();
+    try { await renderer.start(); }
+    catch (error) {
+      if (this.renderer === renderer) {
+        this.renderer = null;
+        await this.releaseDetachedRenderer(renderer);
+      }
+      throw error as Error;
+    }
     if (!this.startStillCurrent(serial)) {
-      await this.releaseDetachedRenderer(renderer);
+      if (this.renderer === renderer) {
+        this.renderer = null;
+        await this.releaseDetachedRenderer(renderer);
+      }
       return;
     }
     this.started = true;
@@ -96,7 +114,28 @@ export class HarmonyPcmStreamPlayback {
 
   async stop(): Promise<void> {
     this.lifecycleSerial++;
-    await this.releaseCurrentRenderer();
+    this.stopped = true;
+    let work = this.pendingStarts.slice();
+    let releases = this.pendingReleases.slice();
+    for (let i = 0; i < releases.length; i++) work.push(releases[i]);
+    let failed = false;
+    try { await this.waitCleanup(work); } catch (_error) { failed = true; }
+    try { await this.releaseTracked(); } catch (_error) { failed = true; }
+    if (failed) throw new Error('voice_pcm_cleanup_failed');
+  }
+
+  private async waitCleanup(work: Promise<void>[]): Promise<void> {
+    let outcomes: Promise<boolean>[] = work.map((item: Promise<void>): Promise<boolean> =>
+      item.then((): boolean => true, (_error: Error): boolean => false));
+    let results = await Promise.all(outcomes);
+    if (results.some((result: boolean): boolean => !result)) throw new Error('voice_pcm_cleanup_failed');
+  }
+
+  private async releaseTracked(): Promise<void> {
+    let work = this.releaseCurrentRenderer();
+    this.pendingReleases.push(work);
+    try { await work; }
+    finally { this.pendingReleases = this.pendingReleases.filter((item: Promise<void>): boolean => item !== work); }
   }
 
   private startStillCurrent(serial: number): boolean {
@@ -108,21 +147,14 @@ export class HarmonyPcmStreamPlayback {
     this.renderer = null;
     this.stopped = true;
     this.queue = [];
-    if (renderer !== null) {
-      try {
-        renderer.off('writeData');
-      } catch (e) {
-      }
-      try {
-        await renderer.stop();
-      } catch (e) {
-      }
-      try {
-        await renderer.release();
-      } catch (e) {
-        AppLogger.warnCause('Voice.PcmPlayback', 'release renderer failed', e as Error);
-      }
+    let renderers = this.failedRenderers;
+    this.failedRenderers = [];
+    if (renderer !== null) renderers.push(renderer);
+    let failed = false;
+    for (let i = 0; i < renderers.length; i++) {
+      try { await this.releaseDetachedRenderer(renderers[i]); } catch (_error) { failed = true; }
     }
+    if (failed) throw new Error('voice_pcm_cleanup_failed');
   }
 
   private async releaseDetachedRenderer(renderer: audio.AudioRenderer): Promise<void> {
@@ -137,7 +169,9 @@ export class HarmonyPcmStreamPlayback {
     try {
       await renderer.release();
     } catch (e) {
+      this.failedRenderers.push(renderer);
       AppLogger.warnCause('Voice.PcmPlayback', 'release detached renderer failed', e as Error);
+      throw new Error('voice_pcm_cleanup_failed');
     }
   }
 

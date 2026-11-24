@@ -1,20 +1,14 @@
-import { DataSyncOperationKind } from './DataSyncOperationCoordinator';
+import { DataSyncCommandHandlers, DataSyncCommandPort, DataSyncOperationKind } from '../../ports/data/DataSyncCommandPort';
 import { DataSyncRetryPlan, DataSyncRetryPolicy } from './DataSyncRetryPolicy';
+export { DataSyncCommandHandlers } from '../../ports/data/DataSyncCommandPort';
 
 export class DataSyncConfigPort {
   readonly readRetryPolicy: () => DataSyncRetryPolicy;
   constructor(readRetryPolicy: () => DataSyncRetryPolicy) { this.readRetryPolicy = readRetryPolicy; }
 }
 
-export interface DataSyncCommandHandlers {
-  refresh: (plan: DataSyncRetryPlan) => Promise<void>;
-  mail: () => Promise<void>;
-  calendar: () => Promise<void>;
-  startup: () => Promise<void>;
-}
-
 /** Routes user retry commands without coupling the page to operation details. */
-export class DataSyncCommandService {
+export class DataSyncCommandService implements DataSyncCommandPort {
   private readonly policy: DataSyncRetryPolicy;
   constructor(policy?: DataSyncRetryPolicy) {
     this.policy = policy === undefined ? new DataSyncRetryPolicy() : policy;

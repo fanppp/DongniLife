@@ -215,7 +215,6 @@ export class ChatSessionStorage {
       session.pinnedAt = session.pinned ? ChatSessionStorage.normalizedOptionalNumber(session.pinnedAt) : 0;
       return session;
     } catch (e) {
-      ChatSessionStorage.removeFromIndex(filesDir, sessionId);
       return null;
     }
   }
@@ -462,15 +461,27 @@ export class ChatSessionStorage {
 
   private static copyFile(sourcePath: string, targetPath: string): void {
     let sourceFile = fs.openSync(sourcePath, fs.OpenMode.READ_ONLY);
-    let targetFile = fs.openSync(targetPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+    let targetFile: fs.File | null = null;
+    let copied = false;
     try {
+      targetFile = fs.openSync(targetPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
       let stat = fs.statSync(sourcePath);
       let buffer = new ArrayBuffer(stat.size);
       fs.readSync(sourceFile.fd, buffer);
       fs.writeSync(targetFile.fd, buffer);
+      copied = true;
     } finally {
-      fs.closeSync(sourceFile);
-      fs.closeSync(targetFile);
+      try {
+        if (targetFile !== null) fs.closeSync(targetFile);
+      } finally {
+        try {
+          fs.closeSync(sourceFile);
+        } finally {
+          if (!copied && targetFile !== null) {
+            try { fs.unlinkSync(targetPath); } catch (_error) {}
+          }
+        }
+      }
     }
   }
 

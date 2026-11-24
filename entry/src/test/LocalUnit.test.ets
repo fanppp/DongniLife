@@ -1,6 +1,5 @@
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
 import { agentRouteTargetForDomain } from '../main/ets/services/agent/AgentRouteIntent';
-import { DataSyncOperationCoordinator } from '../main/ets/services/data/DataSyncOperationCoordinator';
 import { DataSyncProgressProjector } from '../main/ets/services/data/DataSyncProgressProjector';
 import { DataSyncOutcomePolicy } from '../main/ets/services/data/DataSyncOutcomePolicy';
 import { DataSyncRetryPolicy } from '../main/ets/services/data/DataSyncRetryPolicy';
@@ -13,11 +12,83 @@ import { withTimeout } from '../main/ets/agent-core/orchestration/Timeout';
 import { DataSyncLifecycleService, DataSyncLifecycleCallbacks } from '../main/ets/services/data/DataSyncLifecycleService';
 import { DataSyncCommandService } from '../main/ets/services/data/DataSyncCommandService';
 import { DataSyncStartupOutcomePolicy } from '../main/ets/services/data/DataSyncStartupOutcomePolicy';
-import { DataManagerProgress } from '../main/ets/datamanager/DataManagerTypes';
+import { DataManagerProgress, IndexedEvent, QueryOptions } from '../main/ets/datamanager/DataManagerTypes';
 import { nextVoiceInputStartGeneration, voiceInputStopGeneration, voiceInputStartCanProceed } from '../main/ets/pages/chat/ChatVoiceOrchestrator';
-import { AvatarConfigPort } from '../main/ets/services/avatar/MainAvatarService';
-import { AvatarProviderConfig } from '../main/ets/datamanager/avatar/AvatarTypes';
+import { MainAvatarService } from '../main/ets/services/avatar/MainAvatarService';
+import { AvatarConfigPort } from '../main/ets/ports/data/AvatarConfigPort';
+import { AvatarGenerateRequest, AvatarGenerationMode, AvatarHomeViewModel, AvatarProviderConfig,
+  createEmptyAvatarHomeViewModel } from '../main/ets/datamanager/avatar/AvatarTypes';
+import { AvatarDataPort } from '../main/ets/ports/data/AvatarDataPort';
 import { DataSyncConfigPort } from '../main/ets/services/data/DataSyncCommandService';
+import { ManagedOperation, ManagedResource, ManagedResourceRegistry } from '../main/ets/agent-core/runtime/OperationLifecycle';
+import { HomeDataProjection, HomeDataQueryPort } from '../main/ets/ports/data/HomeDataQueryPort';
+import { HomeDataQueryAdapter } from '../main/ets/adapters/data/HomeDataQueryAdapter';
+import { DataManagerFacade, createEmptyCollectionViewModels, createEmptyHomeProfileViewModel } from '../main/ets/datamanager/DataManagerFacade';
+import { HomePlannerMessage, HomePlannerPort } from '../main/ets/ports/model/HomePlannerPort';
+import { HomeTaskSuggestionUseCase } from '../main/ets/usecases/home/HomeTaskSuggestionUseCase';
+import { HomeComfortConcernUseCase } from '../main/ets/usecases/home/HomeComfortConcernUseCase';
+import { HomeComfortChatUseCase } from '../main/ets/usecases/home/HomeComfortChatUseCase';
+import { HomeComfortConcern, HomeComfortChatMessage } from '../main/ets/usecases/home/HomeEmotionalSupport';
+
+class FakeHomePlanner implements HomePlannerPort {
+  prompt: string = '';
+  fail: boolean = false;
+  async completePrompt(prompt: string): Promise<string> {
+    this.prompt = prompt;
+    if (this.fail) throw new Error('planner failed');
+    return '{"suggestions":[' +
+      '{"title":"学习","task":"搜索绘画教程","category":"learning"},' +
+      '{"title":"新闻","task":"搜索科技新闻","category":"news"},' +
+      '{"title":"生活","task":"查看天气预报","category":"life"}]}';
+  }
+  async completeMessages(_messages: HomePlannerMessage[]): Promise<string> {
+    if (this.fail) throw new Error('planner failed');
+    return '<think>hidden</think>reply';
+  }
+}
+
+class FakeAvatarData extends AvatarDataPort {
+  savedImage: string = '';
+  recoverCancelledGeneration(): boolean { return true; }
+  async saveReferencePhoto(sourceImage: string): Promise<AvatarHomeViewModel> {
+    this.savedImage = sourceImage;
+    return createEmptyAvatarHomeViewModel();
+  }
+  buildRequest(_mode: AvatarGenerationMode, _providerSourceImage: string, _generatedAt: string,
+    _sourceImage: string): AvatarGenerateRequest {
+    throw new Error('fake request failure');
+  }
+  async generate(_config: AvatarProviderConfig, _request: AvatarGenerateRequest): Promise<AvatarHomeViewModel> {
+    throw new Error('unexpected generation');
+  }
+}
+
+class FakeHomeDataQuery implements HomeDataQueryPort {
+  calls: number = 0;
+  loadHomeProjection(): HomeDataProjection | null {
+    this.calls++;
+    return { home: createEmptyHomeProfileViewModel(), collections: createEmptyCollectionViewModels(),
+      avatarVersions: [] };
+  }
+  loadHomeProfile() { return createEmptyHomeProfileViewModel(); }
+  setRecommendationCompleted(_id: string, _completed: boolean) { return createEmptyHomeProfileViewModel(); }
+  queryEvents(_options: QueryOptions): IndexedEvent[] | null { return []; }
+}
+
+class TestManagedResource implements ManagedResource {
+  private name: string;
+  private closed: string[];
+  private fail: boolean;
+  constructor(name: string, closed: string[], fail: boolean = false) {
+    this.name = name;
+    this.closed = closed;
+    this.fail = fail;
+  }
+  async close(): Promise<void> {
+    this.closed.push(this.name);
+    if (this.fail) throw new Error('close failed');
+  }
+}
 
 class AsyncFakePort {
   cancelled: boolean = false;
@@ -34,6 +105,42 @@ class AsyncFakePort {
 
 export default function localUnitTest() {
   describe('localUnitTest', () => {
+    it('operation has one terminal transition and rejects late completion', 0, async () => {
+      let operation = new ManagedOperation('op-1', 'trace-1');
+      let closed: string[] = [];
+      operation.resources.register('network', new TestManagedResource('network', closed));
+      expect(operation.start()).assertTrue();
+      let aborting = operation.abort();
+      expect(await operation.finishSuccess(undefined)).assertFalse();
+      expect(await aborting).assertTrue();
+      expect(await operation.abort()).assertFalse();
+      expect(operation.state).assertEqual('cancelled');
+      expect(operation.resources.activeCount()).assertEqual(0);
+      expect(closed.length).assertEqual(1);
+    });
+
+    it('resource cleanup is ordered, idempotent and continues after failure', 0, async () => {
+      let registry = new ManagedResourceRegistry();
+      let closed: string[] = [];
+      registry.register('timer', new TestManagedResource('timer', closed));
+      registry.register('network', new TestManagedResource('network', closed, true));
+      registry.register('child', new TestManagedResource('child', closed));
+      let first = registry.closeAll();
+      let second = registry.closeAll();
+      let report = await first;
+      await second;
+      expect(closed.join(',')).assertEqual('child,network,timer');
+      expect(report.failures).assertEqual(1);
+      expect(registry.activeCount()).assertEqual(1);
+    });
+
+    it('operation cannot report success when resource cleanup fails', 0, async () => {
+      let operation = new ManagedOperation('op-2', 'trace-2');
+      operation.resources.register('stream', new TestManagedResource('stream', [], true));
+      operation.start();
+      expect(await operation.finishSuccess(undefined)).assertTrue();
+      expect(operation.state).assertEqual('failed');
+    });
     // Defines a test suite. Two parameters are supported: test suite name and test suite function.
     beforeAll(() => {
       // Presets an action, which is performed only once before all test cases of the test suite start.
@@ -68,18 +175,26 @@ export default function localUnitTest() {
       expect(agentRouteTargetForDomain('custom#789')).assertEqual('custom');
     });
 
-    it('data sync coordinator gates concurrent operations', 0, () => {
-      let coordinator = new DataSyncOperationCoordinator();
-      let first = coordinator.begin('mail');
+    it('data sync lifecycle gates concurrent operations', 0, async () => {
+      let coordinator = new DataSyncLifecycleService();
+      let callbacks: DataSyncLifecycleCallbacks = {
+        clearActivities: (): void => {}, stopProgressTimer: (): void => {}, startProgressTimer: (): void => {},
+        refreshActivities: (): void => {}, setRunning: (_running: boolean): void => {},
+        setStartupRunning: (_running: boolean): void => {}, resetProgress: (_title: string, _message: string): void => {}
+      };
+      let first: number | null = coordinator.begin('mail', '', '', callbacks);
       expect(first === 1).assertEqual(true);
       expect(coordinator.currentKind()).assertEqual('mail');
       expect(coordinator.currentOperationId()).assertEqual('mail-1');
-      expect(coordinator.begin('calendar') === null).assertEqual(true);
-      coordinator.end();
+      expect(coordinator.begin('calendar', '', '', callbacks) === null).assertEqual(true);
+      coordinator.end(1, callbacks);
+      expect(await coordinator.settlePrevious()).assertTrue();
       expect(coordinator.currentOperationId()).assertEqual('');
-      let second = coordinator.begin('startup');
+      let second: number | null = coordinator.begin('startup', '', '', callbacks);
       expect(second === 2).assertEqual(true);
       expect(coordinator.currentKind()).assertEqual('startup');
+      coordinator.end(2, callbacks);
+      await coordinator.settlePrevious();
     });
 
     it('voice generations reject late callbacks after stop and allow only the newest start', 0, () => {
@@ -103,8 +218,27 @@ export default function localUnitTest() {
         outputFormat: 'png', sequentialImageGeneration: 'disabled', stream: false, watermark: false,
         timeoutMs: 1000
       };
-      let avatarPort = new AvatarConfigPort(() => avatarConfig);
+      let avatarPort: AvatarConfigPort = { read: (): AvatarProviderConfig => avatarConfig,
+        onOperationEvent: (_id: string, _status: string): void => {} };
       expect(avatarPort.read().imageBaseUrl).assertEqual('https://example.invalid');
+    });
+
+    it('avatar service delegates to a fake data port and reports failures', 0, async () => {
+      let data = new FakeAvatarData();
+      let service = new MainAvatarService(data);
+      await service.saveReferencePhoto('reference');
+      expect(data.savedImage).assertEqual('reference');
+      let events: string[] = [];
+      let port: AvatarConfigPort = { read: (): AvatarProviderConfig => {
+        return { imageBaseUrl: '', apiKey: '', textToImageModel: '', imageToImageModel: '', size: '',
+          responseFormat: '', outputFormat: '', sequentialImageGeneration: '', stream: false, watermark: false,
+          timeoutMs: 1000 };
+      }, onOperationEvent: (_id: string, status: string): void => { events.push(status); } };
+      let failed = false;
+      try { await service.generateFromPort('text_to_image', '', '', port); }
+      catch (_error) { failed = true; }
+      expect(failed).assertTrue();
+      expect(events.join(',')).assertEqual('started,failed');
     });
 
     it('operation logging records metrics and failure alerts', 0, () => {
@@ -117,16 +251,69 @@ export default function localUnitTest() {
     });
 
     it('data manager service keeps readiness isolated when initialization has no path', 0, () => {
-      let service = new MainDataManagerService();
+      let service = new MainDataManagerService((_filesDir: string): DataManagerFacade => { throw new Error('unexpected initialization'); });
       service.initialize('', new ChatToolRegistry());
       expect(service.isReady()).assertFalse();
       expect(service.hasDataToSync()).assertFalse();
     });
 
     it('home view model does not project an unready data manager', 0, () => {
-      let dataManager = new MainDataManagerService();
-      let viewModel = new MainHomeViewModel(dataManager);
+      let dataManager = new MainDataManagerService((_filesDir: string): DataManagerFacade => { throw new Error('unexpected initialization'); });
+      let viewModel = new MainHomeViewModel(new HomeDataQueryAdapter(dataManager));
       expect(viewModel.load() === null).assertTrue();
+    });
+
+    it('home view model reads its projection through an injectable port', 0, () => {
+      let fake = new FakeHomeDataQuery();
+      let viewModel = new MainHomeViewModel(fake);
+      let projection = viewModel.load();
+      expect(projection !== null).assertTrue();
+      expect(fake.calls).assertEqual(1);
+    });
+
+    it('home task suggestions use the injected planner and preserve failures', 0, async () => {
+      let planner = new FakeHomePlanner();
+      let useCase = new HomeTaskSuggestionUseCase(planner);
+      let batches = 0;
+      let nextBatch = (): string => { batches++; return 'test-' + batches.toString(); };
+      let result = await useCase.generate([], [], [], '2026-01-01', nextBatch);
+      expect(result.length).assertEqual(3);
+      expect(result[0].id).assertEqual('guess-test-1-0');
+      expect(planner.prompt.length > 0).assertTrue();
+      planner.fail = true;
+      let failed = false;
+      try { await useCase.generate([], [], result, '2026-01-01', nextBatch); }
+      catch (_error) { failed = true; }
+      expect(failed).assertTrue();
+      expect(batches).assertEqual(1);
+    });
+
+    it('home comfort concern generation propagates planner failure without advancing batch', 0, async () => {
+      let planner = new FakeHomePlanner();
+      planner.fail = true;
+      let useCase = new HomeComfortConcernUseCase(planner);
+      let batches = 0;
+      let failed = false;
+      try {
+        await useCase.generate([], '2026-01-01', (): string => { batches++; return 'test'; });
+      } catch (_error) { failed = true; }
+      expect(failed).assertTrue();
+      expect(planner.prompt.length > 0).assertTrue();
+      expect(batches).assertEqual(0);
+    });
+
+    it('home comfort chat validates input and parses the planner reply', 0, async () => {
+      let planner = new FakeHomePlanner();
+      let useCase = new HomeComfortChatUseCase(planner);
+      let concern: HomeComfortConcern = { id: 'concern', title: 'title', summary: 'summary', opening: '',
+        category: 'life', evidence: [] };
+      let emptyFailed = false;
+      try { await useCase.send(concern, [], [], '2026-01-01'); } catch (_error) { emptyFailed = true; }
+      expect(emptyFailed).assertTrue();
+      let history: HomeComfortChatMessage[] = [{ id: 'message', role: 'user', content: 'hello', createdAt: 1 }];
+      let result = await useCase.send(concern, history, [], '2026-01-01');
+      expect(result.reply).assertEqual('reply');
+      expect(result.contextMessageCount).assertEqual(2);
     });
 
     it('data sync view model projects startup progress deterministically', 0, () => {
@@ -168,7 +355,7 @@ export default function localUnitTest() {
       let epoch = lifecycle.begin('startup', '每日自动更新', '准备中', callbacks);
       expect(epoch === 1).assertEqual(true);
       expect(lifecycle.begin('mail', '邮件', '', callbacks) === null).assertEqual(true);
-      lifecycle.end(callbacks);
+      if (epoch !== null) lifecycle.end(epoch, callbacks);
       expect(events.join('|')).assertEqual('clear|stop|startup|running|每日自动更新:准备中|start|refresh|stop|no-startup|idle');
     });
 

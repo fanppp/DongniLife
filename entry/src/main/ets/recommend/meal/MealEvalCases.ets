@@ -8,7 +8,7 @@ import { recToSafeContext, recSafeContextToJson, recSafeContextLeaks } from '../
 import { recRankAndFilter, RecRankInput } from '../RecRanker';
 import { recDecideWithFallback, FakeJevClient, RuleDecisionClient } from '../RecDecision';
 import { MealScenario, MEAL_SCENARIO_ID, mapEatEventToSummary } from './MealScenario';
-import { RecService } from '../RecService';
+import { RecServiceFactory } from '../RecService';
 import { RecStore } from '../RecStore';
 import {
   RecCandidate,
@@ -248,11 +248,11 @@ export async function recDecisionFallbackCheck(): Promise<RecEvalFailure[]> {
 // —— B. 集成检查（需 filesDir，真机/临时目录跑） ——
 
 export async function recIntegrationChecks(storage: DataManagerStorage,
-  filesDir: string): Promise<RecEvalFailure[]> {
+  filesDir: string, createService: RecServiceFactory): Promise<RecEvalFailure[]> {
   let f: RecEvalFailure[] = [];
   f = f.concat(await checkStoreFeedbackCooldown(storage, filesDir));
-  f = f.concat(await checkServiceIdempotency(storage, filesDir));
-  f = f.concat(await checkServiceAuditDesensitize(storage, filesDir));
+  f = f.concat(await checkServiceIdempotency(storage, filesDir, createService));
+  f = f.concat(await checkServiceAuditDesensitize(storage, filesDir, createService));
   return f;
 }
 
@@ -298,7 +298,7 @@ async function checkStoreFeedbackCooldown(storage: DataManagerStorage, filesDir:
   return f;
 }
 
-async function checkServiceIdempotency(storage: DataManagerStorage, filesDir: string): Promise<RecEvalFailure[]> {
+async function checkServiceIdempotency(storage: DataManagerStorage, filesDir: string, createService: RecServiceFactory): Promise<RecEvalFailure[]> {
   let f: RecEvalFailure[] = [];
   let dir = filesDir + '/rec-eval-idem';
   let lunch = new Date(2026, 10, 18, 12, 30, 0, 0);
@@ -307,7 +307,7 @@ async function checkServiceIdempotency(storage: DataManagerStorage, filesDir: st
   ];
   // 注入与场景一致的固定时钟，消除 RecService 内部 Date.now 与 deps.now 的时间源混用。
   let clock = (): number => lunch.getTime();
-  let service = new RecService(storage, dir, (sid: string): RecScenarioDeps => mealDeps(meals, lunch), clock);
+  let service = createService(storage, dir, (sid: string): RecScenarioDeps => mealDeps(meals, lunch), clock);
   service.register(new MealScenario(storage));
   let trigger: RecTrigger = { kind: REC_TRIGGER_TIME_WINDOW, scenarioId: MEAL_SCENARIO_ID, firedAt: lunch.toISOString(), payload: '' };
   let run1 = await service.onTrigger(trigger);
@@ -323,7 +323,7 @@ async function checkServiceIdempotency(storage: DataManagerStorage, filesDir: st
   let meals2: AgentMemoryEntry[] = [
     { id: 'm2', text: '午餐吃了沙拉', createdAt: new Date(2026, 10, 18, 12, 20).toISOString(), source: 'tool' }
   ];
-  let service2 = new RecService(storage, dir, (sid: string): RecScenarioDeps => mealDeps(meals2, lunch), clock);
+  let service2 = createService(storage, dir, (sid: string): RecScenarioDeps => mealDeps(meals2, lunch), clock);
   service2.register(new MealScenario(storage));
   let run3 = await service2.onTrigger(trigger);
   if (run3.reused) {
@@ -332,7 +332,7 @@ async function checkServiceIdempotency(storage: DataManagerStorage, filesDir: st
   return f;
 }
 
-async function checkServiceAuditDesensitize(storage: DataManagerStorage, filesDir: string): Promise<RecEvalFailure[]> {
+async function checkServiceAuditDesensitize(storage: DataManagerStorage, filesDir: string, createService: RecServiceFactory): Promise<RecEvalFailure[]> {
   let f: RecEvalFailure[] = [];
   let dir = filesDir + '/rec-eval-audit';
   let dinner = new Date(2026, 10, 18, 18, 30, 0, 0);
@@ -340,7 +340,7 @@ async function checkServiceAuditDesensitize(storage: DataManagerStorage, filesDi
     { id: 'm1', text: '晚餐和张三丰吃了麻辣火锅', createdAt: new Date(2026, 10, 18, 18, 10).toISOString(), source: 'tool' }
   ];
   let clock = (): number => dinner.getTime();
-  let service = new RecService(storage, dir, (sid: string): RecScenarioDeps => mealDeps(meals, dinner), clock);
+  let service = createService(storage, dir, (sid: string): RecScenarioDeps => mealDeps(meals, dinner), clock);
   service.register(new MealScenario(storage));
   let trigger: RecTrigger = { kind: REC_TRIGGER_MEAL_LOGGED, scenarioId: MEAL_SCENARIO_ID, firedAt: dinner.toISOString(), payload: '' };
   let run = await service.onTrigger(trigger);

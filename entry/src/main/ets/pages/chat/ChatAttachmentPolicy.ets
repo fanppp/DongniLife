@@ -1,25 +1,16 @@
-import { CloudContentPart } from '../../utils/CloudModelClient';
+import { CloudContentPart } from '../../ports/model/CloudModelPort';
+import { CHAT_IMAGE_ATTACHMENT_ONLY_PROMPT, CHAT_IMAGE_ATTACHMENT_MAX_COUNT,
+  normalizeChatImageAttachments, chatCloudUserContentWithImages } from '../../domain/chat/ChatImagePolicy';
+export { CHAT_IMAGE_ATTACHMENT_ONLY_PROMPT, CHAT_IMAGE_ATTACHMENT_MAX_COUNT,
+  normalizeChatImageAttachments, chatCloudUserContentWithImages } from '../../domain/chat/ChatImagePolicy';
 
-export const CHAT_IMAGE_ATTACHMENT_ONLY_PROMPT: string = '请分析这张图片。';
 export const CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA: string = 'camera';
 export const CHAT_IMAGE_ATTACHMENT_SOURCE_ALBUM: string = 'album';
 export const CHAT_ATTACHMENT_PREVIEW_HEIGHT_RATIO: number = 0.86;
 export const CHAT_ATTACHMENT_PREVIEW_GAP_RATIO: number = 0.22;
 export const CHAT_ATTACHMENT_PREVIEW_MIN_HEIGHT: number = 44;
-export const CHAT_IMAGE_ATTACHMENT_MAX_COUNT: number = 9;
 
 // 聊天附件策略集中处理输入判定和云端多模态 content 组装，避免 UI 与发送链路各自散落判断。
-export function normalizeChatImageAttachments(uris: string[]): string[] {
-  let normalized: string[] = [];
-  for (let i = 0; i < uris.length && normalized.length < CHAT_IMAGE_ATTACHMENT_MAX_COUNT; i++) {
-    let uri = uris[i].trim();
-    if (uri.length > 0 && normalized.indexOf(uri) < 0) {
-      normalized.push(uri);
-    }
-  }
-  return normalized;
-}
-
 export function hasChatImageAttachment(uri: string): boolean {
   return uri.trim().length > 0;
 }
@@ -90,17 +81,3 @@ export function chatCloudUserContentWithImage(text: string, imageDataUrl: string
   return chatCloudUserContentWithImages(text, [imageDataUrl]);
 }
 
-export function chatCloudUserContentWithImages(text: string, imageDataUrls: string[]): string | CloudContentPart[] {
-  let normalizedText = text.trim();
-  let normalizedImages = normalizeChatImageAttachments(imageDataUrls);
-  if (normalizedImages.length === 0) {
-    return normalizedText;
-  }
-  let parts: CloudContentPart[] = [
-    { type: 'text', text: normalizedText.length > 0 ? normalizedText : CHAT_IMAGE_ATTACHMENT_ONLY_PROMPT }
-  ];
-  for (let i = 0; i < normalizedImages.length; i++) {
-    parts.push({ type: 'image_url', image_url: { url: normalizedImages[i] } });
-  }
-  return parts;
-}

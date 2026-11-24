@@ -10,6 +10,10 @@ export class NoopSecretRedactor implements SecretRedactor {
   redact(value: string): string { return value; }
 }
 
+export class OmitSensitiveRedactor implements SecretRedactor {
+  redact(value: string): string { return value.length === 0 ? '' : '[redacted]'; }
+}
+
 export class FileRunRecorder implements RunRecorder {
   private files: FileStorePort;
   private root: string;
@@ -19,7 +23,7 @@ export class FileRunRecorder implements RunRecorder {
   constructor(files: FileStorePort, root: string, redactor?: SecretRedactor) {
     this.files = files;
     this.root = root;
-    this.redactor = redactor === undefined ? new NoopSecretRedactor() : redactor;
+    this.redactor = redactor === undefined ? new OmitSensitiveRedactor() : redactor;
   }
 
   async record(exchange: RecordedModelExchange, scope: AgentScope): Promise<void> {
@@ -28,16 +32,15 @@ export class FileRunRecorder implements RunRecorder {
       values = [];
       this.pending.set(scope.runId, values);
     }
-    values.push({ sequence: exchange.sequence, request: exchange.request,
-      response: { content: this.redactor.redact(exchange.response.content),
-        finishReason: exchange.response.finishReason, toolCalls: exchange.response.toolCalls } });
+    values.push(this.sanitizeExchange(exchange));
   }
 
   async finish(record: RunRecord, scope: AgentScope): Promise<void> {
     let exchanges = this.pending.get(scope.runId);
     let finalRecord: RunRecord = {
       schemaVersion: record.schemaVersion, agentId: record.agentId, runId: record.runId,
-      promptHash: record.promptHash, exchanges: exchanges === undefined ? record.exchanges : exchanges,
+      promptHash: record.promptHash, exchanges: exchanges === undefined ?
+        record.exchanges.map((exchange: RecordedModelExchange): RecordedModelExchange => this.sanitizeExchange(exchange)) : exchanges,
       createdAt: record.createdAt
     };
     await this.files.write(this.path(scope, scope.runId), JSON.stringify(finalRecord));
@@ -57,5 +60,17 @@ export class FileRunRecorder implements RunRecorder {
 
   private path(scope: AgentScope, runId: string): string {
     return this.root + '/' + scope.auditNamespace + '/runs/' + runId + '.json';
+  }
+
+  private sanitizeExchange(exchange: RecordedModelExchange): RecordedModelExchange {
+    return { sequence: exchange.sequence,
+      request: { model: exchange.request.model, maxTokens: exchange.request.maxTokens, temperature: exchange.request.temperature,
+        messages: exchange.request.messages.map((message) => ({ role: message.role,
+          content: this.redactor.redact(message.content), imageDataUrls: undefined })),
+        tools: exchange.request.tools.map((tool) => ({ name: tool.name,
+          description: this.redactor.redact(tool.description), parameters: {} })) },
+      response: { content: this.redactor.redact(exchange.response.content), finishReason: exchange.response.finishReason,
+        toolCalls: exchange.response.toolCalls.map((call) => ({ id: call.id, name: call.name,
+          argumentsText: this.redactor.redact(call.argumentsText) })) } };
   }
 }

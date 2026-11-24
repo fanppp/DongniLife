@@ -1,11 +1,20 @@
 import { AppRequests } from './AppRequests';
 import { JSON as ArkJSON } from '@kit.ArkTS';
 import { http } from '@kit.NetworkKit';
+import { ManagedCancellationToken, ManagedResource, ManagedResourceLease, ManagedResourceRegistry } from '../agent-core/runtime/OperationLifecycle';
 
 const AMAP_PLACE_TEXT_URL = 'https://restapi.amap.com/v3/place/text';
 const AMAP_PLACE_AROUND_URL = 'https://restapi.amap.com/v3/place/around';
 
 type AmapJson = Record<string, Object | string | number | boolean | null>;
+
+class AmapPoiHttpResource implements ManagedResource {
+  private request: http.HttpRequest | null = null;
+  attach(request: http.HttpRequest): void { this.request = request; }
+  async close(): Promise<void> {
+    if (this.request !== null && !AppRequests.destroyHttp(this.request)) throw new Error('POI request remains active');
+  }
+}
 
 export interface AmapPoiItem {
   name: string;
@@ -68,7 +77,8 @@ export class AmapPoiSearch {
    * 失败/为空返回 []（调用方宁缺毋滥，不出空尾巴文案）。
    */
   static async searchAroundNames(latitude: number, longitude: number, radiusMeters: number,
-    limit: number, apiKey: string): Promise<string[]> {
+    limit: number, apiKey: string, cancellation?: ManagedCancellationToken,
+    resources?: ManagedResourceRegistry): Promise<string[]> {
     let key = apiKey.trim();
     if (key.length === 0) { return []; }
     let url = AMAP_PLACE_AROUND_URL +
@@ -79,7 +89,7 @@ export class AmapPoiSearch {
       '&extensions=base' +
       '&output=json' +
       '&key=' + encodeURIComponent(key);
-    let payload = await AmapPoiSearch.requestJson(url);
+    let payload = await AmapPoiSearch.requestJson(url, cancellation, resources);
     if (AmapPoiSearch.getString(payload, 'status') !== '1') {
       throw new Error('高德周边搜索失败：' + AmapPoiSearch.getString(payload, 'info'));
     }
@@ -93,21 +103,40 @@ export class AmapPoiSearch {
     return names;
   }
 
-  private static async requestJson(url: string): Promise<AmapJson> {
-    let httpReq = AppRequests.createHttp();
+  private static async requestJson(url: string, cancellation?: ManagedCancellationToken,
+    resources?: ManagedResourceRegistry): Promise<AmapJson> {
+    if (cancellation !== undefined && cancellation.cancelled) throw new Error('请求已取消');
+    let resource = new AmapPoiHttpResource();
+    let lease: ManagedResourceLease | undefined = undefined;
+    let httpReq: http.HttpRequest | null = null;
+    let unsubscribe: () => void = (): void => {};
     try {
-      let response = await httpReq.request(url, {
+      if (resources !== undefined) lease = resources.register('network', resource);
+      httpReq = AppRequests.createHttp();
+      resource.attach(httpReq);
+      if (resources !== undefined && lease !== undefined) {
+        let registered = lease;
+        AppRequests.onHttpDestroyed(httpReq, (): void => { resources.confirmClosed(registered); });
+      }
+      let pending = AppRequests.requestCancellable(httpReq, url, {
         method: http.RequestMethod.GET,
         connectTimeout: 10000,
         readTimeout: 20000,
         expectDataType: http.HttpDataType.STRING
       });
+      let activeRequest = httpReq;
+      if (cancellation !== undefined) unsubscribe = cancellation.subscribe((): void => AppRequests.cancelHttp(activeRequest));
+      let response = await pending;
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('请求已取消');
       if (response.responseCode < 200 || response.responseCode >= 300) {
         throw new Error('HTTP ' + response.responseCode.toString());
       }
       return ArkJSON.parse(String(response.result)) as AmapJson;
     } finally {
-      AppRequests.destroyHttp(httpReq);
+      unsubscribe();
+      if ((httpReq === null || AppRequests.destroyHttp(httpReq)) && resources !== undefined && lease !== undefined) {
+        resources.unregister(lease);
+      }
     }
   }
 

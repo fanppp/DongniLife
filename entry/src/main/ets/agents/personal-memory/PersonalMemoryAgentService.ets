@@ -73,7 +73,7 @@ export class PersonalMemoryAgentService {
   private stopReason: string = '';
   private rejectPending: ((reason: Error) => void) | null = null;
 
-  constructor(client: CloudModelClient = new CloudModelClient(), timeoutMs: number = AGENT_TIMEOUT_MS) {
+  constructor(client: CloudModelClient, timeoutMs: number = AGENT_TIMEOUT_MS) {
     this.client = client;
     this.timeoutMs = timeoutMs;
   }

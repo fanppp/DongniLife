@@ -1,16 +1,7 @@
 import { isMaskedSensitiveValue } from '../../utils/SensitiveValueUtils';
-
-export enum SettingsSectionId {
-  PersonalPrivacy = 0,
-  DataCollection = 1,
-  ModelAgents = 2,
-  StorageAbout = 4,
-  CloudModelAdvanced = 5,
-  CalendarAnalysis = 6,
-  MailAnalysis = 7,
-  OcrCollection = 9,
-  MapCollection = 10
-}
+import { SettingsSectionId } from '../../domain/settings/SettingsNavigationPolicy';
+export { SettingsSectionId, SETTINGS_SECTION_NONE, normalizeSettingsSectionId,
+  isSettingsSectionSelected, settingsParentSection } from '../../domain/settings/SettingsNavigationPolicy';
 
 export enum SettingsScrollTarget {
   None = 0
@@ -37,7 +28,6 @@ export interface SettingsConfirmConfig {
   confirmText: string;
 }
 
-export const SETTINGS_SECTION_NONE: number = -1;
 const SETTINGS_INPUT_SINGLE_LINE_LIMIT: number = 34;
 const SETTINGS_SENSITIVE_INPUT_SINGLE_LINE_LIMIT: number = 24;
 
@@ -99,26 +89,6 @@ export function settingsSectionSubtitle(id: SettingsSectionId): string {
     }
   }
   return '';
-}
-
-export function normalizeSettingsSectionId(id: number): number {
-  if (id === SettingsSectionId.CloudModelAdvanced) { return id; }
-  for (let item of DATA_COLLECTION_DETAIL_SECTIONS) { if (item.id === id) { return id; } }
-  for (let i = 0; i < SETTINGS_SECTION_ITEMS.length; i++) {
-    if (SETTINGS_SECTION_ITEMS[i].id === id) {
-      return id;
-    }
-  }
-  return SETTINGS_SECTION_NONE;
-}
-
-export function isSettingsSectionSelected(id: number): boolean {
-  return normalizeSettingsSectionId(id) !== SETTINGS_SECTION_NONE;
-}
-
-export function settingsParentSection(id: number): number {
-  for (let item of DATA_COLLECTION_DETAIL_SECTIONS) { if (item.id === id) { return SettingsSectionId.DataCollection; } }
-  return id === SettingsSectionId.CloudModelAdvanced ? SettingsSectionId.ModelAgents : SETTINGS_SECTION_NONE;
 }
 
 export function maskSensitiveSettingValue(value: string): string {

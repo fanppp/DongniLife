@@ -29,6 +29,7 @@ class MemoryFiles implements FileStorePort {
     if (this.failWrites) throw new Error('write failed');
     this.values.set(path, content);
   }
+  async writeAtomic(path: string, content: string): Promise<void> { await this.write(path, content); }
   async exists(path: string): Promise<boolean> { return this.values.has(path); }
   async delete(path: string): Promise<void> { this.values.delete(path); }
 }
@@ -63,8 +64,8 @@ export default function agentCoreContractTest() {
       registry.register(travel);
       expect(registry.list().length).assertEqual(3);
       expect(main.createUiDescriptor().routeName.length > 0).assertTrue();
-      expect(health.createUiDescriptor().entryType).assertEqual('AgentsPage');
-      expect(travel.createUiDescriptor().entryType).assertEqual('AgentsPage');
+      expect(health.createUiDescriptor().entryType).assertEqual('HealthAgentPage');
+      expect(travel.createUiDescriptor().entryType).assertEqual('TravelAgentPage');
     });
 
     it('keeps ordered session entries and compaction boundaries', 0, async () => {
@@ -210,7 +211,9 @@ export default function agentCoreContractTest() {
       let store = new VersionedDocumentStore(files, new MigrationChain([migration]), 2);
       let loaded = await store.load('legacy.json');
       expect(loaded!.schemaVersion).assertEqual(2);
-      expect((await files.read('legacy.json'))!.indexOf('"schemaVersion":2')).assertEqual(0);
+      let saved = JSON.parse((await files.read('legacy.json'))!) as VersionedDocument;
+      expect(saved.schemaVersion).assertEqual(2);
+      expect(saved['value']).assertEqual('old');
     });
 
     it('collects runtime event metrics by kind and tool', 0, () => {

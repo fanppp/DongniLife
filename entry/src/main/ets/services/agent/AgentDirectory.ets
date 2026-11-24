@@ -3,6 +3,7 @@ import { AgentSandbox } from './AgentSandbox';
 import { AgentMemoryEntry } from './AgentMemory';
 import { AgentAuditRecord, AgentOverview } from './AgentTypes';
 import { AgentModuleManifest } from '../../agent-core/module/AgentModule';
+import { LegacyAuditRecord, normalizeAgentAuditRecord } from '../../domain/agent/AgentAuditMigration';
 
 interface AgentMemoryFile { entries: AgentMemoryEntry[]; }
 
@@ -39,7 +40,8 @@ export class AgentDirectory {
     if (this.get(agentId) === null) return null;
     let sandbox = new AgentSandbox(filesDir, agentId, this.storage);
     let path = 'audit/' + runId + '.json';
-    return sandbox.exists(path) ? sandbox.readJson<AgentAuditRecord | null>(path, null) : null;
+    if (!sandbox.exists(path)) return null;
+    return normalizeAgentAuditRecord(sandbox.readJson<LegacyAuditRecord | null>(path, null), agentId, runId);
   }
 
   overviews(filesDir: string): AgentOverview[] {

@@ -1,7 +1,9 @@
-import { ChatMessage, CHAT_MESSAGE_KIND_CHAT } from '../../pages/chat/ChatSessionTypes';
+import { ChatMessage, CHAT_MESSAGE_KIND_CHAT } from '../../domain/chat/ChatSessionTypes';
 import { AgentSandbox } from '../../services/agent/AgentSandbox';
 import { AgentSessionStore as AdapterSessionStore } from './AgentAdapterTypes';
 import { fileIo } from '@kit.CoreFileKit';
+import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
+import { AtomicTextWriter } from './AtomicTextWriter';
 
 // 扩展 Agent 会话存储（设计稿 §4.3/D3）：沙箱内 sessions/main.json 滚动单会话。
 // 会话隔离的实现点之一——每个扩展 Agent 的会话在自己的沙箱目录里，
@@ -47,6 +49,7 @@ function fileNameFromPath(path: string): string {
 }
 
 export class SandboxSessionStore implements AdapterSessionStore {
+  private static pending: Map<string, Promise<void>> = new Map<string, Promise<void>>();
   private sandbox: AgentSandbox;
   private idSeq: number = 0;
 
@@ -59,14 +62,15 @@ export class SandboxSessionStore implements AdapterSessionStore {
     return prefix + '-' + new Date().getTime().toString() + '-' + this.idSeq.toString();
   }
 
-  loadHistory(): ChatMessage[] {
-    let file = this.sandbox.readJson<AgentSessionFile>(SESSION_FILE, emptySessionFile());
+  async loadHistory(): Promise<ChatMessage[]> {
+    return await this.serialize<ChatMessage[]>(async (): Promise<ChatMessage[]> => {
+    let file = this.readSessionFile();
     let messages = file.messages.slice();
     // v1 files only contained messages. Normalize them into the append-only
     // envelope on first read so restart/replay keeps a stable sequence.
-    if (file.schemaVersion === undefined || file.entries === undefined) {
+    if (file.schemaVersion !== 2) {
       file = this.migrateLegacyFile(file);
-      this.sandbox.writeJsonAtomic(SESSION_FILE, file as Object);
+      await this.writeFile(file);
     }
     // 崩溃恢复（§4.1a）：加载即清洗尾部空 assistant 占位。
     while (messages.length > 0) {
@@ -78,6 +82,7 @@ export class SandboxSessionStore implements AdapterSessionStore {
       }
     }
     return messages;
+    });
   }
 
   sessionExists(): boolean {
@@ -87,6 +92,7 @@ export class SandboxSessionStore implements AdapterSessionStore {
   /** 归档图片到沙箱 assets/（§4.4 uris 路径）。任一失败抛错=发送失败，不允许丢图照发。 */
   async adoptImages(uris: string[]): Promise<string[]> {
     let adopted: string[] = [];
+    try {
     for (let i = 0; i < uris.length; i++) {
       let uri = uris[i].trim();
       if (uri.length === 0) {
@@ -103,6 +109,25 @@ export class SandboxSessionStore implements AdapterSessionStore {
       adopted.push('file://' + target);
     }
     return adopted;
+    } catch (error) {
+      await this.discardAdoptedImages(adopted);
+      throw error as Error;
+    }
+  }
+
+  async discardAdoptedImages(paths: string[]): Promise<void> {
+    let directory = this.sandbox.resolve(ASSETS_DIR);
+    let prefix = 'file://' + directory + '/';
+    for (let i = 0; i < paths.length; i++) {
+      if (!paths[i].startsWith(prefix)) throw new Error('invalid adopted image path');
+      let name = paths[i].substring(prefix.length);
+      if (name.length === 0 || name === '.' || name === '..' || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+        throw new Error('invalid adopted image path');
+      }
+      let path = this.sandbox.resolve(ASSETS_DIR + '/' + name);
+      this.sandbox.storageRef().removeFile(path);
+      if (this.sandbox.storageRef().exists(path)) throw new Error('adopted image cleanup failed');
+    }
   }
 
   private uniqueAssetName(fileName: string): string {
@@ -126,6 +151,7 @@ export class SandboxSessionStore implements AdapterSessionStore {
     this.sandbox.storageRef().ensureDir(this.sandbox.resolve(ASSETS_DIR));
     let sourceFile: fileIo.File | null = null;
     let targetFile: fileIo.File | null = null;
+    let copied: boolean = false;
     try {
       // source 用 fileIoOpenTarget（datashare URI 原样、file:/// 剥前缀），系统走 URI 授权。
       sourceFile = await fileIo.open(fileIoOpenTarget(sourceUri), fileIo.OpenMode.READ_ONLY);
@@ -135,6 +161,7 @@ export class SandboxSessionStore implements AdapterSessionStore {
       let buffer = new ArrayBuffer(stat.size);
       await fileIo.read(sourceFile.fd, buffer);
       await fileIo.write(targetFile.fd, buffer);
+      copied = true;
     } finally {
       if (targetFile !== null) {
         try {
@@ -148,11 +175,15 @@ export class SandboxSessionStore implements AdapterSessionStore {
         } catch (e) {
         }
       }
+      if (!copied && targetFile !== null) {
+        this.sandbox.storageRef().removeFile(targetPath);
+        if (this.sandbox.storageRef().exists(targetPath)) throw new Error('adopted image cleanup failed');
+      }
     }
   }
 
-  private persist(messages: ChatMessage[]): void {
-    let previous = this.sandbox.readJson<AgentSessionFile>(SESSION_FILE, emptySessionFile());
+  private async persist(messages: ChatMessage[]): Promise<void> {
+    let previous = this.readSessionFile();
     let entries: AgentSessionPersistedEntry[] = previous.entries === undefined ? [] : previous.entries.slice();
     let sequence = previous.sequence === undefined ? entries.length : previous.sequence;
     let aligned = entries.length === messages.length;
@@ -176,23 +207,45 @@ export class SandboxSessionStore implements AdapterSessionStore {
     }
     let file: AgentSessionFile = { schemaVersion: 2, sequence: sequence,
       messages: messages, entries: entries };
-    this.sandbox.writeJsonAtomic(SESSION_FILE, file as Object);
+    await this.writeFile(file);
   }
 
-  appendUser(message: ChatMessage): void {
-    let messages = this.loadRaw();
-    messages.push(message);
-    this.persist(messages);
+  private async writeFile(file: AgentSessionFile): Promise<void> {
+    await AtomicTextWriter.write(this.sandbox.storageRef(), this.sandbox.resolve(SESSION_FILE),
+      stringifyJsonCompat(file as Object, 2) + '\n');
   }
 
-  appendAssistant(message: ChatMessage): string {
+  private serialize<T>(action: () => Promise<T>): Promise<T> {
+    let key = this.sandbox.resolve(SESSION_FILE);
+    let previous = SandboxSessionStore.pending.get(key);
+    let ready = previous === undefined ? Promise.resolve() : previous;
+    let work = ready.then(action);
+    let tail = work.then((): void => {}, (_error: Error): void => {});
+    SandboxSessionStore.pending.set(key, tail);
+    return work.finally((): void => {
+      if (SandboxSessionStore.pending.get(key) === tail) SandboxSessionStore.pending.delete(key);
+    });
+  }
+
+  async appendUser(message: ChatMessage): Promise<void> {
+    await this.serialize<void>(async (): Promise<void> => {
     let messages = this.loadRaw();
     messages.push(message);
-    this.persist(messages);
+    await this.persist(messages);
+    });
+  }
+
+  async appendAssistant(message: ChatMessage): Promise<string> {
+    return await this.serialize<string>(async (): Promise<string> => {
+    let messages = this.loadRaw();
+    messages.push(message);
+    await this.persist(messages);
     return message.id;
+    });
   }
 
-  updateAssistant(messageId: string, content: string, trace: string[], thinking: string): void {
+  async updateAssistant(messageId: string, content: string, trace: string[], thinking: string): Promise<void> {
+    await this.serialize<void>(async (): Promise<void> => {
     let messages = this.loadRaw();
     for (let i = 0; i < messages.length; i++) {
       if (messages[i].id === messageId) {
@@ -202,22 +255,41 @@ export class SandboxSessionStore implements AdapterSessionStore {
         break;
       }
     }
-    this.persist(messages);
+    await this.persist(messages);
+    });
   }
 
-  deleteMessage(messageId: string): void {
+  async deleteMessage(messageId: string): Promise<void> {
+    await this.serialize<void>(async (): Promise<void> => {
     let messages = this.loadRaw().filter((item: ChatMessage): boolean => item.id !== messageId);
-    this.persist(messages);
+    await this.persist(messages);
+    });
   }
 
-  clear(): void {
-    this.persist([]);
+  async clear(): Promise<void> {
+    await this.serialize<void>(async (): Promise<void> => { await this.persist([]); });
   }
 
   // 原样加载（不清洗占位）：写路径要看见自己刚 append 的占位。
   private loadRaw(): ChatMessage[] {
-    let file = this.sandbox.readJson<AgentSessionFile>(SESSION_FILE, emptySessionFile());
+    let file = this.readSessionFile();
     return file.messages.slice();
+  }
+
+  private readSessionFile(): AgentSessionFile {
+    let content = this.sandbox.readTextForUpdate(SESSION_FILE);
+    if (content === null) return emptySessionFile();
+    let file: AgentSessionFile | null = null;
+    try { file = parseJsonCompat<AgentSessionFile | null>(content); }
+    catch (_error) { throw new Error('agent session is unreadable'); }
+    if (file === null || !Array.isArray(file.messages)) throw new Error('agent session is unreadable');
+    if (file.schemaVersion !== undefined && file.schemaVersion !== 1 && file.schemaVersion !== 2) {
+      throw new Error('unsupported agent session version');
+    }
+    if (file.schemaVersion === 2 && (!Array.isArray(file.entries) || !Number.isSafeInteger(file.sequence) || file.sequence < 0)) {
+      throw new Error('agent session is unreadable');
+    }
+    return file;
   }
 
   private migrateLegacyFile(file: AgentSessionFile): AgentSessionFile {

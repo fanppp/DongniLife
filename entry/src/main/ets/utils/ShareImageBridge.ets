@@ -2,9 +2,9 @@ import { Want, wantConstant } from '@kit.AbilityKit';
 import { systemShare } from '@kit.ShareKit';
 import { AppLogger } from './AppLogger';
 import { parseJsonCompat, stringifyJsonCompat } from './JsonCompat';
+import { PENDING_SHARE_IMAGE_REQUEST_KEY } from '../ports/share/ShareImageNavigationPort';
 
-export const PENDING_SHARE_IMAGE_REQUEST_KEY: string = 'pendingShareImageRequest';
-export const SHARE_MEMORY_SAVE_REQUEST_KEY: string = 'pendingShareMemorySave';
+export { PENDING_SHARE_IMAGE_REQUEST_KEY, SHARE_MEMORY_SAVE_REQUEST_KEY } from '../ports/share/ShareImageNavigationPort';
 
 const MAX_SHARE_IMAGE_COUNT: number = 9;
 const IMAGE_URI_PATTERN: RegExp = /\.(jpe?g|png|webp|heic|heif|avif|bmp|gif|dng)(\?|#|$)/i;
@@ -20,18 +20,22 @@ export interface ShareImageRequest {
 // 通过 AppStorage 通知 Index 打开截图分析页。真正的图片过滤在解析阶段完成，
 // 非图片分享（如资料卡 JSON）不会产生任何请求。
 export class ShareImageBridge {
+  private static sequence: number = 0;
+  private static publishedSequence: number = 0;
   static enqueueWant(want: Want): void {
     if (want.action !== 'ohos.want.action.sendData' && want.action !== 'ohos.want.action.sendMultipleData') {
       return;
     }
+    let sequence = ++ShareImageBridge.sequence;
     ShareImageBridge.resolveUris(want).then((uris: string[]) => {
-      if (uris.length === 0) { return; }
+      if (uris.length === 0 || sequence < ShareImageBridge.publishedSequence) { return; }
       let request: ShareImageRequest = {
         uris: uris,
-        token: String(Date.now()) + '-' + String(uris.length),
+        token: String(Date.now()) + '-' + sequence.toString(),
         receivedAt: Date.now()
       };
       AppLogger.info('Share', 'IMAGE_SHARE_RECEIVED count=' + uris.length);
+      ShareImageBridge.publishedSequence = sequence;
       AppStorage.setOrCreate(PENDING_SHARE_IMAGE_REQUEST_KEY, stringifyJsonCompat(request));
     }).catch((e: Error) => {
       AppLogger.warnCause('Share', 'Resolve shared image uris failed', e);
@@ -55,8 +59,10 @@ export class ShareImageBridge {
     }
   }
 
-  static clearRequest(): void {
+  static clearRequestIfMatches(expected: string): boolean {
+    if (expected.length === 0 || (AppStorage.get<string>(PENDING_SHARE_IMAGE_REQUEST_KEY) || '') !== expected) return false;
     AppStorage.setOrCreate(PENDING_SHARE_IMAGE_REQUEST_KEY, '');
+    return true;
   }
 
   private static async resolveUris(want: Want): Promise<string[]> {

@@ -1,5 +1,6 @@
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
-import { CloudModelConfig, CloudModelPort } from '../../utils/CloudModelClient';
+import { CloudModelPort } from '../../ports/model/CloudModelPort';
+import { CloudModelConfig } from '../../utils/CloudModelClient';
 import { AgentModuleRegistry } from '../../agent-core/module/AgentModule';
 import { MainAgentModule } from '../../agents/main/MainAgentModule';
 import { HealthAgentModule } from '../../agents/health/HealthAgentModule';
@@ -10,6 +11,7 @@ import { AgentDeps } from '../../adapters/agent/AgentAdapterTypes';
 import { createAgentModuleAdapter, AgentAdapterBundle } from '../../adapters/agent/AgentAdapterFactory';
 import { RuntimeAgentTarget } from '../../adapters/agent/RuntimeAgentTarget';
 import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
+import { AgentConcurrencyPort } from '../../agent-core/runtime/AgentRuntimeTypes';
 
 export interface AgentCompositionResult {
   directory: AgentDirectory;
@@ -19,7 +21,8 @@ export interface AgentCompositionResult {
 
 export class AgentCompositionService {
   static initialize(filesDir: string, storage: DataManagerStorage, modelPort: CloudModelPort,
-    configProvider: () => CloudModelConfig): AgentCompositionResult {
+    configProvider: () => CloudModelConfig, concurrency?: AgentConcurrencyPort,
+    onCleanupBlocked?: (retry: () => Promise<boolean>) => () => void): AgentCompositionResult {
     let directory = new AgentDirectory(storage);
     let main = new MainAgentModule();
     let health = new HealthAgentModule();
@@ -40,14 +43,16 @@ export class AgentCompositionService {
       modelPort: modelPort,
       storage: storage,
       filesDirProvider: (): string => filesDir,
-      configProvider: configProvider
+      configProvider: configProvider,
+      concurrency: concurrency,
+      onCleanupBlocked: onCleanupBlocked
     };
     let healthBundle = createAgentModuleAdapter(health, storage, filesDir, deps);
     let travelBundle = createAgentModuleAdapter(travel, storage, filesDir, deps);
     let healthTarget = new RuntimeAgentTarget(healthBundle.spec, healthBundle.runtimeSpec,
-      healthBundle.runtime, healthBundle.scopeFactory);
+      healthBundle.runtime, healthBundle.scopeFactory, undefined, (): Promise<void> => healthBundle.auditSubscriber.flush());
     let travelTarget = new RuntimeAgentTarget(travelBundle.spec, travelBundle.runtimeSpec,
-      travelBundle.runtime, travelBundle.scopeFactory);
+      travelBundle.runtime, travelBundle.scopeFactory, undefined, (): Promise<void> => travelBundle.auditSubscriber.flush());
     healthTarget.subscribe((event): void => { healthBundle.auditSubscriber.onEvent(event); });
     travelTarget.subscribe((event): void => { travelBundle.auditSubscriber.onEvent(event); });
     let targets = new AgentTargetRegistry();

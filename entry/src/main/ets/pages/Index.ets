@@ -1,114 +1,61 @@
 import { AppTheme } from '../utils/AppTheme';
-import { SyncMetrics } from '../datamanager/SyncMetrics';
-import { ModelStreamActivity } from '../datamanager/ModelStreamActivity';
+import { PageBootstrapPort } from '../ports/home/PageBootstrapPort';
+import { SYNC_REMINDER_SUPPRESSED_KEY, SYNC_REMINDER_FIRST_OPENED_AT_KEY } from '../ports/platform/MainPageStorageKeys';
+import { ModelStreamActivity } from '../domain/data/ModelStreamActivity';
 import { ModelStreamActivityPanel } from '../components/ModelStreamActivityPanel';
-import { CalendarMemoryStore } from '../utils/calendar/CalendarMemoryStore';
-import { MailStore } from '../utils/mail/MailStore';
-import { StartupSourceSync, StartupSourceSelection, StartupSourceActions, StartupSyncProgress,
-  STARTUP_SOURCE_SYNC_ENABLED_KEY } from '../utils/StartupSourceSync';
-import { notificationManager } from '@kit.NotificationKit';
+import { SyncCancelledError } from '../domain/data/SyncCancelledError';
+import { StartupSyncProgress,
+  STARTUP_SOURCE_SYNC_ENABLED_KEY } from '../ports/data/StartupSyncPort';
+import { SourceReadinessSnapshot } from '../ports/data/SourceReadinessPort';
 import { showCalendarConsentDialog } from '../components/CalendarConsentDialog';
-import { COLLECTION_REMINDER_REQUEST_KEY, CollectionReminderService } from '../utils/CollectionReminderService';
-import { promptAction, router, window } from '@kit.ArkUI';
-import { http } from '@kit.NetworkKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { COLLECTION_REMINDER_REQUEST_KEY, CollectionReminderPort } from '../ports/data/CollectionReminderPort';
+import { promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { JSON as ArkJSON, util } from '@kit.ArkTS';
-import { camera, cameraPicker } from '@kit.CameraKit';
-import { image } from '@kit.ImageKit';
-import { fileIo, fileUri } from '@kit.CoreFileKit';
-import { cryptoFramework } from '@kit.CryptoArchitectureKit';
-import fs from '@ohos.file.fs';
+import { CloudLogViewModel } from '../services/chat/CloudLogViewModel';
+import { chatSnapshotImageFromLog } from '../services/chat/ChatRunProjection';
+import { ImageEncodingPort } from '../ports/platform/ImageEncodingPort';
 import { CollectionPage } from './collection/CollectionPage';
 import { ChatPage } from './chat/ChatPage';
-import { ChatVoiceOrchestrator, ChatVoiceTtsConfig } from './chat/ChatVoiceOrchestrator';
+import { VoiceHostPort } from '../ports/voice/VoiceHostPort';
+import { MainVoiceViewModel } from '../services/voice/MainVoiceViewModel';
 import {
   CHAT_MODE_CLOUD_AGENT,
-  chatInputAfterAcceptedSend,
-  chatLocalInferenceStateIsStale
+  chatInputAfterAcceptedSend
 } from './chat/ChatPageTypes';
 import {
-  CHAT_IMAGE_ATTACHMENT_MAX_COUNT,
-  chatCanSendMessageWithImages,
-  chatCloudUserContentWithImages,
-  chatMessageTextForSendWithImages,
-  hasChatImageAttachments,
-  normalizeChatImageAttachments
-} from './chat/ChatAttachmentPolicy';
-import {
-  LOCAL_CHAT_IMAGE_MAX_COUNT,
-  buildLocalChatMultimodalPrompt,
-  cleanupLocalChatPreparedImages,
-  prepareLocalChatImages
-} from './chat/LocalChatImagePrompt';
-import { buildNativeLocalChatHistoryContents } from './chat/LocalChatHistory';
-import {
-  CHAT_MESSAGE_KIND_CHAT,
-  CHAT_MESSAGE_KIND_CONTEXT_NOTICE,
-  CHAT_MESSAGE_KIND_TASK_RESULT,
-  CHAT_MESSAGE_KIND_TASK_TRACE,
-  CHAT_MODE_LOCAL_INFERENCE,
   ChatMessage,
   ChatSessionRecord,
-  ChatSessionSummary,
-  chatMessageImagePaths,
-  createChatMessage,
-  splitAssistantThinkingContent
+  ChatSessionSummary
 } from './chat/ChatSessionTypes';
+import { ChatDisplayViewModel } from '../services/chat/ChatMessageProjection';
+import { HomeStartupCallbacks, HomeStartupViewModel } from '../services/home/HomeStartupViewModel';
+import { MainPageViewModel } from '../services/home/MainPageViewModel';
+import { MainPageLifecycleSnapshot } from '../services/home/MainPageLifecycleViewModel';
+import { PageResourcePort } from '../ports/home/PageResourcePort';
+import { MainSettingsNavigationViewModel, SettingsSelectionSnapshot } from '../services/settings/MainSettingsNavigationViewModel';
+import { ChatVoiceMetadata } from './chat/VoiceInteractionTypes';
+import { VoiceViewSnapshot } from '../ports/voice/MainVoicePort';
 import {
-  ChatVoiceMetadata,
-  VoiceInteractionStatus
-} from './chat/VoiceInteractionTypes';
-import {
-  CHAT_STREAM_DISPLAY_TICK_MS,
-  ChatStreamDisplayPacer,
-  ChatStreamDisplaySnapshot,
-  createEmptyChatStreamDisplaySnapshot
+  ChatStreamDisplaySnapshot
 } from './chat/ChatStreamDisplayPacer';
 import {
-  CHAT_CONTEXT_COMPRESSION_NOTICE,
-  CHAT_CONTEXT_COMPRESSION_THRESHOLD_PERCENT_DEFAULT,
-  CHAT_CONTEXT_RECENT_ROUNDS_DEFAULT,
-  ChatContextBudgetSettings,
-  ChatContextCompressionSplit,
-  buildChatContextBudgetSettings,
-  buildCloudContextMessagesAfterExistingSummaryCoverage,
-  buildCloudContextMessagesWithCurrentRequest,
-  buildLocalExtractiveChatSummary,
-  contextSummaryMessageCountForCoverage,
-  estimateCloudContextTokens,
-  messagesAfterExistingContextSummaryCoverage,
-  messagesAfterKnownContextSummaryCoverage,
-  messagesWithoutCurrentRequest,
-  nonRetreatingContextSummaryUntilMessageId,
-  shouldCompressCloudContext,
-  shouldAppendContextCompressionNotice,
-  splitChatMessagesForContextCompressionExact
+  ChatContextBudgetSettings
 } from './chat/ChatContextBudget';
-import { ChatSessionViewState } from './chat/ChatSessionController';
+import { ChatSessionViewState } from '../domain/chat/ChatSessionViewState';
+import { chatSessionMutationIsBusy } from '../domain/chat/ChatSessionMutationPolicy';
 import { HomePage } from './home/HomePage';
 import {
-  HOME_TASK_SOURCE_EVENT_LIMIT,
-  HomeTaskSuggestion,
-  buildHomeTaskSuggestionPrompt,
-  parseHomeTaskSuggestions
+  HomeTaskSuggestion
 } from './home/HomeTaskSuggestion';
 import {
-  HOME_COMFORT_CHAT_WINDOW_DAYS,
   HomeComfortChatMessage,
   HomeComfortConcern,
   HomeComfortReadError,
-  buildHomeComfortChatMessages,
-  buildHomeComfortConcernPrompt,
-  homeComfortInputIdentity,
-  parseHomeComfortConcerns,
-  parseHomeComfortReply
 } from './home/HomeEmotionalSupport';
 import { HomeComfortChatStore } from './home/HomeComfortChatStore';
-import { HomeComfortConcernStore } from './home/HomeComfortConcernStore';
 import { mainTabBackgroundColor, mainTabIcon, mainTabLabel, MainTabIndex } from './main/MainTabConfig';
 import { FLOATING_MAIN_TABS_INSET, FloatingMainTabs, supportsFloatingMainTabs } from './main/FloatingMainTabs';
-import { applyPageStatusBar } from '../utils/PageStatusBar';
+import { PageWindowViewModel } from '../services/home/PageWindowViewModel';
 import { FirstLaunchOnboarding } from './onboarding/FirstLaunchOnboarding';
 import {
   FIRST_LAUNCH_ONBOARDING_STORAGE_KEY,
@@ -117,265 +64,69 @@ import {
 } from './onboarding/OnboardingTypes';
 import { SettingsCenterPage } from './settings/SettingsCenterPage';
 import {
-  SETTINGS_SECTION_NONE, SettingsSectionId, SettingsScrollTarget, isSettingsSectionSelected, settingsParentSection
+  SETTINGS_SECTION_NONE, SettingsSectionId, SettingsScrollTarget
 } from './settings/SettingsCenterTypes';
-import { AiLoginGuard } from '../components/AiLoginGuard';
-import { AiServiceAccess, AI_LOGIN_REQUIRED_MESSAGE, HUAWEI_ACCOUNT_SESSION_KEY } from '../utils/AiServiceAccess';
-import {
-  CloudChatCompletionOptions,
-  CloudChatMessage,
-  CloudModelClient,
-  CloudModelConfig,
-  cloudDeciderApiKey,
-  cloudPlannerApiKey
-} from '../utils/CloudModelClient';
-import {
-  createEmptyCollectionViewModels,
-  createEmptyHomeProfileViewModel
-} from '../datamanager/DataManagerFacade';
-import {
-  CollectionViewModel,
-  DataManagerModelConfig,
-  DataManagerProgress,
-  HomeDomainViewModel,
-  HomeProfileViewModel,
-  IndexedEvent,
-  QueryOptions,
-  QueryResult
-} from '../datamanager/DataManagerTypes';
-import { createQueryEventsTool } from '../datamanager/DataManagerQueryEventsTool';
-import { DataManagerStorage } from '../datamanager/DataManagerStorage';
-import { AgentCompositionService } from '../services/agent/AgentCompositionService';
-import { AgentWorkspaceService } from '../services/agent/AgentWorkspaceService';
-import { MainChatPromptService } from '../services/chat/MainChatPromptService';
-import { MainChatStreamViewModel } from '../services/chat/MainChatStreamViewModel';
-import { MainChatRunService } from '../services/chat/MainChatRunService';
-import { MainChatRunStateService } from '../services/chat/MainChatRunStateService';
-import { MainChatStreamPersistenceService } from '../services/chat/MainChatStreamPersistenceService';
-import { MainChatSessionViewModel } from '../services/chat/MainChatSessionViewModel';
-import { MainDataManagerService } from '../services/data/MainDataManagerService';
-import { MainSourceSyncService } from '../services/data/MainSourceSyncService';
-import { DataSyncOperationKind } from '../services/data/DataSyncOperationCoordinator';
-import { DataSyncProgressProjector, DataSyncProgressSnapshot } from '../services/data/DataSyncProgressProjector';
-import { DataSyncOutcomePolicy } from '../services/data/DataSyncOutcomePolicy';
-import { DataSyncCommandService, DataSyncConfigPort } from '../services/data/DataSyncCommandService';
-import { DataSyncRetryPolicy } from '../services/data/DataSyncRetryPolicy';
-import { DataSyncLifecycleCallbacks, DataSyncLifecycleService } from '../services/data/DataSyncLifecycleService';
-import { DataSyncStartupOutcomePolicy } from '../services/data/DataSyncStartupOutcomePolicy';
-import { MainVoiceService } from '../services/voice/MainVoiceService';
-import { VoiceConfigPort, VoiceConversationPort, VoiceEventPort, VoiceHostPort, VoiceRuntimePort } from '../services/voice/VoiceHostPort';
-import { AvatarConfigPort, MainAvatarService } from '../services/avatar/MainAvatarService';
-import { MainHomeViewModel } from '../services/home/MainHomeViewModel';
-import { MainDataSyncViewModel } from '../services/home/MainDataSyncViewModel';
-import { ProfileShareAnalysisService } from '../services/share/ProfileShareAnalysisService';
-import { ProfileShareSnapshotService, ProfileShareSnapshotInput } from '../services/share/ProfileShareSnapshotService';
-import { ProfileShareStreamService } from '../services/share/ProfileShareStreamService';
-import { AGENT_ROUTE_REQUEST_KEY, agentRouteTargetForDomain, consumeAgentRouteIntent } from '../services/agent/AgentRouteIntent';
-import { MainAgentModule } from '../agents/main/MainAgentModule';
+import { AiAccessPort, AI_LOGIN_REQUIRED_MESSAGE, HUAWEI_ACCOUNT_SESSION_KEY } from '../ports/platform/AiAccessPort';
+import { createEmptyCollectionViewModels } from '../domain/collection/CollectionInitialState';
+import { createEmptyHomeProfileViewModel } from '../domain/home/HomeInitialState';
+import { HomeDataProjection } from '../ports/data/HomeDataQueryPort';
+import { DataManagerModelConfig, DataManagerProgress } from '../domain/data/SyncTypes';
+import { HomeDomainViewModel } from '../domain/home/HomeModels';
+import { MainAgentViewModel } from '../services/agent/MainAgentViewModel';
+import { HomeComfortChatResult } from '../usecases/home/HomeComfortChatUseCase';
+import { PlannerTestViewModel } from '../services/chat/PlannerTestViewModel';
+import { MainChatViewModel } from '../services/chat/MainChatViewModel';
+import { MainAvatarViewModel } from '../services/avatar/MainAvatarViewModel';
+import { ChatAttachmentAddResult, ChatAttachmentViewModel } from '../services/chat/ChatAttachmentViewModel';
+import { ChatRunStatePort } from '../ports/chat/ChatRunStatePort';
+import { ChatStreamPersistencePort } from '../ports/chat/ChatStreamPersistencePort';
+import { MainDataLifecyclePort } from '../ports/data/MainDataLifecyclePort';
+import { SourceSyncPort } from '../ports/data/SourceSyncPort';
+import { DataSyncOperationKind } from '../ports/data/DataSyncCommandPort';
+import { DataSyncProgressSnapshot } from '../ports/data/DataSyncProgressPort';
+import { DataSyncLifecycleCallbacks } from '../ports/data/DataSyncLifecyclePort';
+import { AvatarForegroundViewModel } from '../services/avatar/AvatarForegroundViewModel';
+import { HomeAiSnapshot, HomeComfortRefreshResult, HomeComfortRefreshState, MainHomeViewModel } from '../services/home/MainHomeViewModel';
+import { MainChatBundle, MainCompositionRoot, MainDataBundle, MainModelBundle, MainPageBundle, MainPageDependencies } from '../composition/MainCompositionRoot';
+import { SyncProgressTimer } from '../services/data/SyncProgressTimer';
+import { DataSyncViewSnapshot, MainDataSyncViewModel, SyncProgressUpdate } from '../services/home/MainDataSyncViewModel';
+import { StartupSyncSettingViewModel } from '../services/data/StartupSyncSettingViewModel';
+import { SyncReminderViewModel, SyncReminderViewSnapshot } from '../services/data/SyncReminderViewModel';
+import { ProfileShareSnapshotInput } from '../ports/share/ProfileShareSnapshotPort';
+import { ProfileShareReceiveActions, ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
+import { ShareImageNavigationPort, PENDING_SHARE_IMAGE_REQUEST_KEY,
+  SHARE_MEMORY_SAVE_REQUEST_KEY } from '../ports/share/ShareImageNavigationPort';
+import { AGENT_ROUTE_REQUEST_KEY } from '../ports/agent/AgentRoutePort';
+import { AgentRouteViewModel } from '../services/agent/AgentRouteViewModel';
 import {
   AgentChatTurn,
   AgentDetail,
   AgentOverview
 } from '../services/agent/AgentTypes';
-import { AgentMemoryEntry } from '../services/agent/AgentMemory';
 import { AgentsPage } from './agents/AgentsPage';
-import { RecService } from '../recommend/RecService';
-import { RecommendationCompositionService } from '../services/recommend/RecommendationCompositionService';
-import { RecommendationCoordinatorBindings, RecommendationCoordinatorService } from '../services/recommend/RecommendationCoordinatorService';
-import { MealScenario, MEAL_SCENARIO_ID, mapEatEventToSummary } from '../recommend/meal/MealScenario';
-import { ExpressScenario, EXPRESS_SCENARIO_ID } from '../recommend/express/ExpressScenario';
-import {
-  TripScenario,
-  TRIP_SCENARIO_ID,
-  TripFencePayload,
-  emptyTripFencePayload,
-  normalizeCityName,
-  stringifyTripFencePayload
-} from '../recommend/trip/TripScenario';
-import { RecSignals, REC_SIGNALS_FILE_EXPRESS, REC_SIGNALS_FILE_TRIP } from '../recommend/RecSignals';
-import { RecLocationService } from '../utils/RecLocationService';
-import { AmapPoiSearch } from '../utils/AmapPoiSearch';
-import {
-  RecPoolItem,
-  RecScenarioDeps,
-  RecEventSummary,
-  RecSignal,
-  RecTrigger,
-  REC_TRIGGER_EXPRESS_DETECTED,
-  REC_TRIGGER_LOCATION_FENCE,
-  REC_TRIGGER_MEAL_LOGGED,
-  REC_TRIGGER_TIME_WINDOW,
-  REC_TRIGGER_TRIP_PLANNED
-} from '../recommend/RecTypes';
-import { recTimeSlotOf, recIsMealSlot } from '../recommend/RecTime';
-import { USER_PROFILE_FIELDS, UserProfileFieldDef, UserProfileStore, UserProfileValue, UserProfileValues } from '../utils/UserProfileStore';
+import { MainRecommendationViewModel } from '../services/recommend/MainRecommendationViewModel';
+import { RecPoolItem } from '../recommend/RecTypes';
 import { DEFAULT_GALLERY_AMAP_WEB_KEY } from '../utils/gallery/GallerySettingsDefaults';
-import { nowIsoLocal, summarizeText } from '../datamanager/DataManagerUtils';
 import {
-  AvatarGenerateRequest,
   AvatarGenerationMode,
   AvatarHomeViewModel,
   AvatarProviderConfig,
   AvatarVersionViewModel,
   avatarErrorMessage
-} from '../datamanager/avatar/AvatarTypes';
+} from '../domain/avatar/AvatarTypes';
 import { dataManagerError, dataManagerInfo, dataManagerWarn } from '../datamanager/DataManagerLog';
 import { AppLogger, appLogOperation } from '../utils/AppLogger';
 import { DEBUG_ENABLED_STORAGE_KEY, DebugSettings } from '../utils/DebugSettings';
-import { AgentScopeFactory } from '../agent-core/module/AgentScopeFactory';
-import { AgentRunService } from '../services/agent/AgentRunService';
-import { ChatPageViewModel } from './chat/ChatPageViewModel';
-import { ChatContextComposer } from './chat/ChatContextComposer';
-import { initializeChatCloudConfigStorage, readChatCloudConfig } from '../utils/ChatCloudConfig';
-import { ChatToolExecutionContext, ChatToolRegistry, createDefaultChatToolRegistry } from '../utils/ChatToolRegistry';
-import { GalleryPhotoPicker } from '../utils/gallery/GalleryPhotoPicker';
-import { normalizeVoiceTtsPreset } from '../utils/voice/VoiceTtsPresets';
-import { WorkflowStorage, SystemResourceManagerReader } from '../utils/WorkflowStorage';
+import { MainSettingsPort } from '../ports/data/MainSettingsPort';
 import { showToastSafely } from '../utils/PromptSafe';
-import { buildCloudOutputLog } from '../utils/CloudLogOutput';
-import {
-  currentLocalDateKey,
-  formatLocalDateKey,
-  offsetLocalDate
-} from '../utils/DateUtils';
-import {
-  DEFAULT_ENDPOINT_CONFIG,
-  LEGACY_ENDPOINT_CONFIG,
-  configuredEndpointSecretOrDefault,
-  configuredEndpointValueOrDefault
-} from '../config/DefaultEndpointConfig';
-import { stringifyJsonCompat } from '../utils/JsonCompat';
-import { buildUserProfilePromptBlock, publishUserProfilePromptBlock } from '../utils/UserProfilePrompt';
+import { configuredEndpointSecretOrDefault } from '../config/DefaultEndpointConfig';
 import {
   ensureAiGeneratedTextNotice
 } from '../utils/AiGeneratedContent';
-import {
-  ProfileKnockShareService,
-  ProfileShareEnvelope,
-  ProfileShareReceivedEvent
-} from '../utils/ProfileKnockShareService';
-import {
-  PENDING_SHARE_IMAGE_REQUEST_KEY,
-  SHARE_MEMORY_SAVE_REQUEST_KEY,
-  ShareImageBridge,
-  ShareImageRequest
-} from '../utils/ShareImageBridge';
+import { ProfileShareEnvelope } from '../domain/share/ProfileShareTypes';
+import { ProfileKnockSharePort, ProfileShareReceivedEvent } from '../ports/share/ProfileKnockSharePort';
 
-// 首页总入口：负责把 ClawMate 业务 UI、本地端侧推理、云端 Planner/Decider、
-// 模型下载/调试工具和 PC 侧 HDC Agent 控制入口串起来。各业务 tab 的展示 UI
-// 下沉到 home/collection/task，避免 Index.ets 继续膨胀。
-const HOME_COMFORT_CHAT_SCENE_ID: number = 3;
-const SYNC_REMINDER_SUPPRESSED_KEY: string = 'syncReminderSuppressed';
-const SYNC_REMINDER_FIRST_OPENED_AT_KEY: string = 'syncReminderFirstOpenedAt';
-const MAIN_VOICE_OWNER_ID: string = 'main-index';
-
-interface HdcHealthResponse {
-  status: string;
-  message?: string;
-  hdc_connected?: boolean;
-  target?: string;
-  tunnel_ready?: boolean;
-  fport_ready?: boolean;
-  rport_ready?: boolean;
-  rport_listening?: boolean;
-  rport_listen_check_supported?: boolean;
-  app_server_url?: string;
-  app_server_urls?: string[];
-  pc_server_urls?: string[];
-  loop_alive?: boolean;
-}
-
-interface HdcHealthAttempt {
-  health: HdcHealthResponse | null;
-  message: string;
-}
-
-interface HdcConnectAttempt {
-  ok: boolean;
-  responseCode: number;
-  body: string;
-  message: string;
-  health?: HdcHealthResponse;
-}
-
-interface CloudAgentTaskSubmitResult {
-  success: boolean;
-  error: string;
-}
-
-interface CloudAgentTaskSubmitOptions {
-  switchToChat: boolean;
-  returnToHostAppOnFinish: boolean;
-}
-
-type CloudChatContextCompressionAction = 'none' | 'created' | 'reused' | 'updated';
-
-interface CloudChatContextPreparation {
-  messages: CloudChatMessage[];
-  usingCompressedContext: boolean;
-  summaryUpdated: boolean;
-  noticeNeeded: boolean;
-  compressionAction: CloudChatContextCompressionAction;
-  summary: string;
-  summaryUntilMessageId: string;
-  summaryMessageCount: number;
-  estimatedTokens: number;
-  originalEstimatedTokens: number;
-  retainedRounds: number;
-  currentRequestAtTail: boolean;
-  overBudgetAfterCompression: boolean;
-}
-
-
-type JsonValue = Object | string | number | boolean | null;
-type JsonMap = Record<string, JsonValue>;
-
-
-PersistentStorage.persistProp(FIRST_LAUNCH_ONBOARDING_STORAGE_KEY, '');
-PersistentStorage.persistProp(SYNC_REMINDER_SUPPRESSED_KEY, false);
-PersistentStorage.persistProp(SYNC_REMINDER_FIRST_OPENED_AT_KEY, '');
-initializeChatCloudConfigStorage();
-PersistentStorage.persistProp('voiceTtsBaseUrl', DEFAULT_ENDPOINT_CONFIG.voiceTtsBaseUrl);
-PersistentStorage.persistProp('voiceTtsApiKey', DEFAULT_ENDPOINT_CONFIG.voiceTtsApiKey);
-PersistentStorage.persistProp('voiceTtsModel', DEFAULT_ENDPOINT_CONFIG.voiceTtsModel);
-PersistentStorage.persistProp('voiceTtsVoice', DEFAULT_ENDPOINT_CONFIG.voiceTtsVoice);
-PersistentStorage.persistProp('voiceTtsStylePrompt', DEFAULT_ENDPOINT_CONFIG.voiceTtsStylePrompt);
-PersistentStorage.persistProp('voiceTtsRolePreset', DEFAULT_ENDPOINT_CONFIG.voiceTtsRolePreset);
-PersistentStorage.persistProp('voiceTtsStreamingEnabled', DEFAULT_ENDPOINT_CONFIG.voiceTtsStreamingEnabled);
-PersistentStorage.persistProp('chatContextCompressionThresholdPercent',
-  String(CHAT_CONTEXT_COMPRESSION_THRESHOLD_PERCENT_DEFAULT));
-PersistentStorage.persistProp('chatContextRecentRounds', String(CHAT_CONTEXT_RECENT_ROUNDS_DEFAULT));
-PersistentStorage.persistProp('avatarImageBaseUrl', DEFAULT_ENDPOINT_CONFIG.avatarImageBaseUrl);
-PersistentStorage.persistProp('avatarImageApiKey', DEFAULT_ENDPOINT_CONFIG.avatarImageApiKey);
-PersistentStorage.persistProp('avatarTextToImageModel', DEFAULT_ENDPOINT_CONFIG.avatarImageModel);
-PersistentStorage.persistProp('avatarImageToImageModel', DEFAULT_ENDPOINT_CONFIG.avatarImageModel);
-PersistentStorage.persistProp('avatarImageSize', DEFAULT_ENDPOINT_CONFIG.avatarImageSize);
-PersistentStorage.persistProp('avatarImageResponseFormat', DEFAULT_ENDPOINT_CONFIG.avatarImageResponseFormat);
-PersistentStorage.persistProp('avatarImageOutputFormat', DEFAULT_ENDPOINT_CONFIG.avatarImageOutputFormat);
-PersistentStorage.persistProp('avatarSequentialImageGeneration', 'disabled');
-PersistentStorage.persistProp('avatarImageStream', false);
-PersistentStorage.persistProp('avatarImageWatermark', DEFAULT_ENDPOINT_CONFIG.avatarImageWatermark);
-PersistentStorage.persistProp('chatDeepThinkingEnabled', false);
-PersistentStorage.persistProp('avatarImageTimeoutMs', 60000);
-PersistentStorage.persistProp('endpointDefault.cloudPlannerBaseUrl', '');
-PersistentStorage.persistProp('endpointDefault.cloudPlannerModel', '');
-PersistentStorage.persistProp('endpointDefault.cloudPlannerApiKey', '');
-PersistentStorage.persistProp('endpointDefault.cloudDeciderBaseUrl', '');
-PersistentStorage.persistProp('endpointDefault.cloudDeciderApiKey', '');
-PersistentStorage.persistProp('endpointDefault.cloudApiKey', '');
-PersistentStorage.persistProp('endpointDefault.cloudDeciderModel', '');
-PersistentStorage.persistProp('endpointDefault.voiceTtsBaseUrl', '');
-PersistentStorage.persistProp('endpointDefault.voiceTtsApiKey', '');
-PersistentStorage.persistProp('endpointDefault.voiceTtsModel', '');
-PersistentStorage.persistProp('endpointDefault.voiceTtsVoice', '');
-PersistentStorage.persistProp('endpointDefault.voiceTtsStylePrompt', '');
-PersistentStorage.persistProp('endpointDefault.avatarImageBaseUrl', '');
-PersistentStorage.persistProp('endpointDefault.avatarImageApiKey', '');
-PersistentStorage.persistProp('endpointDefault.avatarTextToImageModel', '');
-PersistentStorage.persistProp('endpointDefault.avatarImageToImageModel', '');
-PersistentStorage.persistProp('endpointDefault.avatarImageSize', '');
-PersistentStorage.persistProp('endpointDefault.avatarImageResponseFormat', '');
-PersistentStorage.persistProp('endpointDefault.avatarImageOutputFormat', '');
+MainCompositionRoot.initializeMainSettingsStorage();
 
 @Entry
 @Component
@@ -386,13 +137,10 @@ struct Index {
   @StorageLink(FIRST_LAUNCH_ONBOARDING_STORAGE_KEY) firstLaunchOnboardingVersion: string = '';
   @StorageLink(SYNC_REMINDER_SUPPRESSED_KEY) syncReminderSuppressed: boolean = false;
   @StorageLink(SYNC_REMINDER_FIRST_OPENED_AT_KEY) syncReminderFirstOpenedAt: string = '';
-  @State syncReminderVisible: boolean = false;
-  @State syncReminderDontRemindAgain: boolean = false;
+  @State syncReminderState: SyncReminderViewSnapshot = { visible: false, dontRemindAgain: false };
   @State @Watch('onCurrentTabChanged') currentTab: number = 0;
   private readonly floatingMainTabsEnabled: boolean = supportsFloatingMainTabs();
-  @State private pageVisible: boolean = false;
-  private appliedPageBackgroundColor: string = '';
-  private appliedNavigationBarColor: string = '';
+  @State private pageLifecycleState: MainPageLifecycleSnapshot = { visible: false };
   @StorageProp(DEBUG_ENABLED_STORAGE_KEY) @Watch('onDebugEnabledChanged') private debugEnabled: boolean = false;
   @StorageProp(PENDING_SHARE_IMAGE_REQUEST_KEY) @Watch('onPendingShareImageChanged')
   private pendingShareImageRequest: string = '';
@@ -401,42 +149,12 @@ struct Index {
   private shareMemorySaveToken: string = '';
   @StorageProp(HUAWEI_ACCOUNT_SESSION_KEY) @Watch('onAiAccountSessionChanged')
   huaweiAccountSessionActive: boolean = false;
-  @State @Watch('onChatAppearanceChanged') chatMode: string = CHAT_MODE_CLOUD_AGENT;
+  @State @Watch('onChatAppearanceChanged') chatSessionState: ChatSessionViewState = {
+    sessions: [], activeSessionId: '', activeMessages: [], mode: CHAT_MODE_CLOUD_AGENT, activeSession: null
+  };
   @State collectionModule: number = 0;
-  @State settingsSectionId: number = SETTINGS_SECTION_NONE;
-  @State private settingsScrollTarget: number = SettingsScrollTarget.None;
-  private settingsOriginTab: number = -1;
-  private settingsEntrySection: number = SETTINGS_SECTION_NONE;
-  @StorageLink('cloudPlannerBaseUrl') cloudPlannerBaseUrl: string = DEFAULT_ENDPOINT_CONFIG.cloudPlannerBaseUrl;
-  @StorageLink('cloudPlannerModel') cloudPlannerModel: string = DEFAULT_ENDPOINT_CONFIG.cloudPlannerModel;
-  @StorageLink('cloudPlannerApiKey') cloudPlannerApiKey: string = DEFAULT_ENDPOINT_CONFIG.cloudPlannerApiKey;
-  @StorageLink('cloudDeciderBaseUrl') cloudDeciderBaseUrl: string = DEFAULT_ENDPOINT_CONFIG.cloudDeciderBaseUrl;
-  @StorageLink('cloudDeciderApiKey') cloudDeciderApiKey: string = DEFAULT_ENDPOINT_CONFIG.cloudDeciderApiKey;
-  @StorageLink('cloudApiKey') cloudApiKey: string = DEFAULT_ENDPOINT_CONFIG.cloudApiKey;
-  @StorageLink('cloudDeciderModel') cloudDeciderModel: string = DEFAULT_ENDPOINT_CONFIG.cloudDeciderModel;
-  @StorageLink('voiceTtsBaseUrl') voiceTtsBaseUrl: string = DEFAULT_ENDPOINT_CONFIG.voiceTtsBaseUrl;
-  @StorageLink('voiceTtsApiKey') voiceTtsApiKey: string = DEFAULT_ENDPOINT_CONFIG.voiceTtsApiKey;
-  @StorageLink('voiceTtsModel') voiceTtsModel: string = DEFAULT_ENDPOINT_CONFIG.voiceTtsModel;
-  @StorageLink('voiceTtsVoice') voiceTtsVoice: string = DEFAULT_ENDPOINT_CONFIG.voiceTtsVoice;
-  @StorageLink('voiceTtsStylePrompt') voiceTtsStylePrompt: string = DEFAULT_ENDPOINT_CONFIG.voiceTtsStylePrompt;
-  @StorageLink('voiceTtsRolePreset') voiceTtsRolePreset: string = DEFAULT_ENDPOINT_CONFIG.voiceTtsRolePreset;
-  @StorageLink('voiceTtsStreamingEnabled') voiceTtsStreamingEnabled: boolean =
-    DEFAULT_ENDPOINT_CONFIG.voiceTtsStreamingEnabled;
-  @StorageLink('chatContextCompressionThresholdPercent') chatContextCompressionThresholdPercent: string =
-    String(CHAT_CONTEXT_COMPRESSION_THRESHOLD_PERCENT_DEFAULT);
-  @StorageLink('chatContextRecentRounds') chatContextRecentRounds: string = String(CHAT_CONTEXT_RECENT_ROUNDS_DEFAULT);
-  @StorageLink('avatarImageBaseUrl') avatarImageBaseUrl: string = DEFAULT_ENDPOINT_CONFIG.avatarImageBaseUrl;
-  @StorageLink('avatarImageApiKey') avatarImageApiKey: string = DEFAULT_ENDPOINT_CONFIG.avatarImageApiKey;
-  @StorageLink('avatarTextToImageModel') avatarTextToImageModel: string = DEFAULT_ENDPOINT_CONFIG.avatarImageModel;
-  @StorageLink('avatarImageToImageModel') avatarImageToImageModel: string = DEFAULT_ENDPOINT_CONFIG.avatarImageModel;
-  @StorageLink('avatarImageSize') avatarImageSize: string = DEFAULT_ENDPOINT_CONFIG.avatarImageSize;
-  @StorageLink('avatarImageResponseFormat') avatarImageResponseFormat: string = DEFAULT_ENDPOINT_CONFIG.avatarImageResponseFormat;
-  @StorageLink('avatarImageOutputFormat') avatarImageOutputFormat: string = DEFAULT_ENDPOINT_CONFIG.avatarImageOutputFormat;
-  @StorageLink('avatarSequentialImageGeneration') avatarSequentialImageGeneration: string = 'disabled';
-  @StorageLink('avatarImageStream') avatarImageStream: boolean = false;
-  @StorageLink('avatarImageWatermark') avatarImageWatermark: boolean = DEFAULT_ENDPOINT_CONFIG.avatarImageWatermark;
+  @State settingsSelection: SettingsSelectionSnapshot = { section: SETTINGS_SECTION_NONE, scrollTarget: SettingsScrollTarget.None };
   @StorageLink('chatDeepThinkingEnabled') chatDeepThinkingEnabled: boolean = false;
-  @StorageLink('avatarImageTimeoutMs') avatarImageTimeoutMs: number = 60000;
   @State @Watch('onChatAppearanceChanged') isThinking: boolean = false;
   @State cloudOutput: string = '请先配置 Planner 和 Decider 云端服务';
   @State cloudUserInput: string = '';
@@ -445,565 +163,200 @@ struct Index {
   private cloudTaskSessionId: string = '';
   @State cloudAutoConfirm: boolean = true;
   @State @Watch('onChatAppearanceChanged') cloudThinking: boolean = false;
-  @State voiceStatus: VoiceInteractionStatus = 'idle';
-  @State voicePartialTranscript: string = '';
-  @State voiceActiveMessageId: string = '';
-  @State chatSessions: ChatSessionSummary[] = [];
-  @State activeChatSessionId: string = '';
-  @State @Watch('onChatAppearanceChanged') activeChatMessages: ChatMessage[] = [];
+  @State voiceSnapshot: VoiceViewSnapshot = { status: 'idle', transcript: '', activeMessageId: '' };
   @State chatSessionDrawerOpen: boolean = false;
   @State restoringLocalSession: boolean = false;
-  @State dataManagerRefreshing: boolean = false;
-  @State private calendarSourceSyncReady: boolean = false;
-  @State private mailSourceSyncReady: boolean = false;
-  @State private sourceSyncPending: string = '';
-  private sourceReadinessEpoch: number = 0;
-  @State private memoryOperationKind: DataSyncOperationKind = 'manual';
-  private memoryOperationEpoch: number = 0;
-  @State private startupSourceSyncRunning: boolean = false;
-  @State private startupSourceCompleted: number = 0;
-  @State private startupSourceTotal: number = 0;
   @State private memoryElapsedSeconds: number = 0;
   @State private memoryModelActivities: ModelStreamActivity[] = [];
-  private startupSourceInnerPercent: number = 0;
-  private memoryProgressStartedAt: number = 0;
-  private memoryProgressTimerId: number = -1;
   @StorageProp(STARTUP_SOURCE_SYNC_ENABLED_KEY) private startupSourceSyncEnabled: boolean = true;
-  @State dataManagerSyncFailed: boolean = false;
-  @State dataManagerProgressStage: string = '准备';
-  @State dataManagerProgressMessage: string = '准备整理数据';
-  @State dataManagerProgressPercent: number = 0;
-  @State dataManagerProgressCurrent: number = 0;
-  @State dataManagerProgressTotal: number = 0;
-  @State homeProfile: HomeProfileViewModel = createEmptyHomeProfileViewModel();
-  @State homeTaskSuggestions: HomeTaskSuggestion[] = [];
-  @State homeTaskSuggestionsLoading: boolean = false;
-  @State homeTaskSuggestionError: string = '';
-  @State homeComfortConcerns: HomeComfortConcern[] = [];
-  @State homeComfortChatStore: HomeComfortChatStore = new HomeComfortChatStore();
-  @State homeComfortConcernsLoading: boolean = false;
-  @State homeComfortConcernError: string = '';
-  @State collectionViews: CollectionViewModel[] = createEmptyCollectionViewModels();
-  @State avatarVersions: AvatarVersionViewModel[] = [];
-
+  @State dataSyncState: DataSyncViewSnapshot = { running: false, startupRunning: false, failed: false,
+    kind: 'manual', startupCompleted: 0, startupTotal: 0,
+    calendarReady: false, mailReady: false, sourcePending: '',
+    progress: { operationId: '', stage: '准备', message: '准备整理数据', percent: 0, current: 0, total: 0 } };
+  @State homeData: HomeDataProjection = { home: createEmptyHomeProfileViewModel(),
+    collections: createEmptyCollectionViewModels(), avatarVersions: [] };
+  @State homeAi: HomeAiSnapshot = { suggestions: [], suggestionsLoading: false, suggestionError: '',
+    concerns: [], concernsLoading: false, concernError: '' };
   private filesDir: string = '';
-  private readonly mainDataManagerService: MainDataManagerService = new MainDataManagerService();
-  private readonly mainHomeViewModel: MainHomeViewModel = new MainHomeViewModel(this.mainDataManagerService);
-  private readonly mainDataSyncViewModel: MainDataSyncViewModel = new MainDataSyncViewModel();
-  private readonly mainSourceSyncService: MainSourceSyncService = new MainSourceSyncService();
-  private readonly dataSyncProgressProjector: DataSyncProgressProjector = new DataSyncProgressProjector();
-  private readonly dataSyncOutcomePolicy: DataSyncOutcomePolicy = new DataSyncOutcomePolicy();
-  private readonly dataSyncCommandService: DataSyncCommandService = DataSyncCommandService.fromConfigPort(
-    new DataSyncConfigPort((): DataSyncRetryPolicy => new DataSyncRetryPolicy()));
-  private readonly dataSyncLifecycleService: DataSyncLifecycleService = new DataSyncLifecycleService();
-  private readonly dataSyncStartupOutcomePolicy: DataSyncStartupOutcomePolicy = new DataSyncStartupOutcomePolicy();
-  private agentStorage: DataManagerStorage = new DataManagerStorage();
-  private agentWorkspace: AgentWorkspaceService | null = null;
+  private readonly pageBundle: MainPageBundle = MainCompositionRoot.createMainPageBundle(
+    (): common.UIAbilityContext => this.getUIContext().getHostContext() as common.UIAbilityContext,
+    (): common.UIAbilityContext => getContext(this) as common.UIAbilityContext,
+    (): UIContext => this.getUIContext(), (): common.Context => {
+      let context = this.getUIContext().getHostContext();
+      if (context === undefined) throw new Error('无法获取页面上下文');
+      return context;
+    }, (): VoiceHostPort => this.createVoiceHost(), (): PageResourcePort => this.resources());
+  @State homeComfortChatStore: HomeComfortChatStore = this.pageBundle.homeComfortChatStore;
+  private readonly settingsNavigation: MainSettingsNavigationViewModel = this.pageBundle.settingsNavigation;
+  private readonly syncProgressTimer: SyncProgressTimer = this.pageBundle.syncProgressTimer;
+  private readonly imageEncoder: ImageEncodingPort = this.pageBundle.imageEncoder;
+  private readonly shareImageNavigation: ShareImageNavigationPort = this.pageBundle.shareImageNavigation;
+  private readonly modelBundle: MainModelBundle = this.pageBundle.model;
+  private readonly plannerTest: PlannerTestViewModel = this.pageBundle.plannerTest;
+  private readonly dataBundle: MainDataBundle = this.pageBundle.data;
+  private readonly mainDataManagerService: MainDataLifecyclePort = this.dataBundle.dataManager;
+  private readonly mainHomeViewModel: MainHomeViewModel = this.dataBundle.home;
+  private readonly mainDataSyncViewModel: MainDataSyncViewModel = this.dataBundle.syncViewModel;
+  private readonly mainSourceSyncService: SourceSyncPort = this.dataBundle.sourceSync;
+  private readonly startupSyncSetting: StartupSyncSettingViewModel = this.pageBundle.startupSyncSetting;
+  private readonly pageDependencies: MainPageDependencies = this.pageBundle.dependencies;
+  private readonly pageBootstrap: PageBootstrapPort = this.pageBundle.pageBootstrap;
+  private readonly pageWindow: PageWindowViewModel = this.pageBundle.pageWindow;
+  private readonly mainSettings: MainSettingsPort = this.pageBundle.mainSettings;
+  private readonly aiAccess: AiAccessPort = this.pageBundle.aiAccess;
+  private readonly collectionReminder: CollectionReminderPort = this.pageBundle.collectionReminder;
+  private readonly mainAgentViewModel: MainAgentViewModel = this.pageBundle.agent;
+  private readonly agentRoute: AgentRouteViewModel = this.pageBundle.agentRoute;
   // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
   // 模块注册表是新接入入口；旧 adapter registry 暂时保留为执行兼容层。
-  // 本轮云端聊天用户消息已编码的图片 data URL（attachCurrentImagesToCloudContext 填充），
-  // 供 runOptions.imageDataUrls 透传给工具（Agent 间转发）。
-  private pendingChatImageDataUrls: string[] = [];
   @State agentOverviews: AgentOverview[] = [];
-  private recService: RecService | null = null;
-  private recommendationCoordinator: RecommendationCoordinatorService | null = null;
+  private readonly recommendation: MainRecommendationViewModel = this.pageBundle.createRecommendation(
+    (): string => configuredEndpointSecretOrDefault(this.galleryAmapWebKeyForRec, DEFAULT_GALLERY_AMAP_WEB_KEY),
+    (value: RecPoolItem[]): void => { this.momentRecommendations = value; },
+    (scope: string, error: Error): void => AppLogger.warnCause('RecService', scope, error));
   @State momentRecommendations: RecPoolItem[] = [];
-  private momentRecRefreshing: boolean = false;
-  private tripProbeInFlight: boolean = false;
   @StorageLink('galleryAmapWebKey') galleryAmapWebKeyForRec: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
-  private homeRecommendationViewDateKey: string = '';
-  private homeTaskSuggestionBatch: number = 0;
-  private homeComfortConcernBatch: number = 0;
-  private homeTaskSuggestionsAutoStarted: boolean = false;
-  private avatarForegroundEnsuring: boolean = false;
-  private avatarForegroundAttemptedVersionId: string = '';
-  private homeRecommendationDateTimerId: number = -1;
-  private syncReminderShownThisSession: boolean = false;
-  private calendarConsentShownForegroundEpoch: number = -1;
-  private calendarConsentPending: boolean = false;
-  private startupServicesReady: boolean = false;
-  private agentRunService: AgentRunService = new AgentRunService();
-  private mainChatRunService: MainChatRunService = new MainChatRunService(this.agentRunService);
-  private mainChatRunState: MainChatRunStateService = new MainChatRunStateService();
-  private mainChatStreamService: MainChatStreamPersistenceService = new MainChatStreamPersistenceService(
-    (sessionId: string, messageId: string, content: string, trace: string[]): void => {
+  private readonly homeStartup: HomeStartupViewModel = this.pageBundle.homeStartup;
+  private readonly avatarForeground: AvatarForegroundViewModel = this.pageBundle.avatarForeground;
+  private readonly syncReminder: SyncReminderViewModel = this.pageBundle.syncReminder;
+  private readonly pageLifecycle: MainPageViewModel = this.pageBundle.lifecycle;
+  private readonly chatDisplay: ChatDisplayViewModel = this.pageBundle.chatDisplay;
+  private readonly cloudLog: CloudLogViewModel = this.pageBundle.cloudLog;
+  private readonly chatAttachments: ChatAttachmentViewModel = this.pageBundle.chatAttachments;
+  @State private chatDisplayRevision: number = 0;
+  private readonly chatBundle: MainChatBundle = this.pageBundle.createChatBundle({
+    filesDir: (): string => this.filesDir,
+    initialMode: CHAT_MODE_CLOUD_AGENT,
+    settings: (): ChatContextBudgetSettings => this.currentChatContextBudgetSettings(),
+    onFlush: (sessionId: string, messageId: string, content: string, trace: string[]): void => {
       this.updateChatMessageContentForSession(sessionId, messageId, content, trace);
     },
-    (snapshot): void => { this.publishCloudStreamDisplaySnapshot(snapshot); }
-  );
-  private mainChatSessionViewModel: MainChatSessionViewModel = new MainChatSessionViewModel('', CHAT_MODE_CLOUD_AGENT);
+    onDisplay: (snapshot: ChatStreamDisplaySnapshot): void => { this.publishCloudStreamDisplaySnapshot(snapshot); }
+  });
+  private readonly mainChatRunState: ChatRunStatePort = this.chatBundle.runState;
+  private readonly mainChatStreamService: ChatStreamPersistencePort = this.chatBundle.persistence;
+  private readonly mainChat: MainChatViewModel = this.chatBundle.chat;
 
   @StorageProp('appForegroundEpoch') @Watch('maybeShowCalendarConsent')
   private appForegroundEpoch: number = 0;
   @StorageProp(COLLECTION_REMINDER_REQUEST_KEY) @Watch('openCollectionReminderTask')
   private collectionReminderRequest: string = '';
-  private cloudClient: CloudModelClient = new CloudModelClient();
-  private readonly profileShareAnalysisService: ProfileShareAnalysisService =
-    new ProfileShareAnalysisService();
-  private readonly profileShareSnapshotService: ProfileShareSnapshotService = new ProfileShareSnapshotService();
-  private profileShareStreamService: ProfileShareStreamService | null = null;
-  private profileKnockShareService: ProfileKnockShareService = new ProfileKnockShareService();
-  private profileKnockShareInitToken: number = 0;
-  private chatToolRegistry: ChatToolRegistry = createDefaultChatToolRegistry();
-  private mainAgentScopeFactory: AgentScopeFactory = new AgentScopeFactory();
-  private chatVoiceOrchestrator: ChatVoiceOrchestrator | null = null;
-  private readonly mainVoiceService: MainVoiceService = new MainVoiceService();
-  private avatarService(): MainAvatarService | null {
-    return this.mainDataManagerService.isReady() ? new MainAvatarService(this.mainDataManagerService) : null;
-  }
-  @State cloudStreamDisplaySnapshot: ChatStreamDisplaySnapshot = createEmptyChatStreamDisplaySnapshot();
-  private cloudStreamDisplayVersion: number = 0;
-  @State profileShareStreamDisplaySnapshot: ChatStreamDisplaySnapshot = createEmptyChatStreamDisplaySnapshot();
-  private profileShareStreamDisplayPacer: ChatStreamDisplayPacer = new ChatStreamDisplayPacer();
-  private profileShareStreamDisplayTimerId: number = -1;
-  private profileShareStreamDisplayGeneration: number = 0;
-  private profileShareStreamDisplayVersion: number = 0;
-  private profileShareStreamRequestActive: boolean = false;
-  private profileShareAnalysisGeneration: number = 0;
+  private readonly profileShareViewModel: ProfileShareViewModel = this.modelBundle.createProfileShareViewModel(
+    (sessionId: string, messageId: string, content: string): void =>
+      this.updateChatMessageContentForSession(sessionId, messageId, content),
+    (snapshot: ChatStreamDisplaySnapshot): void => this.publishProfileShareStreamDisplaySnapshot(snapshot),
+    (active: boolean): void => { this.chatDisplay.setShareRequestActive(active); this.chatDisplayRevision += 1; });
+  private profileKnockShareService: ProfileKnockSharePort = this.pageBundle.profileKnockShare;
+  private readonly mainVoice: MainVoiceViewModel = this.pageBundle.voice;
+  private readonly mainAvatar: MainAvatarViewModel = this.pageBundle.avatar;
 
   private shouldDisplayFirstLaunchOnboarding(): boolean {
     return shouldShowFirstLaunchOnboarding(this.firstLaunchOnboardingVersion);
   }
 
   private completeFirstLaunchOnboarding(): void {
-    this.currentTab = MainTabIndex.Home;
+    this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Home).tab;
     this.firstLaunchOnboardingVersion = FIRST_LAUNCH_ONBOARDING_VERSION;
     this.maybeShowCalendarConsent();
   }
 
-  private nextChatMessageId(prefix: string = 'msg'): string {
-    return prefix + '-' + String(new Date().getTime()) + '-' + String(this.activeChatMessages.length + 1);
-  }
-
-  private currentChatSessionViewState(): ChatSessionViewState {
-    return {
-      sessions: this.chatSessions,
-      activeSessionId: this.activeChatSessionId,
-      activeMessages: this.activeChatMessages,
-      mode: this.chatMode,
-      activeSession: null
-    };
-  }
-
   private chatMessagesForDisplay(): ChatMessage[] {
-    let snapshot = this.cloudStreamDisplaySnapshot;
-    let streamingVersion = this.cloudStreamDisplayVersion;
-    let streamRequestActive = false;
-    let profileShareSnapshot = this.profileShareStreamDisplaySnapshot;
-    if ((this.profileShareStreamRequestActive || profileShareSnapshot.active) &&
-      profileShareSnapshot.sessionId === this.activeChatSessionId && profileShareSnapshot.messageId.length > 0) {
-      snapshot = profileShareSnapshot;
-      streamingVersion = this.profileShareStreamDisplayVersion;
-      streamRequestActive = this.profileShareStreamRequestActive;
-    }
-    if (snapshot.sessionId !== this.activeChatSessionId || snapshot.messageId.length === 0) {
-      return this.activeChatMessages;
-    }
-    let messages: ChatMessage[] = [];
-    let matched = false;
-    let parts = splitAssistantThinkingContent(snapshot.visibleContent);
-    for (let i = 0; i < this.activeChatMessages.length; i++) {
-      let message = this.activeChatMessages[i];
-      if (message.id !== snapshot.messageId) {
-        messages.push(message);
-        continue;
-      }
-      matched = true;
-      let renderedMessage: ChatMessage = {
-        id: message.id,
-        role: message.role,
-        kind: message.kind,
-        content: parts.content,
-        thinkingContent: parts.thinkingContent,
-        thinkingCollapsed: message.thinkingCollapsed,
-        trace: snapshot.visibleTrace.slice(),
-        collapsed: message.collapsed,
-        createdAt: message.createdAt,
-        imagePath: message.imagePath,
-        imagePaths: chatMessageImagePaths(message),
-        streamingActive: snapshot.active || streamRequestActive,
-        streamingVersion: streamingVersion
-      };
-      if (message.voice !== undefined) {
-        renderedMessage.voice = message.voice;
-      }
-      messages.push(renderedMessage);
-    }
-    return matched ? messages : this.activeChatMessages;
+    return this.chatDisplay.messages(this.chatSessionState.activeMessages, this.chatSessionState.activeSessionId, this.chatDisplayRevision);
   }
 
   private applyChatSessionViewState(state: ChatSessionViewState): void {
-    if (this.activeChatSessionId.length > 0 && this.activeChatSessionId !== state.activeSessionId &&
-      this.chatVoiceOrchestrator !== null) {
-      this.mainVoiceService.release(MAIN_VOICE_OWNER_ID);
-      this.chatVoiceOrchestrator = null;
+    if (this.chatSessionState.activeSessionId !== state.activeSessionId || this.chatSessionState.mode !== state.mode) {
+      this.chatAttachments.invalidateSelection();
     }
-    this.chatSessions = state.sessions;
-    this.activeChatSessionId = state.activeSessionId;
-    this.activeChatMessages = state.activeMessages;
-    this.chatMode = state.mode;
+    if (this.chatSessionState.activeSessionId.length > 0 && this.chatSessionState.activeSessionId !== state.activeSessionId) {
+      this.mainVoice.release();
+    }
+    this.chatSessionState = state;
   }
 
-  private blockChatSessionMutationIfBusy(action: string): boolean {
-    if (!this.cloudThinking) {
-      return false;
-    }
+  private showChatSessionBusy(action: string): void {
     let message = '当前会话正在处理，暂不能' + action + '。请等待任务结束后再试。';
     showToastSafely(message, 1800);
-    return true;
+  }
+
+  private chatSessionIsBusy(): boolean {
+    return chatSessionMutationIsBusy(this.cloudThinking, this.isThinking, this.restoringLocalSession);
   }
 
   private initChatSessions(): void {
-    this.mainChatSessionViewModel = new MainChatSessionViewModel(this.filesDir, this.chatMode);
-    this.applyChatSessionViewState(this.mainChatSessionViewModel.initialize());
-  }
-
-  private ensureActiveChatSession(): ChatSessionRecord | null {
-    let state = this.mainChatSessionViewModel.ensureActive();
-    this.applyChatSessionViewState(state);
-    return state.activeSession;
-  }
-
-  private appendActiveChatMessage(message: ChatMessage): void {
-    let state = this.mainChatSessionViewModel.append(message);
-    this.applyChatSessionViewState(state);
-  }
-
-  private updateActiveChatMessageContent(messageId: string, content: string, trace: string[] = []): void {
-    let state = this.mainChatSessionViewModel.updateMessage(messageId, content, trace);
-    this.applyChatSessionViewState(state);
+    this.applyChatSessionViewState(this.chatBundle.initializeSessions(this.filesDir, this.chatSessionState.mode));
   }
 
   private updateChatMessageContentForSession(sessionId: string, messageId: string, content: string,
     trace: string[] = []): void {
-    let state = this.mainChatSessionViewModel.updateMessageInSession(sessionId, messageId, content, trace);
+    let state = this.chatBundle.sessions.updateMessageInSession(sessionId, messageId, content, trace);
     this.applyChatSessionViewState(state);
-  }
-
-  private clearCloudStreamPendingPersistence(): void {
-    this.mainChatStreamService.clearPendingPersistence();
-  }
-
-  private resetCloudStreamMessageUpdate(): void {
-    this.mainChatStreamService.reset();
   }
 
   private publishCloudStreamDisplaySnapshot(snapshot: ChatStreamDisplaySnapshot): void {
-    this.cloudStreamDisplayVersion += 1;
-    this.cloudStreamDisplaySnapshot = snapshot;
-  }
-
-  private finishCloudStreamMessageUpdate(sessionId: string, messageId: string, content: string, trace: string[]): void {
-    this.mainChatStreamService.finish(sessionId, messageId, content, trace);
-  }
-
-  private scheduleCloudStreamMessageUpdate(sessionId: string, messageId: string, content: string,
-    trace: string[]): void {
-    this.mainChatStreamService.schedule(sessionId, messageId, content, trace);
-  }
-
-  private clearProfileShareStreamDisplayTimer(): void {
-    if (this.profileShareStreamDisplayTimerId !== -1) {
-      clearTimeout(this.profileShareStreamDisplayTimerId);
-      this.profileShareStreamDisplayTimerId = -1;
-    }
+    this.chatDisplay.updateCloud(snapshot);
+    this.chatDisplayRevision += 1;
   }
 
   private publishProfileShareStreamDisplaySnapshot(snapshot: ChatStreamDisplaySnapshot): void {
-    this.profileShareStreamDisplayVersion += 1;
-    this.profileShareStreamDisplaySnapshot = snapshot;
-  }
-
-  private scheduleProfileShareStreamDisplayFrame(): void {
-    if (this.profileShareStreamDisplayTimerId !== -1 || !this.profileShareStreamDisplayPacer.shouldScheduleFrame()) {
-      return;
-    }
-    let generation = this.profileShareStreamDisplayGeneration;
-    this.profileShareStreamDisplayTimerId = setTimeout(() => {
-      this.profileShareStreamDisplayTimerId = -1;
-      if (generation !== this.profileShareStreamDisplayGeneration) {
-        return;
-      }
-      this.publishProfileShareStreamDisplaySnapshot(this.profileShareStreamDisplayPacer.advanceFrame());
-      this.scheduleProfileShareStreamDisplayFrame();
-    }, CHAT_STREAM_DISPLAY_TICK_MS);
-  }
-
-  private resetProfileShareStreamDisplay(): void {
-    if (this.profileShareStreamService !== null) { this.profileShareStreamService.reset(); return; }
-    this.clearProfileShareStreamDisplayTimer();
-    this.profileShareStreamDisplayGeneration += 1;
-    this.profileShareStreamRequestActive = false;
-    this.profileShareStreamDisplayPacer.reset();
-    this.publishProfileShareStreamDisplaySnapshot(createEmptyChatStreamDisplaySnapshot());
-  }
-
-  private beginProfileShareStreamDisplay(): void {
-    this.resetProfileShareStreamDisplay();
-    this.profileShareStreamRequestActive = true;
-  }
-
-  private updateProfileShareStreamDisplayTarget(sessionId: string, messageId: string, content: string): void {
-    if (this.profileShareStreamService !== null) { this.profileShareStreamService.schedule(sessionId, messageId, content); return; }
-    this.publishProfileShareStreamDisplaySnapshot(
-      this.profileShareStreamDisplayPacer.setTarget(sessionId, messageId, content, []));
-    this.scheduleProfileShareStreamDisplayFrame();
-  }
-
-  private finishProfileShareStreamMessage(sessionId: string, messageId: string, content: string): void {
-    if (this.profileShareStreamService !== null) { this.profileShareStreamService.finish(sessionId, messageId, content); return; }
-    this.profileShareStreamRequestActive = false;
-    this.publishProfileShareStreamDisplaySnapshot(
-      this.profileShareStreamDisplayPacer.beginFinish(sessionId, messageId, content, []));
-    this.scheduleProfileShareStreamDisplayFrame();
-    this.updateChatMessageContentForSession(sessionId, messageId, content);
-  }
-
-  private updateChatContextSummaryForSession(sessionId: string, summary: string, updatedAt: number,
-    untilMessageId: string, messageCount: number): void {
-    let state = this.mainChatSessionViewModel.updateContextSummary(sessionId, summary, updatedAt, untilMessageId, messageCount);
-    this.applyChatSessionViewState(state);
-  }
-
-  private appendChatMessageForSession(sessionId: string, message: ChatMessage): void {
-    let state = this.mainChatSessionViewModel.appendToSession(this.taskSessionId(sessionId), message);
-    this.applyChatSessionViewState(state);
+    this.chatDisplay.updateShare(snapshot);
+    this.chatDisplayRevision += 1;
   }
 
   private appendChatMessageToExactSession(sessionId: string, message: ChatMessage): void {
-    let state = this.mainChatSessionViewModel.appendToSession(sessionId, message);
+    let state = this.chatBundle.sessions.appendToSession(sessionId, message);
     this.applyChatSessionViewState(state);
-  }
-
-  private appendActiveTaskTraceLine(line: string, messageId: string = ''): void {
-    if (!DebugSettings.isEnabled()) { return; }
-    let state = this.mainChatSessionViewModel.applyTaskTrace(this.activeChatSessionId, line, messageId);
-    this.applyChatSessionViewState(state);
-  }
-
-  private attachTaskResultImage(sessionId: string, imagePath: string): void {
-    let state = this.mainChatSessionViewModel.attachTaskImage(sessionId, imagePath);
-    this.applyChatSessionViewState(state);
-  }
-
-  private voiceTtsConfig(): ChatVoiceTtsConfig {
-    return {
-      baseUrl: configuredEndpointValueOrDefault(this.voiceTtsBaseUrl, DEFAULT_ENDPOINT_CONFIG.voiceTtsBaseUrl),
-      apiKey: configuredEndpointSecretOrDefault(this.voiceTtsApiKey, DEFAULT_ENDPOINT_CONFIG.voiceTtsApiKey),
-      model: configuredEndpointValueOrDefault(this.voiceTtsModel, DEFAULT_ENDPOINT_CONFIG.voiceTtsModel),
-      voice: normalizeVoiceTtsPreset(configuredEndpointValueOrDefault(this.voiceTtsVoice,
-        DEFAULT_ENDPOINT_CONFIG.voiceTtsVoice)),
-      stylePrompt: configuredEndpointValueOrDefault(this.voiceTtsStylePrompt,
-        DEFAULT_ENDPOINT_CONFIG.voiceTtsStylePrompt),
-      streamingEnabled: this.voiceTtsStreamingEnabled
-    };
   }
 
   private applyVoiceSnapshotFromOrchestrator(): void {
-    let snapshot = this.mainVoiceService.viewSnapshot();
+    let snapshot = this.mainVoice.snapshot();
     if (snapshot === null) { return; }
-    this.voiceStatus = snapshot.status;
-    this.voicePartialTranscript = snapshot.transcript;
-    this.voiceActiveMessageId = snapshot.activeMessageId;
+    this.voiceSnapshot = snapshot;
   }
 
-  private voiceOrchestrator(): ChatVoiceOrchestrator {
-    let acquired = this.mainVoiceService.acquire(MAIN_VOICE_OWNER_ID, new VoiceHostPort(
-      new VoiceRuntimePort(
-        () => this.filesDir,
-        () => this.getUIContext().getHostContext() as common.UIAbilityContext,
-        () => this.activeChatSessionId,
-        () => this.cloudThinking,
-        () => this.voiceTtsConfig()),
-      new VoiceConversationPort(
-        () => {
-        return {
-          id: CHAT_MODE_CLOUD_AGENT,
-          text: this.cloudUserInput
-        };
-      },
-        (targetId: string, text: string) => {
-        if (targetId === CHAT_MODE_CLOUD_AGENT) {
-          this.cloudUserInput = text;
-        }
-      },
-        () => this.currentChatSessionViewState(),
-        (state: ChatSessionViewState) => { this.applyChatSessionViewState(state); }),
-      new VoiceEventPort(() => { this.applyVoiceSnapshotFromOrchestrator(); },
-        (operationId: string, status: string) => {
-          appLogOperation('Voice.Operation', operationId, status);
-        }),
-      new VoiceConfigPort(() => this.voiceTtsConfig())));
-    if (acquired === null) throw new Error('Voice service is owned by another page.');
-    this.chatVoiceOrchestrator = acquired;
-    return acquired;
+  private createVoiceHost(): VoiceHostPort {
+    return this.pageBundle.createPageVoiceHost((): MainChatBundle => this.chatBundle,
+      (): common.UIAbilityContext => this.getUIContext().getHostContext() as common.UIAbilityContext, {
+      filesDir: (): string => this.filesDir,
+      isBusy: (): boolean => this.cloudThinking,
+      inputDraft: (): string => this.cloudUserInput,
+      setInputDraft: (text: string): void => { this.cloudUserInput = text; },
+      publishSession: (state: ChatSessionViewState): void => this.applyChatSessionViewState(state),
+      onSnapshot: (): void => { this.applyVoiceSnapshotFromOrchestrator(); },
+      showMessage: (message: string, duration: number): void => showToastSafely(message, duration),
+      onOperationEvent: (operationId: string, status: string): void => {
+        appLogOperation('Voice.Operation', operationId, status);
+      }
+    });
   }
 
   private async toggleVoiceInput(): Promise<void> {
     if (!this.ensureAiServiceLogin()) {
       return;
     }
-    await this.voiceOrchestrator().toggleVoiceInput();
+    await this.mainVoice.toggleInput();
   }
 
   private async stopVoiceInput(): Promise<void> {
-    await this.voiceOrchestrator().stopVoiceInput();
+    await this.mainVoice.stopInput();
   }
 
   private async playAssistantMessageVoice(messageId: string, text: string): Promise<void> {
     if (!this.ensureAiServiceLogin()) {
       return;
     }
-    await this.voiceOrchestrator().playAssistantMessageVoice(messageId, text);
+    await this.mainVoice.play(messageId, text);
   }
 
   private async replayAssistantMessageVoice(messageId: string, text: string): Promise<void> {
     if (!this.ensureAiServiceLogin()) {
       return;
     }
-    await this.voiceOrchestrator().replayAssistantMessageVoice(messageId, text);
-  }
-
-  private compactTraceText(text: string, maxLength: number = 180): string {
-    let compact = text.trim().replace(/\s+/g, ' ');
-    if (compact.length <= maxLength) {
-      return compact;
-    }
-    return compact.substring(0, maxLength) + '...';
-  }
-
-  private cancelledCloudChatContent(streamedContent: string): string {
-    let content = streamedContent.trim();
-    if (content.length === 0) {
-      return '已取消本次回复。';
-    }
-    let lookup = content.toLowerCase();
-    let lastOpen = lookup.lastIndexOf('<think>');
-    let lastClose = lookup.lastIndexOf('</think>');
-    if (lastOpen >= 0 && lastClose < lastOpen) {
-      return content + '\n</think>\n\n已取消本次回复。';
-    }
-    return content + '\n\n已取消本次回复。';
-  }
-
-  private extractJsonObjectText(text: string): string {
-    let start = text.indexOf('{');
-    let end = text.lastIndexOf('}');
-    if (start < 0 || end <= start) {
-      return '';
-    }
-    return text.substring(start, end + 1);
-  }
-
-  private parseAgentResponsePayload(message: string): JsonMap | null {
-    if (message.indexOf('model response') < 0) {
-      return null;
-    }
-    let jsonText = this.extractJsonObjectText(message);
-    if (jsonText.length === 0) {
-      return null;
-    }
-    try {
-      return ArkJSON.parse(jsonText) as JsonMap;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  private jsonStringValue(map: JsonMap, key: string): string {
-    let value = map[key];
-    if (typeof value === 'string') {
-      return value;
-    }
-    if (typeof value === 'number' || typeof value === 'boolean') {
-      return String(value);
-    }
-    return '';
-  }
-
-  private jsonMapValue(map: JsonMap, key: string): JsonMap | null {
-    let value = map[key];
-    if (value !== null && typeof value === 'object') {
-      return value as JsonMap;
-    }
-    return null;
-  }
-
-  private agentActionTarget(payload: JsonMap): string {
-    let params = this.jsonMapValue(payload, 'parameters');
-    if (params === null) {
-      return '';
-    }
-    let target = this.jsonStringValue(params, 'target_element');
-    if (target.length === 0) {
-      target = this.jsonStringValue(params, 'app_name');
-    }
-    if (target.length === 0) {
-      target = this.jsonStringValue(params, 'package_name');
-    }
-    if (target.length === 0) {
-      target = this.jsonStringValue(params, 'target');
-    }
-    let text = this.jsonStringValue(params, 'text');
-    if (target.length > 0 && text.length > 0) {
-      return target + '，输入：' + text;
-    }
-    if (target.length === 0 && text.length > 0) {
-      return text;
-    }
-    return target;
-  }
-
-  private formatAgentTraceLog(message: string): string {
-    let payload = this.parseAgentResponsePayload(message);
-    if (payload === null) {
-      return '';
-    }
-    let action = this.jsonStringValue(payload, 'action');
-    if (action.length === 0) {
-      return '';
-    }
-    let reasoning = this.jsonStringValue(payload, 'reasoning');
-    if (reasoning.length === 0) {
-      reasoning = this.jsonStringValue(payload, 'reason');
-    }
-    let target = this.agentActionTarget(payload);
-    let lines: string[] = [];
-    if (reasoning.length > 0) {
-      lines.push('Reasoning：' + this.compactTraceText(reasoning));
-    }
-    lines.push('动作：' + action);
-    if (target.length > 0) {
-      lines.push('目标：' + this.compactTraceText(target, 120));
-    }
-    return lines.join('\n');
-  }
-
-  private toFileUri(path: string): string {
-    if (path.startsWith('file://')) {
-      return path;
-    }
-    return 'file://' + path;
-  }
-
-  private snapshotImagePathFromLog(message: string): string {
-    let taggedMatch = message.match(/<img>(.*?)<hw>/);
-    if (taggedMatch && taggedMatch[1]) {
-      return this.toFileUri(taggedMatch[1]);
-    }
-    let absoluteMatch = message.match(/(\/[^\s]+agent_snapshot_[^\s]+\.jpg)/);
-    if (absoluteMatch && absoluteMatch[1]) {
-      return this.toFileUri(absoluteMatch[1]);
-    }
-    let fileNameMatch = message.match(/agent_snapshot_.*?\.jpg/);
-    if (fileNameMatch && fileNameMatch[0]) {
-      return this.toFileUri(this.filesDir + '/' + fileNameMatch[0]);
-    }
-    return '';
+    await this.mainVoice.replay(messageId, text);
   }
 
   private taskSessionId(fallbackId: string): string {
-    return fallbackId.length > 0 ? fallbackId : this.activeChatSessionId;
+    return fallbackId.length > 0 ? fallbackId : this.chatSessionState.activeSessionId;
   }
 
   private onDebugEnabledChanged(): void {
@@ -1015,38 +368,30 @@ struct Index {
 
   private appendTaskTraceLineForSession(sessionId: string, line: string, messageId: string = ''): void {
     if (!DebugSettings.isEnabled()) { return; }
-    let state = this.mainChatSessionViewModel.applyTaskTrace(this.taskSessionId(sessionId), line, messageId);
+    let state = this.chatBundle.sessions.applyTaskTrace(this.taskSessionId(sessionId), line, messageId);
     this.applyChatSessionViewState(state);
   }
 
   private handleCloudAgentLog(message: string): void {
     this.appendCloudLog(message);
-    let imagePath = this.snapshotImagePathFromLog(message);
+    let imagePath = chatSnapshotImageFromLog(message, this.filesDir);
     if (imagePath.length > 0) {
       this.cloudDebugImagePath = imagePath;
     }
   }
 
   private createChatSession(mode: string): void {
-    if (this.blockChatSessionMutationIfBusy('新建会话')) {
-      return;
-    }
-    let state = this.mainChatSessionViewModel.create(mode);
-    this.applyChatSessionViewState(state);
+    let result = this.chatBundle.sessions.createChecked(mode, (): boolean => this.chatSessionIsBusy());
+    if (result.status === 'busy') { this.showChatSessionBusy('新建会话'); return; }
+    this.applyChatSessionViewState(result.state);
     this.chatSessionDrawerOpen = false;
   }
 
   private async selectChatSession(sessionId: string): Promise<void> {
-    if (this.blockChatSessionMutationIfBusy('切换会话')) {
-      return;
-    }
-    if (this.cloudThinking || this.isThinking || this.restoringLocalSession) {
-      showToastSafely('当前会话处理中，稍后再切换', 1500);
-      return;
-    }
-    let state = this.mainChatSessionViewModel.select(sessionId);
-    this.applyChatSessionViewState(state);
-    if (state.activeSession === null || state.activeSession.id !== sessionId) {
+    let result = this.chatBundle.sessions.selectChecked(sessionId, (): boolean => this.chatSessionIsBusy());
+    if (result.status === 'busy') { this.showChatSessionBusy('切换会话'); return; }
+    this.applyChatSessionViewState(result.state);
+    if (result.status !== 'selected') {
       showToastSafely('会话文件不存在，已从列表移除', 1500);
       return;
     }
@@ -1054,14 +399,10 @@ struct Index {
   }
 
   private async switchChatMode(mode: string): Promise<void> {
-    if (this.chatMode === mode && this.activeChatSessionId.length > 0) {
-      return;
-    }
-    if (this.blockChatSessionMutationIfBusy('切换模式')) {
-      return;
-    }
-    let state = this.mainChatSessionViewModel.switchMode(mode);
-    this.applyChatSessionViewState(state);
+    let result = this.chatBundle.sessions.switchModeChecked(mode, (): boolean => this.chatSessionIsBusy());
+    if (result.status === 'busy') { this.showChatSessionBusy('切换模式'); return; }
+    if (result.status === 'unchanged') return;
+    this.applyChatSessionViewState(result.state);
     this.chatSessionDrawerOpen = false;
   }
 
@@ -1082,69 +423,35 @@ struct Index {
     });
   }
 
-  private chatSessionExistsInState(state: ChatSessionViewState, sessionId: string): boolean {
-    for (let i = 0; i < state.sessions.length; i++) {
-      if (state.sessions[i].id === sessionId) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private async deleteChatSession(sessionId: string): Promise<void> {
-    if (this.blockChatSessionMutationIfBusy('删除会话')) {
-      return;
-    }
-    let target: ChatSessionSummary | null = null;
-    for (let i = 0; i < this.chatSessions.length; i++) {
-      if (this.chatSessions[i].id === sessionId) {
-        target = this.chatSessions[i];
-        break;
-      }
-    }
-    if (target !== null) {
-      let confirmed = await this.confirmDeleteChatSession(target);
-      if (!confirmed) {
-        return;
-      }
-    }
-    let state = this.mainChatSessionViewModel.delete(sessionId, this.chatMode);
-    this.applyChatSessionViewState(state);
-    if (this.chatSessionExistsInState(state, sessionId)) {
+    let pageInstance = this.pageLifecycle.instance;
+    let sessionModel = this.chatBundle.sessions;
+    let result = await sessionModel.deleteWithConfirmation(sessionId,
+      (session: ChatSessionSummary): Promise<boolean> => this.confirmDeleteChatSession(session),
+      (): boolean => !this.pageLifecycle.disposed && pageInstance === this.pageLifecycle.instance &&
+        sessionModel === this.chatBundle.sessions,
+      (): boolean => this.chatSessionIsBusy());
+    if (this.pageLifecycle.disposed || pageInstance !== this.pageLifecycle.instance ||
+      sessionModel !== this.chatBundle.sessions) return;
+    if (result.status === 'cancelled') return;
+    if (result.status === 'busy') { this.showChatSessionBusy('删除会话'); return; }
+    this.applyChatSessionViewState(result.state);
+    if (result.status !== 'deleted') {
       showToastSafely('删除会话失败', 1500);
       return;
     }
     showToastSafely('会话已删除', 1500);
   }
 
-  private normalizeChatSessionRenameTitle(title: string): string {
-    let normalizedTitle = title.trim();
-    return normalizedTitle.length > 40 ? normalizedTitle.substring(0, 40) : normalizedTitle;
-  }
-
   private async renameChatSession(sessionId: string, title: string): Promise<boolean> {
-    if (this.blockChatSessionMutationIfBusy('重命名会话')) {
-      return false;
-    }
-    let normalizedTitle = this.normalizeChatSessionRenameTitle(title);
-    if (normalizedTitle.length === 0) {
+    let result = this.chatBundle.sessions.renameChecked(sessionId, title, (): boolean => this.chatSessionIsBusy());
+    if (result.status === 'busy') { this.showChatSessionBusy('重命名会话'); return false; }
+    this.applyChatSessionViewState(result.state);
+    if (result.status === 'empty') {
       showToastSafely('名称不能为空', 1400);
       return false;
     }
-    let state = this.mainChatSessionViewModel.rename(sessionId, normalizedTitle);
-    this.applyChatSessionViewState(state);
-    if (!this.chatSessionExistsInState(state, sessionId)) {
-      showToastSafely('重命名会话失败', 1500);
-      return false;
-    }
-    let saved = false;
-    for (let i = 0; i < state.sessions.length; i++) {
-      if (state.sessions[i].id === sessionId && state.sessions[i].customTitle === normalizedTitle) {
-        saved = true;
-        break;
-      }
-    }
-    if (!saved) {
+    if (result.status !== 'renamed') {
       showToastSafely('重命名会话失败', 1500);
       return false;
     }
@@ -1153,66 +460,39 @@ struct Index {
   }
 
   private async toggleChatSessionPinned(sessionId: string): Promise<void> {
-    if (this.blockChatSessionMutationIfBusy('置顶会话')) {
-      return;
-    }
-    let wasPinned = false;
-    for (let i = 0; i < this.chatSessions.length; i++) {
-      if (this.chatSessions[i].id === sessionId) {
-        wasPinned = this.chatSessions[i].pinned === true;
-        break;
-      }
-    }
-    let state = this.mainChatSessionViewModel.togglePinned(sessionId);
-    this.applyChatSessionViewState(state);
-    if (!this.chatSessionExistsInState(state, sessionId)) {
+    let result = this.chatBundle.sessions.togglePinnedChecked(sessionId, (): boolean => this.chatSessionIsBusy());
+    if (result.status === 'busy') { this.showChatSessionBusy('置顶会话'); return; }
+    this.applyChatSessionViewState(result.state);
+    if (result.status !== 'pinned' && result.status !== 'unpinned') {
       showToastSafely('会话置顶状态更新失败', 1500);
       return;
     }
-    showToastSafely(wasPinned ? '已取消置顶' : '已置顶', 1500);
+    showToastSafely(result.status === 'unpinned' ? '已取消置顶' : '已置顶', 1500);
   }
 
   private toggleActiveTaskTrace(messageId: string): void {
-    let state = this.mainChatSessionViewModel.toggleTrace(messageId);
+    let state = this.chatBundle.sessions.toggleTrace(messageId);
     this.applyChatSessionViewState(state);
   }
 
   private toggleActiveThinking(messageId: string): void {
-    let state = this.mainChatSessionViewModel.toggleThinking(messageId);
+    let state = this.chatBundle.sessions.toggleThinking(messageId);
     this.applyChatSessionViewState(state);
   }
 
   // 云端 Agent 日志会同步写入 AppStorage，便于日志页/浮窗读取最近状态。
   private appendCloudLogToSession(sessionId: string, message: string, replaceExisting: boolean = false): void {
-    // Completion is a task result, and must not depend on diagnostic logging.
-    if (sessionId.length > 0 && message.indexOf('Task completed') >= 0) {
-      this.appendChatMessageForSession(sessionId,
-        createChatMessage(this.nextChatMessageId('task-result'), 'task',
-          CHAT_MESSAGE_KIND_TASK_RESULT, '任务执行完成。', new Date().getTime()));
-    }
-    if (!DebugSettings.isEnabled()) { return; }
-    AppLogger.info('CloudAgent', message);
-    let stamp = new Date().toLocaleTimeString();
-    let line = `[${stamp}] ${message}`;
-    let nextLogs = buildCloudOutputLog(this.cloudOutput, line, replaceExisting, 60000);
-    this.cloudOutput = nextLogs;
-    AppStorage.setOrCreate('cloudAgentLogs', this.cloudOutput);
-    let traceLine = this.formatAgentTraceLog(message);
-    if (traceLine.length > 0) {
-      this.appendTaskTraceLineForSession(sessionId, traceLine);
+    let completion = this.chatBundle.sessions.recordTaskCompletion(sessionId, message);
+    if (completion !== null) this.applyChatSessionViewState(completion);
+    let projection = this.cloudLog.append(this.cloudOutput, message, replaceExisting);
+    if (projection !== null) {
+      this.cloudOutput = projection.output;
+      if (projection.trace.length > 0) this.appendTaskTraceLineForSession(sessionId, projection.trace);
     }
   }
 
   private appendCloudLog(message: string, replaceExisting: boolean = false): void {
     this.appendCloudLogToSession(this.cloudTaskSessionId, message, replaceExisting);
-  }
-
-  private resetCloudLog(message: string): void {
-    if (!DebugSettings.isEnabled()) { return; }
-    AppLogger.info('CloudAgent', message);
-    let stamp = new Date().toLocaleTimeString();
-    this.cloudOutput = `[${stamp}] ${message}`;
-    AppStorage.setOrCreate('cloudAgentLogs', this.cloudOutput);
   }
 
   private async approveCloudAgentResponse(response: string): Promise<boolean> {
@@ -1241,87 +521,24 @@ struct Index {
   }
 
   private getDataManagerModelConfig(): DataManagerModelConfig {
-    let cloudConfig = this.getConfiguredCloudConfig();
-    return {
-      baseUrl: cloudConfig.plannerBaseUrl,
-      apiKey: cloudPlannerApiKey(cloudConfig),
-      model: cloudConfig.plannerModel,
-      enabled: cloudConfig.plannerBaseUrl.trim().length > 0
-    };
+    return this.modelBundle.syncModelConfig();
   }
 
   private getAvatarProviderConfig(): AvatarProviderConfig {
-    let textModel = configuredEndpointValueOrDefault(this.avatarTextToImageModel,
-      DEFAULT_ENDPOINT_CONFIG.avatarImageModel);
-    let imageModel = configuredEndpointValueOrDefault(this.avatarImageToImageModel, textModel);
-    return {
-      imageBaseUrl: configuredEndpointValueOrDefault(this.avatarImageBaseUrl,
-        DEFAULT_ENDPOINT_CONFIG.avatarImageBaseUrl),
-      apiKey: configuredEndpointSecretOrDefault(this.avatarImageApiKey, DEFAULT_ENDPOINT_CONFIG.avatarImageApiKey),
-      textToImageModel: textModel,
-      imageToImageModel: imageModel,
-      size: configuredEndpointValueOrDefault(this.avatarImageSize, DEFAULT_ENDPOINT_CONFIG.avatarImageSize),
-      responseFormat: configuredEndpointValueOrDefault(this.avatarImageResponseFormat,
-        DEFAULT_ENDPOINT_CONFIG.avatarImageResponseFormat),
-      outputFormat: configuredEndpointValueOrDefault(this.avatarImageOutputFormat,
-        DEFAULT_ENDPOINT_CONFIG.avatarImageOutputFormat),
-      sequentialImageGeneration: configuredEndpointValueOrDefault(this.avatarSequentialImageGeneration, 'disabled'),
-      stream: this.avatarImageStream,
-      watermark: this.avatarImageWatermark,
-      timeoutMs: this.avatarImageTimeoutMs > 0 ? this.avatarImageTimeoutMs : 60000
-    };
-  }
-
-  private mergeHomeAvatarView(avatar: AvatarHomeViewModel): void {
-    this.homeProfile = {
-      avatarUri: avatar.avatarUri,
-      avatarForegroundUri: avatar.avatarForegroundUri,
-      avatarMessageForegroundUri: avatar.avatarMessageForegroundUri,
-      avatarReferencePhotoUri: avatar.avatarReferencePhotoUri,
-      avatarStatus: avatar.avatarStatus,
-      avatarUpdatedLabel: avatar.avatarUpdatedLabel,
-      avatarActionLabel: avatar.avatarActionLabel,
-      avatarVersionId: avatar.avatarVersionId,
-      updatedLabel: this.homeProfile.updatedLabel,
-      completeness: this.homeProfile.completeness,
-      totalEvents: this.homeProfile.totalEvents,
-      calendarEnabled: this.homeProfile.calendarEnabled,
-      calendarError: this.homeProfile.calendarError,
-      mailReminder: this.homeProfile.mailReminder,
-      mailPreview: this.homeProfile.mailPreview,
-      domains: this.homeProfile.domains,
-      recommendations: this.homeProfile.recommendations,
-      empty: this.homeProfile.empty
-    };
+    return this.mainSettings.avatar();
   }
 
   private ensureCurrentAvatarForegroundCache(): void {
-    let versionId = this.homeProfile.avatarVersionId;
-    let hasFullForeground: boolean = this.homeProfile.avatarForegroundUri.length > 0;
-    let hasMessageForeground: boolean = this.homeProfile.avatarMessageForegroundUri.length > 0;
-    if (!this.mainDataManagerService.isReady() || this.avatarForegroundEnsuring ||
-      versionId.length === 0 || (hasFullForeground && hasMessageForeground) ||
-      this.avatarForegroundAttemptedVersionId === versionId) {
-      return;
-    }
-    this.avatarForegroundEnsuring = true;
-    this.mainDataManagerService.ensureCurrentAvatarForeground().then((avatar: AvatarHomeViewModel) => {
-      if (!this.mainDataManagerService.isReady() || this.homeProfile.avatarVersionId !== versionId ||
-        avatar.avatarVersionId !== versionId) {
-        this.avatarForegroundEnsuring = false;
-        return;
-      }
-      if (avatar.avatarForegroundUri.length > 0 && avatar.avatarMessageForegroundUri.length > 0) {
-        this.avatarForegroundAttemptedVersionId = versionId;
-      }
-      this.mergeHomeAvatarView(avatar);
-      this.avatarVersions = this.mainDataManagerService.listAvatarVersions();
-      this.avatarForegroundEnsuring = false;
-    }).catch((err: Error | Object | string | number | boolean | null | undefined) => {
-      dataManagerWarn('ensureCurrentAvatarForegroundCache failed: ' +
-        avatarErrorMessage(err, 'unknown foreground error'));
-      this.avatarForegroundEnsuring = false;
-    });
+    let versionId = this.homeData.home.avatarVersionId;
+    this.avatarForeground.ensure(versionId, this.homeData.home.avatarForegroundUri, this.homeData.home.avatarMessageForegroundUri,
+      (): boolean => this.homeData.home.avatarVersionId === versionId,
+      (avatar: AvatarHomeViewModel, versions: AvatarVersionViewModel[]): void => {
+        this.mainHomeViewModel.applyAvatar(avatar, this.homeData.home);
+        let snapshot = this.mainHomeViewModel.setAvatarVersions(versions);
+        if (snapshot !== null) this.homeData = snapshot;
+      },
+      (error: Error): void => { dataManagerWarn('ensureCurrentAvatarForegroundCache failed: ' +
+        avatarErrorMessage(error, 'unknown foreground error')); });
   }
 
   private async confirmUnchangedAvatarRegeneration(): Promise<boolean> {
@@ -1341,142 +558,34 @@ struct Index {
     });
   }
 
-  private async avatarProviderSourceImage(mode: AvatarGenerationMode, sourceImage: string): Promise<string> {
-    if (mode !== 'image_to_image') {
-      return '';
-    }
-    let normalized = sourceImage.trim();
-    if (normalized.length === 0) {
-      throw new Error('请先选择参考照片');
-    }
-    if (normalized.startsWith('data:image/') || normalized.startsWith('http://') || normalized.startsWith('https://')) {
-      return normalized;
-    }
-    return await this.imageUriToJpegDataUrl(normalized);
-  }
-
-  private async imageUriToJpegDataUrl(uri: string): Promise<string> {
-    let imageFile: fileIo.File | null = null;
-    let imageSource: image.ImageSource | null = null;
-    let pixelMap: image.PixelMap | null = null;
-    let packer: image.ImagePacker | null = null;
-    try {
-      imageFile = await fileIo.open(this.fileIoOpenTarget(uri), fileIo.OpenMode.READ_ONLY);
-      imageSource = image.createImageSource(imageFile.fd);
-      pixelMap = await imageSource.createPixelMap();
-      packer = image.createImagePacker();
-      let data = await packer.packToData(pixelMap, {
-        format: 'image/jpeg',
-        quality: 90
-      });
-      let helper = new util.Base64Helper();
-      return 'data:image/jpeg;base64,' + helper.encodeToStringSync(new Uint8Array(data));
-    } catch (e) {
-      let err = e as Error;
-      throw err;
-    } finally {
-      if (packer !== null) {
-        try {
-          await packer.release();
-        } catch (e) {
-        }
-      }
-      if (pixelMap !== null) {
-        try {
-          await pixelMap.release();
-        } catch (e) {
-        }
-      }
-      if (imageSource !== null) {
-        try {
-          await imageSource.release();
-        } catch (e) {
-        }
-      }
-      if (imageFile !== null) {
-        try {
-          await fileIo.close(imageFile);
-        } catch (e) {
-        }
-      }
-    }
-  }
-
-  private fileIoOpenTarget(uri: string): string {
-    let normalized = uri.trim();
-    if (normalized.startsWith('file:///')) {
-      return normalized.substring('file://'.length);
-    }
-    return normalized;
-  }
-
   private activePendingChatImageUris(): string[] {
-    return normalizeChatImageAttachments(this.cloudPendingChatImageUris);
-  }
-
-  private setActivePendingChatImageUris(uris: string[]): void {
-    let normalized = normalizeChatImageAttachments(uris);
-    this.cloudPendingChatImageUris = normalized;
+    return this.cloudPendingChatImageUris;
   }
 
   private clearActivePendingChatImageUris(): void {
-    this.setActivePendingChatImageUris([]);
+    this.cloudPendingChatImageUris = this.chatAttachments.clear();
   }
 
   private activeChatImageAttachmentLimit(): number {
-    return CHAT_IMAGE_ATTACHMENT_MAX_COUNT;
+    return this.chatAttachments.limit();
   }
 
   private remainingChatImageAttachmentCount(): number {
-    return this.activeChatImageAttachmentLimit() - this.activePendingChatImageUris().length;
+    return this.chatAttachments.remaining();
   }
 
-  private appendPickedChatImageAttachments(uris: string[], sourceLabel: string): void {
-    let picked = normalizeChatImageAttachments(uris);
-    if (picked.length === 0) {
+  private publishPickedChatImageAttachments(result: ChatAttachmentAddResult, sourceLabel: string): void {
+    if (!this.chatAttachments.isCurrentResult(result)) return;
+    if (result.pickedCount === 0) {
       return;
     }
-    let current = this.activePendingChatImageUris();
-    let attachmentLimit = this.activeChatImageAttachmentLimit();
-    let combined = normalizeChatImageAttachments(current.concat(picked)).slice(0, attachmentLimit);
-    let addedCount = combined.length - current.length;
-    if (addedCount <= 0) {
-      showToastSafely('最多支持 ' + String(attachmentLimit) + ' 张图片附件', 1600);
+    if (result.addedCount <= 0) {
+      showToastSafely('最多支持 ' + String(result.limit) + ' 张图片附件', 1600);
       return;
     }
-    this.setActivePendingChatImageUris(combined);
-    let limitHint = addedCount < picked.length ? '，已达到最多 ' + String(attachmentLimit) + ' 张' : '';
-    showToastSafely('已添加' + String(addedCount) + '张' + sourceLabel + '图片，将随下一条消息发送' + limitHint, 1800);
-  }
-
-  private setPickedChatImageAttachment(uri: string, sourceLabel: string): void {
-    this.appendPickedChatImageAttachments([uri], sourceLabel);
-  }
-
-  private chatCameraCapturePath(): string {
-    if (this.filesDir.length === 0) {
-      throw new Error('文件目录未初始化');
-    }
-    return this.filesDir + '/chat-camera-' + Date.now().toString() + '.jpg';
-  }
-
-  private prepareChatCameraSaveUri(savePath: string): string {
-    let file = fs.openSync(savePath, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-    try {
-      return fileUri.getUriFromPath(savePath);
-    } finally {
-      fs.closeSync(file);
-    }
-  }
-
-  private removeChatCameraCapture(path: string): void {
-    if (path.length === 0) {
-      return;
-    }
-    try {
-      fs.unlinkSync(path);
-    } catch (e) {
-    }
+    this.cloudPendingChatImageUris = result.uris;
+    let limitHint = result.addedCount < result.pickedCount ? '，已达到最多 ' + String(result.limit) + ' 张' : '';
+    showToastSafely('已添加' + String(result.addedCount) + '张' + sourceLabel + '图片，将随下一条消息发送' + limitHint, 1800);
   }
 
   // 图片附件只绑定到当前聊天模式的下一条消息，避免切换云端/本地后误发到另一条链路。
@@ -1485,32 +594,10 @@ struct Index {
       showToastSafely('最多支持 ' + String(this.activeChatImageAttachmentLimit()) + ' 张图片附件', 1600);
       return;
     }
-    let savePath = '';
     try {
-      savePath = this.chatCameraCapturePath();
-      let saveUri = this.prepareChatCameraSaveUri(savePath);
-      let pickerProfile: cameraPicker.PickerProfile = {
-        cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK,
-        saveUri: saveUri
-      };
-      let hostContext = this.getUIContext().getHostContext();
-      if (hostContext === undefined) {
-        throw new Error('无法获取页面上下文');
-      }
-      let result = await cameraPicker.pick(
-        hostContext,
-        [cameraPicker.PickerMediaType.PHOTO],
-        pickerProfile
-      );
-      if (result.resultCode !== 0 || result.mediaType !== cameraPicker.PickerMediaType.PHOTO) {
-        this.removeChatCameraCapture(savePath);
-        return;
-      }
-      let fallbackUri = pickerProfile.saveUri === undefined ? saveUri : pickerProfile.saveUri;
-      let attachmentUri = result.resultUri.trim().length > 0 ? result.resultUri : fallbackUri;
-      this.setPickedChatImageAttachment(attachmentUri, '拍照');
+      let result = await this.chatAttachments.takePhoto(this.filesDir);
+      if (result !== null) this.publishPickedChatImageAttachments(result, '拍照');
     } catch (e) {
-      this.removeChatCameraCapture(savePath);
       let err = e as Error;
       AppLogger.warnCause('Chat.Attachment', 'take image attachment failed', err);
       showToastSafely('拍照失败：' + err.message, 1800);
@@ -1524,12 +611,8 @@ struct Index {
         showToastSafely('最多支持 ' + String(this.activeChatImageAttachmentLimit()) + ' 张图片附件', 1600);
         return;
       }
-      let picker = new GalleryPhotoPicker();
-      let uris = await picker.selectImageUris(remainingCount);
-      if (uris.length === 0) {
-        return;
-      }
-      this.appendPickedChatImageAttachments(uris, '相册');
+      let result = await this.chatAttachments.pickPhotos();
+      if (result !== null) this.publishPickedChatImageAttachments(result, '相册');
     } catch (e) {
       let err = e as Error;
       AppLogger.warnCause('Chat.Attachment', 'pick image attachment failed', err);
@@ -1537,61 +620,15 @@ struct Index {
     }
   }
 
-  private adoptedChatImagesForSession(sessionId: string, imageUris: string[]): string[] {
-    let normalized = normalizeChatImageAttachments(imageUris);
-    let adopted: string[] = [];
-    for (let i = 0; i < normalized.length; i++) {
-      adopted.push(this.mainChatSessionViewModel.adoptImages(sessionId, [normalized[i]])[0]);
-    }
-    return adopted;
-  }
-
-  // 当前请求的图片只注入最后一条用户消息，历史图片仍按纯文本摘要/上下文处理，避免上下文膨胀。
-  private async attachCurrentImagesToCloudContext(messages: CloudChatMessage[],
-    currentUserMessage: ChatMessage): Promise<CloudChatMessage[]> {
-    this.pendingChatImageDataUrls = [];
-    let imagePaths = chatMessageImagePaths(currentUserMessage);
-    if (!hasChatImageAttachments(imagePaths)) {
-      return messages;
-    }
-    let imageDataUrls: string[] = [];
-    for (let i = 0; i < imagePaths.length; i++) {
-      imageDataUrls.push(await this.imageUriToJpegDataUrl(imagePaths[i]));
-    }
-    this.pendingChatImageDataUrls = imageDataUrls;
-    let targetIndex = messages.length - 1;
-    if (targetIndex < 0) {
-      return messages;
-    }
-    if (messages[targetIndex].role !== 'user') {
-      targetIndex = -1;
-      for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role === 'user') {
-          targetIndex = i;
-          break;
-        }
-      }
-    }
-    if (targetIndex < 0) {
-      return messages;
-    }
-    let next = messages.slice();
-    next[targetIndex] = {
-      role: 'user',
-      content: chatCloudUserContentWithImages(currentUserMessage.content, imageDataUrls)
-    };
-    return next;
-  }
-
   private async saveHomeAvatarReferencePhoto(sourceImage: string): Promise<string> {
     if (!this.mainDataManagerService.isReady()) {
       dataManagerWarn('saveHomeAvatarReferencePhoto skipped: facade is null');
       throw new Error('数据管理服务未就绪');
     }
-    let service = this.avatarService();
-    if (service === null) throw new Error('数据管理服务未就绪');
-    let avatar = await service.saveReferencePhoto(sourceImage);
-    this.mergeHomeAvatarView(avatar);
+    let avatar = await this.mainAvatar.saveReferencePhoto(sourceImage, (saved: AvatarHomeViewModel): void => {
+      this.mainHomeViewModel.applyAvatar(saved, this.homeData.home);
+      this.publishHomeProjection();
+    });
     dataManagerInfo('saveHomeAvatarReferencePhoto success');
     return avatar.avatarReferencePhotoUri;
   }
@@ -1600,45 +637,42 @@ struct Index {
     if (!this.ensureAiServiceLogin()) {
       throw new Error(AI_LOGIN_REQUIRED_MESSAGE);
     }
-    if (!this.mainDataManagerService.isReady()) {
+    let result = await this.mainAvatar.runGeneration(mode, sourceImage,
+      (): boolean => this.mainDataManagerService.isAvatarProfileSnapshotUnchanged(),
+      (): Promise<boolean> => this.confirmUnchangedAvatarRegeneration(),
+      (): AvatarProviderConfig => this.getAvatarProviderConfig(),
+      (operationId: string, status: string): void => { appLogOperation('Avatar.Operation', operationId, status); },
+      (avatar: AvatarHomeViewModel): void => {
+        this.mainHomeViewModel.applyAvatar(avatar, this.homeData.home);
+        this.publishHomeProjection();
+        this.reloadDataManagerViewModels();
+        showToastSafely('数字分身已生成', 1500);
+        dataManagerInfo(`generateHomeAvatar success: version=${avatar.avatarVersionId}`);
+      });
+    if (result.status === 'not_ready') {
       dataManagerWarn('generateHomeAvatar skipped: facade is null');
       showToastSafely('数据管理服务未就绪', 1500);
       throw new Error('数据管理服务未就绪');
     }
-    if (this.mainDataManagerService.isAvatarProfileSnapshotUnchanged()) {
-      let confirmed = await this.confirmUnchangedAvatarRegeneration();
-      if (!confirmed) {
-        dataManagerInfo('generateHomeAvatar cancelled: profile snapshot unchanged');
-        throw new Error('已取消生成');
-      }
+    if (result.status === 'cancelled') {
+      dataManagerInfo('generateHomeAvatar cancelled: profile snapshot unchanged');
+      throw new Error('已取消生成');
     }
-    let config = this.getAvatarProviderConfig();
-    if (config.apiKey.trim().length === 0) {
+    if (result.status === 'missing_key') {
       dataManagerWarn('generateHomeAvatar skipped: missing avatar api key');
       showToastSafely('请先配置数字分身图片 API Key', 1800);
       throw new Error('缺少数字分身图片 API Key');
     }
-    dataManagerInfo(`generateHomeAvatar start: mode=${mode}, baseUrl=${config.imageBaseUrl}, model=${config.textToImageModel}`);
-    try {
-      let providerSourceImage = await this.avatarProviderSourceImage(mode, sourceImage);
-      let service = this.avatarService();
-      if (service === null) throw new Error('数据管理服务未就绪');
-      let avatar = await service.generateFromPort(mode, sourceImage, providerSourceImage,
-        new AvatarConfigPort(() => config, (operationId: string, status: string) => {
-          appLogOperation('Avatar.Operation', operationId, status);
-        }));
-      this.mergeHomeAvatarView(avatar);
-      this.reloadDataManagerViewModels();
-      showToastSafely('数字分身已生成', 1500);
-      dataManagerInfo(`generateHomeAvatar success: version=${avatar.avatarVersionId}`);
-    } catch (e) {
-      let message = avatarErrorMessage(e as Error | Object | string | number | boolean | null | undefined,
-        '未知错误');
+    if (result.status === 'failed') {
+      let message = avatarErrorMessage(result.error, '未知错误');
       this.reloadDataManagerViewModels();
       dataManagerError('generateHomeAvatar failed: ' + message);
       this.appendCloudLog('Avatar generation failed: ' + message);
       showToastSafely('数字分身生成失败：' + message, 2200);
       throw new Error(message);
+    }
+    if (result.status === 'stale' && this.pageLifecycleState.visible && this.mainDataManagerService.isReady()) {
+      this.reloadDataManagerViewModels();
     }
   }
 
@@ -1648,7 +682,7 @@ struct Index {
       return;
     }
     dataManagerInfo('initDataManager start: filesDir=' + this.filesDir);
-    this.mainDataManagerService.initialize(this.filesDir, this.chatToolRegistry);
+    this.pageDependencies.initializeDataManager(this.mainDataManagerService, this.filesDir);
     this.reloadDataManagerViewModels();
     dataManagerInfo('initDataManager done');
   }
@@ -1658,16 +692,9 @@ struct Index {
       dataManagerWarn('initAgents skipped: filesDir is empty');
       return;
     }
-    let composition = AgentCompositionService.initialize(this.filesDir, this.agentStorage,
-      this.cloudClient, (): CloudModelConfig => this.getCloudConfig());
-    this.agentWorkspace = new AgentWorkspaceService(composition.directory, composition.targets, {
-      filesDir: this.filesDir, cloudReady: (): boolean => this.isCloudConfigReady()
-    });
-
-    // Main-to-domain routing is exposed as a tool over the target registry.
-    if (this.agentWorkspace !== null) this.agentWorkspace.registerRoutingTool(this.chatToolRegistry);
+    this.mainAgentViewModel.initialize(this.filesDir);
     this.refreshAgentOverviews();
-    dataManagerInfo('initAgents done: agents=' + (this.agentWorkspace === null ? 0 : this.agentWorkspace.targetCount()));
+    dataManagerInfo('initAgents done: agents=' + this.mainAgentViewModel.targetCount());
   }
 
   private initRecService(): void {
@@ -1675,100 +702,8 @@ struct Index {
       dataManagerWarn('initRecService skipped: filesDir is empty');
       return;
     }
-    this.recService = RecommendationCompositionService.create(this.agentStorage, this.filesDir,
-      (scenarioId: string): RecScenarioDeps => this.buildRecScenarioDeps(scenarioId));
-    this.recommendationCoordinator = new RecommendationCoordinatorService(this.recService,
-      new RecommendationCoordinatorBindings(
-        (value: boolean): void => { this.momentRecRefreshing = value; },
-        (value: RecPoolItem[]): void => { this.momentRecommendations = value; },
-        (now: Date): RecTrigger[] => this.buildRecommendationTriggers(now),
-        (service: RecService): Promise<void> => this.runTripProbeChain(service),
-        (scope: string, error: Error): void => AppLogger.warnCause('RecService', scope, error)));
+    this.recommendation.initialize(this.filesDir);
     dataManagerInfo('initRecService done: scenarios=meal,express,trip');
-  }
-
-  // P1 画像白名单字段（设计稿 §6.1/§7.1：仅饮食相关字段参与推荐上下文）
-  private static readonly REC_PROFILE_WHITELIST: string[] = ['hobbies', 'personality', 'oneLineIntro'];
-
-  private recProfileLines(): string[] {
-    let lines: string[] = [];
-    try {
-      let ctx = getContext(this) as common.Context;
-      let values: UserProfileValues = UserProfileStore.load(ctx);
-      let whitelist = Index.REC_PROFILE_WHITELIST;
-      for (let i = 0; i < USER_PROFILE_FIELDS.length; i++) {
-        let field: UserProfileFieldDef = USER_PROFILE_FIELDS[i];
-        if (whitelist.indexOf(field.key) < 0) { continue; }
-        let value: UserProfileValue | undefined = values[field.key];
-        if (value !== undefined && value.text.trim().length > 0) {
-          lines.push(field.label + '：' + value.text.trim());
-        }
-      }
-    } catch (e) {
-      AppLogger.warnCause('RecService', 'load profile lines failed', e as Error);
-    }
-    return lines;
-  }
-
-  private buildRecScenarioDeps(scenarioId: string): RecScenarioDeps {
-    return {
-      filesDir: this.filesDir,
-      readHealthMemory: (): AgentMemoryEntry[] => {
-        if (this.agentWorkspace === null) { return []; }
-        return this.agentWorkspace.memoryEntries('health');
-      },
-      queryEatEvents: (days: number, limit: number): RecEventSummary[] => {
-        if (!this.mainDataManagerService.isReady()) { return []; }
-        let today = new Date();
-        let startDate = formatLocalDateKey(offsetLocalDate(today, -days));
-        let options: QueryOptions = {
-          keywords: [],
-          domains: ['eat'],
-          entities: [],
-          date: '',
-          month: '',
-          startDate: startDate,
-          endDate: formatLocalDateKey(today),
-          workflowSceneIds: [],
-          limit: limit
-        };
-        try {
-          let events = this.mainDataManagerService.queryIndexedEvents(options).events;
-          let summaries: RecEventSummary[] = [];
-          for (let i = 0; i < events.length; i++) {
-            let event = events[i];
-            let text = event.normalized_fact.length > 0 ? event.normalized_fact : event.summary;
-            summaries.push(mapEatEventToSummary(event.event_id, event.event_date,
-              summarizeText(text, 80), event.domains.slice(), event.keywords.slice(0, 6)));
-          }
-          return summaries;
-        } catch (e) {
-          AppLogger.warnCause('RecService', 'query eat events failed', e as Error);
-          return [];
-        }
-      },
-      readSignals: (): RecSignal[] => {
-        // 按场景读各自信号文件（trip → trip.json；meal/express → express.json）
-        let fileName = scenarioId === TRIP_SCENARIO_ID ? REC_SIGNALS_FILE_TRIP : REC_SIGNALS_FILE_EXPRESS;
-        return new RecSignals(this.filesDir, this.agentStorage, fileName).load(Date.now());
-      },
-      profileLines: (): string[] => this.recProfileLines(),
-      locationLabel: (): string => RecLocationService.cachedLabel(),
-      now: (): Date => new Date()
-    };
-  }
-
-  private buildRecommendationTriggers(now: Date): RecTrigger[] {
-    let nowIso = now.toISOString();
-    let triggers: RecTrigger[] = [
-      { kind: REC_TRIGGER_MEAL_LOGGED, scenarioId: MEAL_SCENARIO_ID, firedAt: nowIso, payload: '' },
-      { kind: REC_TRIGGER_EXPRESS_DETECTED, scenarioId: EXPRESS_SCENARIO_ID, firedAt: nowIso, payload: '' },
-      { kind: REC_TRIGGER_TRIP_PLANNED, scenarioId: TRIP_SCENARIO_ID, firedAt: nowIso, payload: '' }
-    ];
-    if (recIsMealSlot(recTimeSlotOf(now))) {
-      triggers.push({ kind: REC_TRIGGER_TIME_WINDOW, scenarioId: MEAL_SCENARIO_ID, firedAt: nowIso, payload: '' });
-    }
-    return triggers;
   }
 
   /**
@@ -1776,156 +711,15 @@ struct Index {
    * meal_logged 同链路触发（RecService 幂等键去重，多触发无副作用）。
    */
   private async refreshMomentRecommendations(): Promise<void> {
-    if (this.recommendationCoordinator !== null) {
-      await this.recommendationCoordinator.refresh();
-      return;
-    }
-    let service = this.recService;
-    if (service === null || this.momentRecRefreshing) { return; }
-    this.momentRecRefreshing = true;
-    try {
-      let now = new Date();
-      let nowIso = now.toISOString();
-      let triggers: RecTrigger[] = [];
-      // meal_logged：始终发（RecService 幂等键含 contextHash，无新记录时复用不重复生成）
-      triggers.push({ kind: REC_TRIGGER_MEAL_LOGGED, scenarioId: MEAL_SCENARIO_ID, firedAt: nowIso, payload: '' });
-      // time_window：仅餐段内发（设计稿 §7.1 "饭点触发"）
-      if (recIsMealSlot(recTimeSlotOf(now))) {
-        triggers.push({ kind: REC_TRIGGER_TIME_WINDOW, scenarioId: MEAL_SCENARIO_ID, firedAt: nowIso, payload: '' });
-      }
-      // express_detected：始终发（信号文件有未消费快递信号则出推荐；无信号时场景候选为空，幂等）
-      triggers.push({ kind: REC_TRIGGER_EXPRESS_DETECTED, scenarioId: EXPRESS_SCENARIO_ID, firedAt: nowIso, payload: '' });
-      // trip_planned：始终发（有行程信号则 R1 行前提醒；幂等吸收重复）
-      triggers.push({ kind: REC_TRIGGER_TRIP_PLANNED, scenarioId: TRIP_SCENARIO_ID, firedAt: nowIso, payload: '' });
-      for (let i = 0; i < triggers.length; i++) {
-        await service.onTrigger(triggers[i]);
-      }
-      this.momentRecommendations = service.poolItems();
-      // P3：定位探测链（围栏迁移/到达城市，TripScenarioDesign §7.4）
-      await this.runTripProbeChain(service);
-      this.momentRecommendations = service.poolItems();
-    } catch (e) {
-      AppLogger.warnCause('RecService', 'refresh moment recommendations failed', e as Error);
-    } finally {
-      this.momentRecRefreshing = false;
-    }
-  }
-
-  /**
-   * P3 定位探测链（TripScenarioDesign §7.4）：单入口、函数级互斥、await 串行。
-   * step2 probe（节流在 service 内）→ step3 围栏迁移触发 → step4 到达处理（双分支）。
-   * 任何一步失败只记日志，不影响 meal/express 推荐主流程。
-   */
-  private async runTripProbeChain(svc: RecService): Promise<void> {
-    if (this.tripProbeInFlight || this.filesDir.length === 0) { return; }
-    if (!RecLocationService.isEnabled(this.filesDir)) { return; }
-    this.tripProbeInFlight = true;
-    try {
-      let tripSignals = new RecSignals(this.filesDir, this.agentStorage, REC_SIGNALS_FILE_TRIP)
-        .load(Date.now());
-      let amapKey = configuredEndpointSecretOrDefault(this.galleryAmapWebKeyForRec, DEFAULT_GALLERY_AMAP_WEB_KEY);
-      let probe = await RecLocationService.probe({
-        context: getContext(this) as common.UIAbilityContext,
-        filesDir: this.filesDir,
-        amapKey: amapKey,
-        hasActiveTripSignal: RecLocationService.hasActiveTripSignal(tripSignals),
-        nowMs: Date.now()
-      });
-      if (!probe.ok || probe.throttled) { return; }
-      // step3 围栏迁移触发（R3 到家联动的唯一入口）
-      if (probe.transition !== null) {
-        let payload: TripFencePayload = emptyTripFencePayload();
-        payload.fenceLabel = probe.label;
-        payload.fenceChanged = true;
-        await svc.onTrigger({
-          kind: REC_TRIGGER_LOCATION_FENCE, scenarioId: TRIP_SCENARIO_ID,
-          firedAt: new Date().toISOString(), payload: stringifyTripFencePayload(payload)
-        });
-      }
-      // step4 到达处理（双分支，§7.4）
-      let storage = this.agentStorage;
-      let signals = new RecSignals(this.filesDir, storage, REC_SIGNALS_FILE_TRIP);
-      for (let i = 0; i < tripSignals.length; i++) {
-        let signal = tripSignals[i];
-        if (signal.kind !== 'trip') { continue; }
-        if (signal.arrived === true) {
-          // 分支B：崩溃恢复/重复 probe——零网络，用持久化到达字段补发
-          let city = signal.arrivedCity === undefined ? '' : signal.arrivedCity;
-          let pois = signal.arrivedPois === undefined ? [] : signal.arrivedPois;
-          if (city.length === 0 || pois.length === 0) {
-            dataManagerWarn('trip arrival state incomplete, skip re-fire: ' + signal.id);
-            continue; // 第3轮清单#4 防线：历史/异常信号不补发
-          }
-          let payloadB: TripFencePayload = emptyTripFencePayload();
-          payloadB.fenceLabel = probe.label;
-          payloadB.arrivedCity = city;
-          payloadB.pois = pois;
-          await svc.onTrigger({
-            kind: REC_TRIGGER_LOCATION_FENCE, scenarioId: TRIP_SCENARIO_ID,
-            firedAt: new Date().toISOString(), payload: stringifyTripFencePayload(payloadB)
-          });
-          continue;
-        }
-        // 分支A：首次到达判定（canonical 城市全等）
-        if (probe.city.length === 0 || probe.amapPoint === null) { continue; }
-        if (normalizeCityName(probe.city) !== normalizeCityName(signal.place)) { continue; }
-        let amapPoint = probe.amapPoint;
-        let pois: string[] = [];
-        try {
-          pois = await AmapPoiSearch.searchAroundNames(amapPoint.latitude, amapPoint.longitude,
-            3000, 3, amapKey);
-        } catch (e) {
-          dataManagerWarn('trip searchAround failed: ' + (e as Error).message);
-          pois = [];
-        }
-        if (pois.length === 0) { continue; } // 宁缺毋滥，不出空尾巴
-        // 一次 add 原子落盘到达三字段（先落盘成功才触发）
-        let arrivedSignal: RecSignal = {
-          id: signal.id, kind: signal.kind, place: signal.place, order: signal.order,
-          time: signal.time, detectedAt: signal.detectedAt,
-          ttlDays: signal.ttlDays, arrived: true,
-          arrivedCity: normalizeCityName(signal.place), // canonical（§11.5-13）
-          arrivedPois: pois
-        };
-        signals.add(arrivedSignal);
-        let payloadA: TripFencePayload = emptyTripFencePayload();
-        payloadA.fenceLabel = probe.label;
-        payloadA.arrivedCity = arrivedSignal.arrivedCity === undefined ? '' : arrivedSignal.arrivedCity;
-        payloadA.pois = pois;
-        await svc.onTrigger({
-          kind: REC_TRIGGER_LOCATION_FENCE, scenarioId: TRIP_SCENARIO_ID,
-          firedAt: new Date().toISOString(), payload: stringifyTripFencePayload(payloadA)
-        });
-      }
-    } catch (e) {
-      AppLogger.warnCause('RecService', 'trip probe chain failed', e as Error);
-    } finally {
-      this.tripProbeInFlight = false;
-    }
+    await this.recommendation.refresh();
   }
 
   private onMomentRecommendationFeedback(poolItemId: string, kind: string): void {
-    if (this.recommendationCoordinator !== null) {
-      this.recommendationCoordinator.recordFeedback(poolItemId, kind);
-      return;
-    }
-    let service = this.recService;
-    if (service === null) { return; }
-    // ArkTS 闭包内不收窄 let 联合类型，显式赋一个非空类型局部常量供回调使用。
-    let svc: RecService = service;
-    svc.recordFeedback(poolItemId, kind).then((): void => {
-      this.momentRecommendations = svc.poolItems();
-    }).catch((e: Error): void => {
-      AppLogger.warnCause('RecService', 'feedback failed: ' + e.message, e);
-    });
+    this.recommendation.feedback(poolItemId, kind);
   }
 
   private refreshAgentOverviews(): void {
-    if (this.agentWorkspace === null || this.filesDir.length === 0) {
-      this.agentOverviews = [];
-      return;
-    }
-    this.agentOverviews = this.agentWorkspace.overviews();
+    this.agentOverviews = this.filesDir.length === 0 ? [] : this.mainAgentViewModel.overviews();
   }
 
   private reloadDataManagerViewModels(): void {
@@ -1935,421 +729,96 @@ struct Index {
       dataManagerWarn('reloadDataManagerViewModels skipped: facade is null');
       return;
     }
-    this.homeProfile = projection.home;
-    this.collectionViews = projection.collections;
-    this.homeRecommendationViewDateKey = currentLocalDateKey();
-    this.avatarVersions = projection.avatarVersions;
+    this.homeData = projection;
     this.ensureCurrentAvatarForegroundCache();
-    dataManagerInfo(`reloadDataManagerViewModels done: homeEvents=${this.homeProfile.totalEvents}, domains=${this.homeProfile.domains.map((item: HomeDomainViewModel) => item.domain + ':' + item.desc).join('|')}, collectionTabs=${this.collectionViews.length}`);
+    dataManagerInfo(`reloadDataManagerViewModels done: homeEvents=${this.homeData.home.totalEvents}, domains=${this.homeData.home.domains.map((item: HomeDomainViewModel) => item.domain + ':' + item.desc).join('|')}, collectionTabs=${this.homeData.collections.length}`);
   }
 
-  private cloudChatSystemMessage(): CloudChatMessage {
-    let indexedProfile = '';
-    if (this.mainDataManagerService.isReady()) {
-      try { indexedProfile = this.mainDataManagerService.loadProfileMarkdown().trim(); }
-      catch (error) { AppLogger.warnCause('CloudAgent', 'load profile markdown failed', error as Error); }
-    }
-    return MainChatPromptService.systemMessage({
-      userProfileBlock: this.userProfileSystemPromptBlock(),
-      indexedProfileMarkdown: indexedProfile,
-      routingBlock: this.agentWorkspace === null ? '' : this.agentWorkspace.routingPromptBlock()
-    });
-  }
-
-  // 用户在“补齐资料”页明确填写的资料，可信度高于模型推断画像，单独成块。
-  private userProfileSystemPromptBlock(): string {
-    return buildUserProfilePromptBlock(getContext(this) as common.Context);
+  private publishHomeProjection(): void {
+    let snapshot = this.mainHomeViewModel.homeProjection();
+    if (snapshot !== null) this.homeData = snapshot;
   }
 
   private currentChatContextBudgetSettings(): ChatContextBudgetSettings {
-    return buildChatContextBudgetSettings(this.chatContextCompressionThresholdPercent, this.chatContextRecentRounds);
-  }
-
-  private isCurrentRequestAtCloudContextTail(messages: CloudChatMessage[], currentUserMessage: ChatMessage): boolean {
-    if (messages.length === 0) {
-      return false;
-    }
-    let tailMessage = messages[messages.length - 1];
-    if (tailMessage.role !== 'user' || typeof tailMessage.content !== 'string') {
-      return false;
-    }
-    return tailMessage.content === currentUserMessage.content.trim();
-  }
-
-  private compactContextSummarySource(text: string, maxLength: number = 1600): string {
-    let compact = text.trim().replace(/\s+/g, ' ');
-    if (compact.length <= maxLength) {
-      return compact;
-    }
-    let headLength = Math.floor(maxLength * 0.62);
-    let tailLength = maxLength - headLength - 8;
-    return compact.substring(0, headLength) + ' ... ' + compact.substring(compact.length - tailLength);
-  }
-
-  private roleNameForContextSummary(message: ChatMessage): string {
-    if (message.role === 'user') {
-      return '用户';
-    }
-    if (message.role === 'assistant') {
-      return '助手';
-    }
-    if (message.role === 'system') {
-      return '系统';
-    }
-    return '工具结果';
-  }
-
-  private formatChatMessagesForContextSummary(messages: ChatMessage[]): string {
-    let lines: string[] = [];
-    for (let i = 0; i < messages.length; i++) {
-      let message = messages[i];
-      lines.push('[' + this.roleNameForContextSummary(message) + '] ' +
-        this.compactContextSummarySource(message.content));
-    }
-    let text = lines.join('\n\n');
-    if (text.length <= 120000) {
-      return text;
-    }
-    return text.substring(text.length - 120000);
-  }
-
-  private olderMessagesAfterSummaryCoverage(split: ChatContextCompressionSplit, untilMessageId: string): ChatMessage[] {
-    return messagesAfterKnownContextSummaryCoverage(split.olderMessages, untilMessageId);
-  }
-
-  private olderMessagesAfterTailSummaryCoverage(split: ChatContextCompressionSplit, summaryCoverageMessageId: string,
-    previousCoverageMessageId: string): ChatMessage[] {
-    if (split.olderMessages.length === 0) {
-      return [];
-    }
-    if (summaryCoverageMessageId === previousCoverageMessageId && previousCoverageMessageId.length > 0) {
-      // 既有摘要覆盖点位于 tail 之前；tail 内新滑入 older 区的消息都属于本次增量摘要。
-      return split.olderMessages;
-    }
-    return this.olderMessagesAfterSummaryCoverage(split, summaryCoverageMessageId);
-  }
-
-  private async requestCloudChatContextSummary(previousSummary: string,
-    newOlderMessages: ChatMessage[]): Promise<string> {
-    if (previousSummary.trim().length === 0 && newOlderMessages.length === 0) {
-      return '';
-    }
-    let userPrompt = '请压缩下面的聊天历史，输出中文摘要。要求：保留用户目标、已经确认的事实、重要结论、工具结果和待办状态；不要加入新事实；不要输出思考过程。\n\n' +
-      '【已有摘要】\n' + (previousSummary.trim().length > 0 ? previousSummary.trim() : '无') +
-      '\n\n【新增较早历史】\n' + this.formatChatMessagesForContextSummary(newOlderMessages);
-    let messages: CloudChatMessage[] = [
-      {
-        role: 'system',
-        content: '你是会话历史压缩器，只输出可用于后续对话续接的简洁摘要。'
-      },
-      {
-        role: 'user',
-        content: userPrompt
-      }
-    ];
-    let config = this.getCloudConfig();
-    let options: CloudChatCompletionOptions = {
-      baseUrl: config.plannerBaseUrl,
-      apiKey: cloudPlannerApiKey(config),
-      messages: messages,
-      temperature: 0.7,
-      maxTokens: 4096,
-      readTimeout: 120000,
-      top_p: 0.8,
-      top_k: 20,
-      min_p: 0.0,
-      presence_penalty: 1.5,
-      repetition_penalty: 1.0,
-      chatTemplateKwargs: {
-        enable_thinking: false
-      }
-    };
-    let summary = await this.cloudClient.chatCompletionText(options);
-    return summary.trim();
-  }
-
-  private async buildCloudChatContextSummaryFromMessages(previousSummary: string,
-    newOlderMessages: ChatMessage[]): Promise<string> {
-    if (newOlderMessages.length === 0 && previousSummary.trim().length > 0) {
-      return previousSummary.trim();
-    }
-    try {
-      let summary = await this.requestCloudChatContextSummary(previousSummary, newOlderMessages);
-      if (summary.length > 0) {
-        return summary;
-      }
-    } catch (e) {
-      if (this.mainChatRunState.cancelRequested) {
-        throw e as Error;
-      }
-      AppLogger.warnCause('CloudAgent', 'chat context summary request failed, fallback to local summary', e as Error);
-    }
-    return buildLocalExtractiveChatSummary(previousSummary, newOlderMessages);
-  }
-
-  private async buildCloudChatContextSummary(activeSession: ChatSessionRecord,
-    split: ChatContextCompressionSplit): Promise<string> {
-    let previousSummary = activeSession.contextSummary === undefined ? '' : activeSession.contextSummary;
-    let previousUntilMessageId = previousSummary.trim().length === 0 ||
-      activeSession.contextSummaryUntilMessageId === undefined ? '' : activeSession.contextSummaryUntilMessageId;
-    let newOlderMessages = this.olderMessagesAfterSummaryCoverage(split, previousUntilMessageId);
-    return this.buildCloudChatContextSummaryFromMessages(previousSummary, newOlderMessages);
-  }
-
-  private async prepareCloudChatContext(activeSession: ChatSessionRecord,
-    currentUserMessage: ChatMessage): Promise<CloudChatContextPreparation> {
-    let settings = this.currentChatContextBudgetSettings();
-    let dateSystemMessage = this.cloudChatSystemMessage();
-    let historyMessages = messagesWithoutCurrentRequest(activeSession.messages, currentUserMessage.id);
-    let fullContextMessages = buildCloudContextMessagesWithCurrentRequest(dateSystemMessage, '', historyMessages,
-      currentUserMessage);
-    let originalEstimatedTokens = estimateCloudContextTokens(fullContextMessages);
-    let previousSummary = activeSession.contextSummary === undefined ? '' : activeSession.contextSummary.trim();
-    let previousCoverageMessageId = previousSummary.length === 0 ||
-      activeSession.contextSummaryUntilMessageId === undefined ? '' : activeSession.contextSummaryUntilMessageId;
-    let previousSummaryMessageCount = activeSession.contextSummaryMessageCount === undefined ?
-      contextSummaryMessageCountForCoverage(historyMessages, previousCoverageMessageId, 0) :
-      activeSession.contextSummaryMessageCount;
-    if (previousSummary.length > 0) {
-      let reusedMessages = buildCloudContextMessagesAfterExistingSummaryCoverage(dateSystemMessage, previousSummary,
-        historyMessages, previousCoverageMessageId, currentUserMessage);
-      let reusedEstimatedTokens = estimateCloudContextTokens(reusedMessages);
-      if (!shouldCompressCloudContext(reusedMessages, settings)) {
-        return {
-          messages: reusedMessages,
-          usingCompressedContext: true,
-          summaryUpdated: false,
-          noticeNeeded: false,
-          compressionAction: 'reused',
-          summary: previousSummary,
-          summaryUntilMessageId: previousCoverageMessageId,
-          summaryMessageCount: previousSummaryMessageCount,
-          estimatedTokens: reusedEstimatedTokens,
-          originalEstimatedTokens: originalEstimatedTokens,
-          retainedRounds: 0,
-          currentRequestAtTail: this.isCurrentRequestAtCloudContextTail(reusedMessages, currentUserMessage),
-          overBudgetAfterCompression: false
-        };
-      }
-
-      let tailMessages = messagesAfterExistingContextSummaryCoverage(historyMessages, previousCoverageMessageId);
-      let split = splitChatMessagesForContextCompressionExact(tailMessages, settings.keepRecentTurns);
-      let summary = previousSummary;
-      let summaryCoverageMessageId = previousCoverageMessageId;
-      if (split.olderMessages.length > 0) {
-        summary = await this.buildCloudChatContextSummaryFromMessages(previousSummary, split.olderMessages);
-        summaryCoverageMessageId = nonRetreatingContextSummaryUntilMessageId(historyMessages,
-          previousCoverageMessageId, split.summaryUntilMessageId);
-      }
-      let compressedMessages = buildCloudContextMessagesWithCurrentRequest(dateSystemMessage, summary,
-        split.retainedMessages, currentUserMessage);
-      let retainedRounds = split.retainedRoundCount;
-      let finalSplit = split;
-      while (shouldCompressCloudContext(compressedMessages, settings) && retainedRounds > 0) {
-        retainedRounds -= 1;
-        finalSplit = splitChatMessagesForContextCompressionExact(tailMessages, retainedRounds);
-        let deltaOlderMessages = this.olderMessagesAfterTailSummaryCoverage(finalSplit, summaryCoverageMessageId,
-          previousCoverageMessageId);
-        if (deltaOlderMessages.length > 0) {
-          summary = buildLocalExtractiveChatSummary(summary, deltaOlderMessages);
-        }
-        summaryCoverageMessageId = nonRetreatingContextSummaryUntilMessageId(historyMessages, summaryCoverageMessageId,
-          finalSplit.summaryUntilMessageId);
-        compressedMessages = buildCloudContextMessagesWithCurrentRequest(dateSystemMessage, summary,
-          finalSplit.retainedMessages, currentUserMessage);
-      }
-      if (shouldCompressCloudContext(compressedMessages, settings) && retainedRounds === 0 &&
-        finalSplit.retainedMessages.length > 0) {
-        finalSplit = splitChatMessagesForContextCompressionExact(tailMessages, 0);
-        let deltaOlderMessages = this.olderMessagesAfterTailSummaryCoverage(finalSplit, summaryCoverageMessageId,
-          previousCoverageMessageId);
-        if (deltaOlderMessages.length > 0) {
-          summary = buildLocalExtractiveChatSummary(summary, deltaOlderMessages);
-        }
-        summaryCoverageMessageId = nonRetreatingContextSummaryUntilMessageId(historyMessages, summaryCoverageMessageId,
-          finalSplit.summaryUntilMessageId);
-        compressedMessages = buildCloudContextMessagesWithCurrentRequest(dateSystemMessage, summary,
-          finalSplit.retainedMessages, currentUserMessage);
-      }
-      let estimatedTokens = estimateCloudContextTokens(compressedMessages);
-      let overBudgetAfterCompression = shouldCompressCloudContext(compressedMessages, settings);
-      let summaryUpdated = summaryCoverageMessageId !== previousCoverageMessageId || summary !== previousSummary;
-      let summaryMessageCount = contextSummaryMessageCountForCoverage(historyMessages, summaryCoverageMessageId,
-        previousSummaryMessageCount);
-      return {
-        messages: compressedMessages,
-        usingCompressedContext: true,
-        summaryUpdated: summaryUpdated,
-        noticeNeeded: false,
-        compressionAction: summaryUpdated ? 'updated' : 'reused',
-        summary: summary,
-        summaryUntilMessageId: summaryCoverageMessageId,
-        summaryMessageCount: summaryMessageCount,
-        estimatedTokens: estimatedTokens,
-        originalEstimatedTokens: originalEstimatedTokens,
-        retainedRounds: finalSplit.retainedRoundCount,
-        currentRequestAtTail: this.isCurrentRequestAtCloudContextTail(compressedMessages, currentUserMessage),
-        overBudgetAfterCompression: overBudgetAfterCompression
-      };
-    }
-
-    if (!shouldCompressCloudContext(fullContextMessages, settings)) {
-      return {
-        messages: fullContextMessages,
-        usingCompressedContext: false,
-        summaryUpdated: false,
-        noticeNeeded: false,
-        compressionAction: 'none',
-        summary: '',
-        summaryUntilMessageId: '',
-        summaryMessageCount: 0,
-        estimatedTokens: originalEstimatedTokens,
-        originalEstimatedTokens: originalEstimatedTokens,
-        retainedRounds: 0,
-        currentRequestAtTail: this.isCurrentRequestAtCloudContextTail(fullContextMessages, currentUserMessage),
-        overBudgetAfterCompression: false
-      };
-    }
-
-    let split = splitChatMessagesForContextCompressionExact(historyMessages, settings.keepRecentTurns);
-    let summary = split.olderMessages.length > 0 ? await this.buildCloudChatContextSummary(activeSession, split) :
-      previousSummary;
-    let compressedMessages = buildCloudContextMessagesWithCurrentRequest(dateSystemMessage, summary,
-      split.retainedMessages, currentUserMessage);
-    let retainedRounds = split.retainedRoundCount;
-    let finalSplit = split;
-    let summaryCoverageMessageId = nonRetreatingContextSummaryUntilMessageId(historyMessages,
-      previousCoverageMessageId, split.summaryUntilMessageId);
-    let compressedHistory = split.olderMessages.length > 0 || summary.length > 0;
-    while (shouldCompressCloudContext(compressedMessages, settings) && retainedRounds > 0) {
-      retainedRounds -= 1;
-      finalSplit = splitChatMessagesForContextCompressionExact(historyMessages, retainedRounds);
-      let deltaOlderMessages = this.olderMessagesAfterSummaryCoverage(finalSplit, summaryCoverageMessageId);
-      if (deltaOlderMessages.length > 0) {
-        // 进一步降轮数时只把新转入较早历史的消息补进摘要，当前请求始终不参与。
-        summary = buildLocalExtractiveChatSummary(summary, deltaOlderMessages);
-      }
-      summaryCoverageMessageId = nonRetreatingContextSummaryUntilMessageId(historyMessages, summaryCoverageMessageId,
-        finalSplit.summaryUntilMessageId);
-      compressedMessages = buildCloudContextMessagesWithCurrentRequest(dateSystemMessage, summary,
-        finalSplit.retainedMessages, currentUserMessage);
-      compressedHistory = true;
-    }
-    if (shouldCompressCloudContext(compressedMessages, settings) && retainedRounds === 0 &&
-      finalSplit.retainedMessages.length > 0) {
-      finalSplit = splitChatMessagesForContextCompressionExact(historyMessages, 0);
-      let deltaOlderMessages = this.olderMessagesAfterSummaryCoverage(finalSplit, summaryCoverageMessageId);
-      if (deltaOlderMessages.length > 0) {
-        summary = buildLocalExtractiveChatSummary(summary, deltaOlderMessages);
-      }
-      summaryCoverageMessageId = nonRetreatingContextSummaryUntilMessageId(historyMessages, summaryCoverageMessageId,
-        finalSplit.summaryUntilMessageId);
-      compressedMessages = buildCloudContextMessagesWithCurrentRequest(dateSystemMessage, summary,
-        finalSplit.retainedMessages, currentUserMessage);
-      compressedHistory = true;
-    }
-    let estimatedTokens = estimateCloudContextTokens(compressedMessages);
-    let overBudgetAfterCompression = shouldCompressCloudContext(compressedMessages, settings);
-    let summaryMessageCount = contextSummaryMessageCountForCoverage(historyMessages, summaryCoverageMessageId,
-      finalSplit.olderMessageCount);
-    return {
-      messages: compressedMessages,
-      usingCompressedContext: compressedHistory,
-      summaryUpdated: compressedHistory,
-      noticeNeeded: shouldAppendContextCompressionNotice(activeSession.messages, compressedHistory),
-      compressionAction: compressedHistory ? 'created' : 'none',
-      summary: summary,
-      summaryUntilMessageId: summaryCoverageMessageId,
-      summaryMessageCount: summaryMessageCount,
-      estimatedTokens: estimatedTokens,
-      originalEstimatedTokens: originalEstimatedTokens,
-      retainedRounds: finalSplit.retainedRoundCount,
-      currentRequestAtTail: this.isCurrentRequestAtCloudContextTail(compressedMessages, currentUserMessage),
-      overBudgetAfterCompression: overBudgetAfterCompression
-    };
+    return this.mainSettings.chatContextBudget();
   }
 
   private reloadHomeViewModelIfDateChanged(): void {
-    let today = currentLocalDateKey();
-    if (this.homeRecommendationViewDateKey === today &&
-      !new CalendarMemoryStore(this.filesDir).settings().enabled) {
-      return;
-    }
-    if (!this.mainDataManagerService.isReady()) {
+    let result = this.mainHomeViewModel.refreshProfileForDate(
+      (): boolean => this.mainSourceSyncService.calendarEnabled(this.filesDir));
+    if (result.status === 'unchanged') return;
+    if (result.profile === null) {
       dataManagerWarn('reloadHomeViewModelIfDateChanged skipped: facade is null');
       return;
     }
-    this.homeProfile = this.mainDataManagerService.loadHomeViewModel();
-    this.homeRecommendationViewDateKey = today;
-    dataManagerInfo(`home recommendation view date changed: today=${today}, recommendations=${this.homeProfile.recommendations.length}`);
+    this.publishHomeProjection();
+    dataManagerInfo(`home recommendation view date changed: today=${result.dateKey}, recommendations=${this.homeData.home.recommendations.length}`);
   }
 
   private startHomeRecommendationDateTimer(): void {
-    if (this.homeRecommendationDateTimerId !== -1) {
-      return;
-    }
-    this.homeRecommendationDateTimerId = setInterval(() => {
+    this.mainHomeViewModel.startDateRefresh((): void => {
       this.reloadHomeViewModelIfDateChanged();
-    }, 60 * 1000);
+    });
   }
 
   private stopHomeRecommendationDateTimer(): void {
-    if (this.homeRecommendationDateTimerId !== -1) {
-      clearInterval(this.homeRecommendationDateTimerId);
-      this.homeRecommendationDateTimerId = -1;
-    }
+    this.mainHomeViewModel.stopDateRefresh();
   }
 
-  private updateDataManagerProgress(progress: DataManagerProgress): void {
-    let snapshot = this.dataSyncProgressProjector.project(progress, 0, 100,
-      this.dataSyncLifecycleService.currentOperationId());
-    this.applyDataSyncProgress(snapshot);
+  private updateDataManagerProgress(epoch: number, progress: DataManagerProgress): void {
+    let snapshot = this.mainDataSyncViewModel.projectProgress(epoch, progress);
+    if (snapshot === null) return;
+    this.applyDataSyncProgress(epoch, snapshot);
   }
 
-  private applyDataSyncProgress(snapshot: DataSyncProgressSnapshot): void {
-    this.dataManagerProgressStage = snapshot.stage;
-    this.dataManagerProgressMessage = snapshot.message;
-    this.dataManagerProgressPercent = snapshot.percent;
-    this.dataManagerProgressCurrent = snapshot.current;
-    this.dataManagerProgressTotal = snapshot.total;
+  private applyDataSyncProgress(epoch: number, snapshot: DataSyncProgressSnapshot): void {
+    this.updateSyncProgress(epoch, { operationId: snapshot.operationId,
+      stage: snapshot.stage, message: snapshot.message, percent: snapshot.percent,
+      current: snapshot.current, total: snapshot.total });
   }
 
-  private dataSyncLifecycleCallbacks(): DataSyncLifecycleCallbacks {
+  private updateSyncProgress(epoch: number, update: SyncProgressUpdate): void {
+    let snapshot = this.mainDataSyncViewModel.updateOperationProgress(epoch, update);
+    if (snapshot !== null) this.dataSyncState = this.mainDataSyncViewModel.viewSnapshot();
+  }
+
+  private dataSyncLifecycleCallbacks(publish: boolean = true): DataSyncLifecycleCallbacks {
     return {
       clearActivities: (): void => { this.memoryModelActivities = []; },
       stopProgressTimer: (): void => { this.stopMemoryProgressTimer(); },
       startProgressTimer: (): void => { this.startMemoryProgressTimer(); },
-      refreshActivities: (): void => { this.refreshModelActivities(); },
-      setRunning: (running: boolean): void => { this.dataManagerRefreshing = running; },
-      setStartupRunning: (running: boolean): void => { this.startupSourceSyncRunning = running; },
+      refreshActivities: (): void => { if (publish && this.pageLifecycleState.visible && !this.mainDataSyncViewModel.isDisposed()) this.refreshModelActivities(); },
+      setRunning: (running: boolean): void => {
+        if (!this.mainDataSyncViewModel.isDisposed()) this.dataSyncState = this.mainDataSyncViewModel.setRunning(running);
+      },
+      setStartupRunning: (running: boolean): void => {
+        if (!this.mainDataSyncViewModel.isDisposed()) this.dataSyncState = this.mainDataSyncViewModel.setStartupRunning(running);
+      },
       resetProgress: (title: string, message: string): void => {
-        this.dataManagerSyncFailed = false;
-        this.dataManagerProgressStage = title; this.dataManagerProgressMessage = message;
-        this.dataManagerProgressPercent = 0; this.dataManagerProgressCurrent = 0;
-        this.dataManagerProgressTotal = 0; this.startupSourceCompleted = 0;
-        this.startupSourceTotal = 0; this.startupSourceInnerPercent = 0;
+        this.mainDataSyncViewModel.resetProgress(title, message);
+        this.dataSyncState = this.mainDataSyncViewModel.viewSnapshot();
       }
     };
   }
 
   // One owner and one lifecycle for every entry point. A new operation never
   // inherits another operation's title, failure state, counters or retry action.
-  private beginMemoryOperation(kind: DataSyncOperationKind, title: string, message: string = ''): boolean {
-    let operationEpoch = this.dataSyncLifecycleService.begin(kind, title, message, this.dataSyncLifecycleCallbacks());
-    if (operationEpoch === null) { return false; }
-    this.memoryOperationEpoch = operationEpoch;
-    this.memoryOperationKind = kind;
-    return true;
+  private beginMemoryOperation(kind: DataSyncOperationKind, title: string, message: string = ''): number | null {
+    let epoch = this.mainDataSyncViewModel.begin(kind, title, message, this.dataSyncLifecycleCallbacks());
+    if (epoch === null) return null;
+    this.dataSyncState = this.mainDataSyncViewModel.viewSnapshot();
+    return epoch;
   }
 
-  private endMemoryOperation(): void {
-    this.dataSyncLifecycleService.end(this.dataSyncLifecycleCallbacks());
+  private endMemoryOperation(epoch: number): boolean {
+    let publish = this.pageLifecycleState.visible && this.mainDataSyncViewModel.acceptsProgress(epoch);
+    let failure = publish && this.dataSyncState.failed ? new Error('sync_failed') : undefined;
+    return this.mainDataSyncViewModel.end(epoch, this.dataSyncLifecycleCallbacks(publish), failure) && publish;
   }
 
   private async retryMemoryOperation(): Promise<void> {
-    let kind = this.memoryOperationKind;
-    this.dataManagerSyncFailed = false;
-    await this.dataSyncCommandService.retry(kind, {
+    this.dataSyncState = this.mainDataSyncViewModel.setFailed(false);
+    await this.mainDataSyncViewModel.retryLast({
       mail: async (): Promise<void> => { await this.syncMailReminders(); },
       calendar: async (): Promise<void> => { await this.syncCalendarMemory(true); },
       startup: async (): Promise<void> => { await this.syncDailyStartupSources(true); },
@@ -2359,195 +828,157 @@ struct Index {
     });
   }
 
+  private async recoverSyncResources(): Promise<boolean> {
+    let current = this.pageLifecycle.foregroundGuard();
+    return await this.mainDataSyncViewModel.recoverResources((): boolean =>
+      current() && !this.dataSyncState.running);
+  }
+
   private async refreshDataManager(readCalendar: boolean = true, collectionOnly: boolean = false,
     fullCheck: boolean = false): Promise<boolean> {
-    dataManagerInfo(`refreshDataManager invoked: dataManagerReady=${this.mainDataManagerService.isReady()}, refreshing=${this.dataManagerRefreshing}`);
+    dataManagerInfo(`refreshDataManager invoked: dataManagerReady=${this.mainDataManagerService.isReady()}, refreshing=${this.dataSyncState.running}`);
     if (!this.mainDataManagerService.isReady()) {
       dataManagerWarn('refreshDataManager skipped: facade is null');
       return false;
     }
-    if (this.dataManagerRefreshing) {
+    if (this.dataSyncState.running) {
       dataManagerWarn('refreshDataManager skipped: already refreshing');
       return false;
     }
-    if (!this.beginMemoryOperation(collectionOnly ? 'collection' : 'manual', '同步个人记忆')) { return false; }
-    // Post-task sync reuses the memory pipeline without rereading unrelated sources.
-    let calendarEnabled = !collectionOnly && new CalendarMemoryStore(this.filesDir).settings().enabled;
-    let calendarError = calendarEnabled ?
-      new CalendarMemoryStore(this.filesDir).snapshot().error : '';
-    let mailEnabled = !collectionOnly && new MailStore(this.filesDir).settings().enabled;
-    let mailError = '';
-    let memoryAttempted = false;
-    let scheduler = new StartupSourceSync(this.filesDir);
-    let syncMetrics = new SyncMetrics();
+    try { if (!await this.recoverSyncResources()) return false; }
+    catch (error) { showToastSafely((error as Error).message, 3000); return false; }
+    let startedEpoch = this.beginMemoryOperation(collectionOnly ? 'collection' : 'manual', '同步个人记忆');
+    if (startedEpoch === null) return false;
+    const operationEpoch: number = startedEpoch;
     try {
-      let sourceBatch = await this.mainSourceSyncService.executeConfiguredSources(
-        getContext(this) as common.Context, this.filesDir, this.getDataManagerModelConfig(),
-        readCalendar, calendarEnabled, mailEnabled,
-        (stage: string): void => { this.dataManagerProgressStage = stage; syncMetrics.mark(stage); },
-        (message: string): void => { this.dataManagerProgressMessage = message; },
-        (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
-      calendarError = sourceBatch.calendarError; mailError = sourceBatch.mailError;
-      if (calendarError.length > 0) { dataManagerWarn('Calendar unavailable; continuing other memory sources'); }
-      this.reloadDataManagerViewModels();
-      if (!readCalendar && calendarEnabled && !calendarError) {
-        let readAt = Date.parse(new CalendarMemoryStore(this.filesDir).snapshot().syncedAt);
-        if (Number.isFinite(readAt)) { new StartupSourceSync(this.filesDir).markSynced('calendar', readAt); }
+      let outcome = await this.mainDataSyncViewModel.runManualSync(operationEpoch, this.filesDir, readCalendar,
+        collectionOnly, fullCheck, {
+        config: (): DataManagerModelConfig => this.getDataManagerModelConfig(),
+        onStage: (stage: string): void => {
+          this.updateSyncProgress(operationEpoch, { stage: stage });
+        },
+        onMessage: (message: string): void => {
+          this.updateSyncProgress(operationEpoch, { message: message });
+        },
+        onProgress: (progress: DataManagerProgress): void => { this.updateDataManagerProgress(operationEpoch, progress); },
+        onSourcesRead: (calendarError: string): void => {
+          if (calendarError.length > 0) dataManagerWarn('Calendar unavailable; continuing other memory sources');
+          this.reloadDataManagerViewModels();
+        },
+        ensureLogin: (): boolean => this.ensureAiServiceLogin()
+      });
+      if (outcome === null) return false;
+      let committed = this.mainDataSyncViewModel.commitManualOutcome(operationEpoch, outcome);
+      if (committed === null) return false;
+      this.dataSyncState = committed;
+      if (outcome.reload) {
+        this.reloadDataManagerViewModels();
+        this.appendCloudLog('DataManager refresh: ' + outcome.summaryMessage);
+        dataManagerInfo('refreshDataManager ' + (outcome.failed ? 'partially completed: ' : 'success: ') + outcome.summaryMessage);
       }
-      let sourceError = this.dataSyncOutcomePolicy.sourceError(calendarError, mailError);
-      if (!this.ensureAiServiceLogin()) {
-        this.dataManagerProgressStage = sourceError ? '部分来源未更新' : '等待登录';
-        this.dataManagerProgressMessage = sourceError || ((calendarEnabled || mailEnabled) ?
-          '已读取的内容可在首页查看，登录后可继续同步个人记忆。' : '请登录后同步个人记忆。');
-        this.dataManagerSyncFailed = sourceError.length > 0;
-        return false;
-      }
-      if (!fullCheck && !this.mainDataManagerService.hasDataToSync()) {
-        if (sourceError.length === 0) { this.mainDataManagerService.recordSuccessfulMemoryCheck(); }
-        this.dataManagerProgressStage = sourceError ? '部分完成' : '完成';
-        this.dataManagerProgressMessage = sourceError || (mailEnabled ? '近三天邮件已更新，暂无其他待同步数据' : '暂无待同步数据');
-        this.dataManagerSyncFailed = sourceError.length > 0;
-        this.dataManagerProgressPercent = 100;
-        showToastSafely(this.dataManagerProgressMessage, 2000);
-        return sourceError.length === 0;
-      }
-      let modelConfig = this.getDataManagerModelConfig();
-      syncMetrics.mark('个人记忆');
-      scheduler.markAttempted('chat'); memoryAttempted = true;
-      dataManagerInfo(`refreshDataManager start: modelEnabled=${modelConfig.enabled}, baseUrl=${modelConfig.baseUrl}`);
-      let summary = await this.mainDataManagerService.refresh(modelConfig, (progress: DataManagerProgress) => {
-        this.updateDataManagerProgress(progress);
-      }, fullCheck);
-      new StartupSourceSync(this.filesDir).markSynced('chat');
-      this.reloadDataManagerViewModels();
-      this.appendCloudLog('DataManager refresh: ' + summary.message);
-      this.dataManagerProgressStage = sourceError ? '部分完成' : '完成';
-      this.dataManagerProgressMessage = sourceError ? '其他记忆已同步；' + sourceError : summary.message;
-      this.dataManagerSyncFailed = sourceError.length > 0;
-      this.dataManagerProgressPercent = 100;
-      showToastSafely(sourceError ? '部分来源未更新，请到数据采集中查看并重试' :
-        (summary.failedEventCount ? '同步完成，本次跳过 ' + summary.failedEventCount + ' 条失败事件' :
-          summary.skipped ? '已是最新数据' : '同步完成'), sourceError || summary.failedEventCount ? 3000 : 1800);
-      dataManagerInfo('refreshDataManager ' + (sourceError ? 'partially completed: ' : 'success: ') + summary.message);
-      return sourceError.length === 0;
+      if (!this.mainDataSyncViewModel.acceptsProgress(operationEpoch)) return false;
+      if (outcome.toast.length > 0) showToastSafely(outcome.toast, outcome.toastMs);
+      return outcome.success;
     } catch (e) {
-      if (memoryAttempted) { scheduler.markFailed('chat'); }
+      if (e instanceof SyncCancelledError || !this.mainDataSyncViewModel.acceptsProgress(operationEpoch)) return false;
       let err = e as Error;
       this.appendCloudLog('DataManager refresh failed: ' + err.message);
-      this.dataManagerProgressStage = '同步失败';
-      this.dataManagerProgressMessage = err.message || '同步遇到异常，请稍后重试';
-      this.dataManagerSyncFailed = true;
+      let failed = this.mainDataSyncViewModel.recordManualFailure(operationEpoch, err.message || '');
+      if (failed === null) return false;
+      this.dataSyncState = failed;
       dataManagerError('refreshDataManager failed: ' + err.message);
       return false;
     } finally {
-      this.endMemoryOperation();
-      syncMetrics.finish(!this.dataManagerSyncFailed && this.dataManagerProgressPercent === 100);
+      this.endMemoryOperation(operationEpoch);
       dataManagerInfo('refreshDataManager finished');
-      this.maybeShowCalendarConsent();
+      if (!this.mainDataSyncViewModel.isDisposed()) this.maybeShowCalendarConsent();
     }
   }
 
-  private async reloadCollectionSourceSyncReadiness(): Promise<void> {
-    const epoch = ++this.sourceReadinessEpoch;
-    if (this.filesDir.length === 0) {
-      this.calendarSourceSyncReady = false; this.mailSourceSyncReady = false;
-      return;
-    }
-    const context = getContext(this) as common.Context;
-    let ready: boolean[] = await this.mainSourceSyncService.readiness(context, this.filesDir);
-    if (epoch !== this.sourceReadinessEpoch) { return; }
-    this.calendarSourceSyncReady = ready[0]; this.mailSourceSyncReady = ready[1];
+  private async reloadCollectionSourceSyncReadiness(): Promise<SourceReadinessSnapshot | null> {
+    let ready = await this.mainDataSyncViewModel.refreshReadiness(this.filesDir, (): boolean => this.pageLifecycleState.visible);
+    if (ready === null || !this.mainDataSyncViewModel.isReadinessCurrent(ready.generation)) return null;
+    this.dataSyncState = this.mainDataSyncViewModel.viewSnapshot();
+    return ready;
   }
 
   private async syncCollectionSource(source: 'calendar' | 'mail'): Promise<void> {
-    if (this.dataManagerRefreshing || this.sourceSyncPending.length > 0) { return; }
-    this.sourceSyncPending = source;
+    if (this.dataSyncState.running) return;
     try {
-      // Recheck at click time: permissions or saved configuration may have changed.
-      await this.reloadCollectionSourceSyncReadiness();
-      const ready = source === 'calendar' ? this.calendarSourceSyncReady : this.mailSourceSyncReady;
-      if (!ready) {
-        showToastSafely(source === 'calendar' ? '请先在日历分析中开启并授权日历' : '请先在邮箱分析中配置并开启邮箱', 3000);
-        return;
-      }
-      if (source === 'calendar') { await this.syncCalendarMemory(true); }
-      else { await this.syncMailReminders(); }
+      await this.mainDataSyncViewModel.runQuickSync(source, this.filesDir, {
+        isVisible: (): boolean => this.pageLifecycleState.visible,
+        onPending: (_pending: string): void => { this.dataSyncState = this.mainDataSyncViewModel.viewSnapshot(); },
+        onReadiness: (ready: SourceReadinessSnapshot): void => {
+          this.dataSyncState = this.mainDataSyncViewModel.viewSnapshot();
+        },
+        onUnavailable: (item: 'calendar' | 'mail'): void => {
+          showToastSafely(item === 'calendar' ? '请先在日历分析中开启并授权日历' : '请先在邮箱分析中配置并开启邮箱', 3000);
+        },
+        run: async (item: 'calendar' | 'mail'): Promise<void> => {
+          if (item === 'calendar') await this.syncCalendarMemory(true);
+          else await this.syncMailReminders();
+        }
+      });
     } catch (e) {
       // The existing progress overlay owns sync failures and its retry action.
-      if (!this.dataManagerSyncFailed) { showToastSafely((e as Error).message, 3000); }
-    } finally { this.sourceSyncPending = ''; }
+      if (this.pageLifecycleState.visible && !this.dataSyncState.failed) { showToastSafely((e as Error).message, 3000); }
+    }
   }
 
   private async syncMailReminders(): Promise<void> {
-    if (this.dataManagerRefreshing) { throw new Error('正在同步，请稍候'); }
-    if (new MailStore(this.filesDir).settings().aiAllowed && !this.ensureAiServiceLogin()) {
+    if (this.dataSyncState.running) { throw new Error('正在同步，请稍候'); }
+    if (this.mainSourceSyncService.mailConfiguration(this.filesDir).aiAllowed && !this.ensureAiServiceLogin()) {
       throw new Error('请登录后使用AI筛选；也可关闭AI筛选，仅在本机读取邮件');
     }
-    if (!this.beginMemoryOperation('mail', '读取邮件', '正在连接邮箱，读取近三天邮件')) { throw new Error('正在处理其他数据，请稍候'); }
-    try {
-      let result = await this.mainSourceSyncService.executeMail(this.filesDir, this.getDataManagerModelConfig(),
-        (_message: string): void => {}, (progress: DataManagerProgress): void => {
-          this.updateDataManagerProgress(progress);
-        });
-      if (!result.ok) { throw new Error(result.error); }
-      this.dataManagerProgressStage = '邮件读取完成'; this.dataManagerProgressPercent = 100;
-    } catch (e) {
-      this.dataManagerSyncFailed = true; this.dataManagerProgressStage = '邮件读取或分析未完成';
-      this.dataManagerProgressMessage = (e as Error).message;
-      throw new Error(this.dataManagerProgressMessage);
-    }
-    finally { this.endMemoryOperation(); this.reloadDataManagerViewModels(); }
-    showToastSafely('同步完成，可在 首页 → 为你提醒 查看', 3500);
+    let current = this.pageLifecycle.foregroundGuard();
+    let completed = await this.mainDataSyncViewModel.coordinateSingleSource({ source: 'mail', readCalendar: false,
+      isCurrent: current,
+      recover: (): Promise<boolean> => this.recoverSyncResources(),
+      begin: (): number | null => this.beginMemoryOperation('mail', '读取邮件', '正在连接邮箱，读取近三天邮件'),
+      bindings: (operationEpoch: number) => ({
+      filesDir: this.filesDir, config: (): DataManagerModelConfig => this.getDataManagerModelConfig(),
+      onProgress: (progress: DataManagerProgress): void => { this.updateDataManagerProgress(operationEpoch, progress); },
+      completed: (): void => { this.updateSyncProgress(operationEpoch, { stage: '邮件读取完成', percent: 100 }); },
+      failed: (error: Error): void => { this.dataSyncState = this.mainDataSyncViewModel.setFailed(true);
+        this.updateSyncProgress(operationEpoch, { stage: '邮件读取或分析未完成', message: error.message }); }
+    }), end: (epoch: number): void => { if (this.endMemoryOperation(epoch)) this.reloadDataManagerViewModels(); } });
+    if (completed) showToastSafely('同步完成，可在 首页 → 为你提醒 查看', 3500);
   }
 
   private async syncCalendarMemory(readCalendar: boolean = false): Promise<void> {
     if (!this.mainDataManagerService.isReady()) { throw new Error('日历服务正在初始化，请稍后重试'); }
-    if (!this.beginMemoryOperation('calendar', readCalendar ? '读取日历' : '分析日历',
-      readCalendar ? '正在读取已授权的日历安排' : '正在检查日历记忆变化')) { throw new Error('正在处理其他数据，请稍候'); }
-    try {
-      if (readCalendar) {
-        let result = await this.mainSourceSyncService.executeCalendarRead(getContext(this) as common.Context, this.filesDir,
-          (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
-        if (!result.ok) { throw new Error(result.error); }
-      }
-      await this.mainDataManagerService.refreshSourceMemory(this.getDataManagerModelConfig(), false, true,
-        (progress: DataManagerProgress): void => { this.updateDataManagerProgress(progress); });
-      this.dataManagerProgressStage = '日历分析完成'; this.dataManagerProgressPercent = 100;
-    } catch (e) {
-      this.dataManagerSyncFailed = true; this.dataManagerProgressStage = '日历分析未完成';
-      this.dataManagerProgressMessage = (e as Error).message;
-      throw new Error(this.dataManagerProgressMessage);
-    } finally { this.endMemoryOperation(); this.reloadDataManagerViewModels(); }
-    if (readCalendar) { showToastSafely('同步完成，可在 首页 → 为你提醒 查看', 3500); }
+    let current = this.pageLifecycle.foregroundGuard();
+    let completed = await this.mainDataSyncViewModel.coordinateSingleSource({ source: 'calendar', readCalendar: readCalendar,
+      isCurrent: current,
+      recover: (): Promise<boolean> => this.recoverSyncResources(),
+      begin: (): number | null => this.beginMemoryOperation('calendar', readCalendar ? '读取日历' : '分析日历',
+        readCalendar ? '正在读取已授权的日历安排' : '正在检查日历记忆变化'),
+      bindings: (operationEpoch: number) => ({
+      filesDir: this.filesDir, config: (): DataManagerModelConfig => this.getDataManagerModelConfig(),
+      onProgress: (progress: DataManagerProgress): void => { this.updateDataManagerProgress(operationEpoch, progress); },
+      completed: (): void => { this.updateSyncProgress(operationEpoch, { stage: '日历分析完成', percent: 100 }); },
+      failed: (error: Error): void => { this.dataSyncState = this.mainDataSyncViewModel.setFailed(true);
+        this.updateSyncProgress(operationEpoch, { stage: '日历分析未完成', message: error.message }); }
+    }), end: (epoch: number): void => { if (this.endMemoryOperation(epoch)) this.reloadDataManagerViewModels(); } });
+    if (completed && readCalendar) { showToastSafely('同步完成，可在 首页 → 为你提醒 查看', 3500); }
   }
 
   private maybeShowSyncReminder(): void {
-    if (this.collectionReminderRequest.length > 0 || AppStorage.get<boolean>('collectionReminderActiveBatch') === true ||
-      this.syncReminderShownThisSession || this.syncReminderSuppressed || this.dataManagerRefreshing ||
-      this.shouldDisplayFirstLaunchOnboarding() || !this.mainDataManagerService.isReady()) {
-      return;
-    }
-    if (this.syncReminderFirstOpenedAt.length === 0) {
-      this.syncReminderFirstOpenedAt = nowIsoLocal();
-    }
-    try {
-      if (this.mainDataManagerService.shouldRemindToSync(Date.now(), this.syncReminderFirstOpenedAt)) {
-        this.syncReminderShownThisSession = true;
-        this.syncReminderDontRemindAgain = false;
-        this.syncReminderVisible = true;
-      }
-    } catch (e) {
-      dataManagerWarn('sync reminder check failed: ' + (e as Error).message);
-    }
+    let result = this.syncReminder.evaluate({ collectionRequest: this.collectionReminderRequest,
+      suppressed: this.syncReminderSuppressed, refreshing: this.dataSyncState.running,
+      onboarding: this.shouldDisplayFirstLaunchOnboarding(), firstOpenedAt: this.syncReminderFirstOpenedAt });
+    this.syncReminderFirstOpenedAt = result.firstOpenedAt;
+    this.syncReminderState = this.syncReminder.viewSnapshot();
+    if (result.error !== null) dataManagerWarn('sync reminder check failed: ' + result.error.message);
   }
 
   private toggleSyncReminderSuppressed(): void {
-    this.syncReminderDontRemindAgain = !this.syncReminderDontRemindAgain;
-    this.syncReminderSuppressed = this.syncReminderDontRemindAgain;
+    this.syncReminderState = this.syncReminder.toggleSuppression();
+    this.syncReminderSuppressed = this.syncReminderState.dontRemindAgain;
   }
 
   private dismissSyncReminder(startSync: boolean): void {
-    this.syncReminderVisible = false;
+    this.syncReminderState = this.syncReminder.dismiss();
     if (startSync) {
       this.refreshDataManager().catch((e: Error) => {
         dataManagerWarn('sync reminder refresh failed: ' + e.message);
@@ -2558,70 +989,49 @@ struct Index {
 
 
   aboutToAppear() {
-    let ctx = getContext(this) as common.UIAbilityContext;
-    this.filesDir = ctx.filesDir;
-    AppStorage.setOrCreate(STARTUP_SOURCE_SYNC_ENABLED_KEY, new StartupSourceSync(this.filesDir).isEnabled());
-    dataManagerInfo('Index aboutToAppear: filesDir=' + this.filesDir);
-    try {
-      DebugSettings.initialize(ctx);
-    } catch (e) {
-      AppLogger.errorCause('Debug', 'Cannot initialize Debug settings', e as Error);
-    }
-    this.initDataManager();
-    this.initAgents();
-    this.initRecService();
-    this.initChatSessions();
-    publishUserProfilePromptBlock(ctx);
-    let profileKnockShareInitToken = ++this.profileKnockShareInitToken;
-    this.initializeProfileKnockShare(ctx, profileKnockShareInitToken).catch((e: Error) => {
-      AppLogger.errorCause('ProfileKnockShare', 'initialize failed', e);
-      this.appendCloudLog('一碰分享初始化失败：' + e.message);
+    this.pageLifecycle.initialize({
+      seed: (): void => this.mainHomeViewModel.seedHomeProjection(this.homeData),
+      attachments: (): void => this.chatAttachments.invalidateSelection(),
+      context: (): void => { this.filesDir = (getContext(this) as common.UIAbilityContext).filesDir; },
+      settings: (): void => {
+        this.startupSyncSetting.refresh(this.filesDir);
+        dataManagerInfo('Index aboutToAppear: filesDir=' + this.filesDir);
+      },
+      debug: (): void => {
+        try { this.pageBootstrap.initializeDebug(); }
+        catch (e) { AppLogger.errorCause('Debug', 'Cannot initialize Debug settings', e as Error); }
+      },
+      data: (): void => this.initDataManager(),
+      agents: (): void => this.initAgents(),
+      recommendations: (): void => this.initRecService(),
+      sessions: (): void => this.initChatSessions(),
+      profile: (): void => this.pageBootstrap.publishProfilePrompt(),
+      share: (): void => {
+        let instance = this.pageLifecycle.instance;
+        this.initializeProfileKnockShare().catch((e: Error) => {
+          if (!this.pageLifecycle.isCurrentInstance(instance)) return;
+          AppLogger.errorCause('ProfileKnockShare', 'initialize failed', e);
+          this.appendCloudLog('一碰分享初始化失败：' + e.message);
+        });
+      },
+      timer: (): void => this.startHomeRecommendationDateTimer()
     });
-    this.startHomeRecommendationDateTimer();
-    this.drainPendingShareImageRequest();
-  }
-
-  // 系统分享图片：冷启动时 AppStorage 里可能已有 pending 请求，延迟到路由就绪后消费。
-  private drainPendingShareImageRequest(): void {
-    setTimeout(() => {
-      let raw = AppStorage.get<string>(PENDING_SHARE_IMAGE_REQUEST_KEY) || '';
-      if (raw.length > 0) { this.openShareResultPage(raw); }
-    }, 300);
   }
 
   private onPendingShareImageChanged(): void {
-    if (this.pendingShareImageRequest.length > 0) {
-      this.openShareResultPage(this.pendingShareImageRequest);
-    }
+    this.shareImageNavigation.requestChanged(this.pendingShareImageRequest);
   }
 
   private onAgentRouteRequestChanged(): void {
-    let requested = consumeAgentRouteIntent().trim().toLowerCase();
-    if (requested.length === 0) return;
-    this.agentRouteTargetId = agentRouteTargetForDomain(requested);
-    this.currentTab = MainTabIndex.Agents;
-  }
-
-  private openShareResultPage(raw: string): void {
-    let request = ShareImageBridge.parseRequest(raw);
-    if (request === null) {
-      ShareImageBridge.clearRequest();
-      return;
-    }
-    let shareRequest: ShareImageRequest = request;
-    router.pushUrl({
-      url: 'pages/share/ShareResultPage',
-      params: { uris: shareRequest.uris, token: shareRequest.token }
-    }).catch((e: Error) => {
-      AppLogger.errorCause('Share', 'Open ShareResultPage failed', e);
-      ShareImageBridge.clearRequest();
-    });
+    let target = this.agentRoute.consume(this.agentRouteRequest);
+    if (target.length === 0) return;
+    this.agentRouteTargetId = target;
+    this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Agents).tab;
   }
 
   private onShareMemorySaveRequested(): void {
     let token = this.shareMemorySaveToken;
-    if (token.length === 0) { return; }
-    AppStorage.setOrCreate(SHARE_MEMORY_SAVE_REQUEST_KEY, '');
+    if (!this.shareImageNavigation.consumeSaveRequest(token)) return;
     // 只同步采集来源（含图库导出），不重读日历/邮件。
     this.refreshDataManager(false, true).catch((e: Error) => {
       dataManagerWarn('share memory save refresh failed: ' + e.message);
@@ -2631,52 +1041,26 @@ struct Index {
   }
 
   private triggerExpressRecommendation(): void {
-    let service = this.recService;
-    if (service === null) { return; }
-    let trigger: RecTrigger = {
-      kind: REC_TRIGGER_EXPRESS_DETECTED,
-      scenarioId: EXPRESS_SCENARIO_ID,
-      firedAt: new Date().toISOString(),
-      payload: ''
-    };
-    // ArkTS 闭包内不收窄联合类型，用显式非空局部常量。
-    let svc: RecService = service;
-    svc.onTrigger(trigger).then((): void => {
-      this.momentRecommendations = svc.poolItems();
-    }).catch((e: Error): void => {
-      AppLogger.warnCause('RecService', 'express trigger failed', e);
-    });
+    this.recommendation.expressDetected();
   }
 
   private openSettingsFromTab(section: SettingsSectionId, origin: MainTabIndex,
     scrollTarget: SettingsScrollTarget = SettingsScrollTarget.None): void {
-    this.settingsScrollTarget = scrollTarget;
-    this.settingsOriginTab = origin;
-    this.settingsEntrySection = section;
-    this.settingsSectionId = section;
-    this.currentTab = MainTabIndex.Mine;
+    let result = this.settingsNavigation.open(section, origin, scrollTarget);
+    this.settingsSelection = this.settingsNavigation.viewSnapshot();
+    this.currentTab = this.pageLifecycle.setTab(result.tab).tab;
   }
 
   private clearSettingsOrigin(): void {
-    this.settingsScrollTarget = SettingsScrollTarget.None;
-    this.settingsOriginTab = -1;
-    this.settingsEntrySection = SETTINGS_SECTION_NONE;
+    this.settingsNavigation.clearOrigin();
+    this.settingsSelection = this.settingsNavigation.viewSnapshot();
   }
 
   private navigateSettingsBack(): boolean {
-    if (this.currentTab !== MainTabIndex.Mine || !isSettingsSectionSelected(this.settingsSectionId)) {
-      return false;
-    }
-    if (this.settingsOriginTab >= 0 && this.settingsSectionId === this.settingsEntrySection) {
-      let origin = this.settingsOriginTab;
-      this.clearSettingsOrigin();
-      this.settingsSectionId = SETTINGS_SECTION_NONE;
-      this.currentTab = origin;
-      return true;
-    }
-    this.settingsSectionId = settingsParentSection(this.settingsSectionId);
-    if (this.settingsSectionId === SETTINGS_SECTION_NONE) { this.clearSettingsOrigin(); }
-    return true;
+    let result = this.settingsNavigation.back(this.currentTab);
+    this.settingsSelection = this.settingsNavigation.viewSnapshot();
+    this.currentTab = this.pageLifecycle.setTab(result.tab).tab;
+    return result.handled;
   }
 
   onBackPress(): boolean {
@@ -2684,247 +1068,206 @@ struct Index {
   }
 
   onPageShow(): void {
-    this.pageVisible = true;
-    if (this.dataManagerRefreshing) { this.startMemoryProgressTimer(false); }
-    this.openCollectionReminderTask();
-    this.onCurrentTabChanged();
-    this.refreshMomentRecommendations();
-    this.initializeStartupServices();
-    this.reloadHomeViewModelIfDateChanged();
-    this.startHomeRecommendationDateTimer();
-    this.maybeShowCalendarConsent();
-  }
-
-  private maybeShowCalendarConsent(): void {
-    if (!this.pageVisible || this.filesDir.length === 0 ||
-      this.calendarConsentShownForegroundEpoch === this.appForegroundEpoch ||
-      this.calendarConsentPending || this.shouldDisplayFirstLaunchOnboarding() ||
-      this.syncReminderVisible || this.dataManagerRefreshing ||
-      this.dataManagerSyncFailed ||
-      this.collectionReminderRequest.length > 0 ||
-      !this.startupServicesReady || !this.mainDataManagerService.isReady()) { return; }
-    this.calendarConsentShownForegroundEpoch = this.appForegroundEpoch;
-    this.calendarConsentPending = true;
-    this.runStartupServices().catch((): void => {
-      dataManagerWarn('STARTUP_SYNC startup services did not finish; content omitted');
-    }).finally(() => {
-      // System authorization may itself background/foreground the ability. Do
-      // not interpret that round-trip as a new launch and immediately ask again.
-      this.calendarConsentShownForegroundEpoch = this.appForegroundEpoch;
-      this.calendarConsentPending = false;
-      if (this.pageVisible) { this.maybeShowSyncReminder(); }
+    this.pageLifecycle.foreground({
+      visible: (): void => { this.pageLifecycleState = this.pageLifecycle.viewSnapshot(); },
+      share: (): void => this.shareImageNavigation.show(),
+      refreshData: (): void => { if (this.mainDataManagerService.isReady()) this.reloadDataManagerViewModels(); },
+      refreshActivities: (): void => this.refreshModelActivities(),
+      resumeProgress: (): void => {
+        if (this.dataSyncState.running && this.mainDataSyncViewModel.acceptsProgress(this.mainDataSyncViewModel.epoch)) {
+          this.startMemoryProgressTimer(false);
+        }
+      },
+      openReminder: (): void => this.openCollectionReminderTask(),
+      updateTab: (): void => this.onCurrentTabChanged(),
+      refreshRecommendations: (): void => { this.refreshMomentRecommendations(); },
+      startServices: (): void => this.initializeStartupServices(),
+      refreshDate: (): void => this.reloadHomeViewModelIfDateChanged(),
+      startDateTimer: (): void => this.startHomeRecommendationDateTimer(),
+      offerConsent: (): void => this.maybeShowCalendarConsent()
     });
   }
 
-  private async runStartupServices(): Promise<void> {
-    if (!this.pageVisible) { return; }
-    let calendar = new CalendarMemoryStore(this.filesDir);
-    if (calendar.shouldOfferConsent()) {
-      // Persist before opening either dialog: denial, dismissal or a process
-      // restart must never turn into a repeated startup authorization request.
-      calendar.markConfigured();
-      try { await this.offerCalendarConsent(); }
-      catch (e) { showToastSafely('日历未开启，可在“汇总 → 日历分析”重新授权。', 3000); }
-    }
-    if (!this.pageVisible) { return; }
-    if (CollectionReminderService.shouldOfferStartupConsent()) {
-      CollectionReminderService.markStartupConsentPrompted();
-      let state = CollectionReminderService.load();
-      if (!state.enabled || !await notificationManager.isNotificationEnabled()) {
-        try {
-          let answer = await promptAction.showDialog({ title: '开启每日采集提醒？',
-            message: '每天 ' + String(state.hour).padStart(2, '0') + ':' + String(state.minute).padStart(2, '0') +
-              ' 提醒你收集手机足迹。点击通知并解锁后开始采集，锁屏时不会自动操控手机。\n暂不开启后不再自动询问，可在“任务 → 采集提醒”开启。',
-            buttons: [{ text: '暂不开启', color: AppTheme.dialogText('#7C8496') },
-              { text: '开启提醒', color: AppTheme.dialogText('#6372D8') }] });
-          if (answer.index === 1 && this.pageVisible) {
-            await CollectionReminderService.setEnabled(true);
-          }
-        } catch (e) { showToastSafely('提醒未开启，可到“任务 → 采集提醒”检查通知授权与签名能力。', 3000); }
-      }
-    }
-    if (this.pageVisible) { await this.syncDailyStartupSources(); }
+  private maybeShowCalendarConsent(): void {
+    let generation = this.pageLifecycle.generation;
+    let pageInstance = this.pageLifecycle.instance;
+    this.homeStartup.requestConsent(this.appForegroundEpoch, {
+      visible: this.pageLifecycleState.visible,
+      hasFilesDir: this.filesDir.length > 0,
+      onboarding: this.shouldDisplayFirstLaunchOnboarding(),
+      reminderVisible: this.syncReminderState.visible,
+      syncing: this.dataSyncState.running,
+      syncFailed: this.dataSyncState.failed,
+      reminderRequested: this.collectionReminderRequest.length > 0,
+      servicesReady: this.homeStartup.servicesReady(),
+      dataReady: this.mainDataManagerService.isReady()
+    }, {
+      prepareCalendarConsent: (): boolean => this.mainSourceSyncService.prepareCalendarConsent(this.filesDir),
+      offerCalendarConsent: (): Promise<void> => this.offerCalendarConsent(generation),
+      reportCalendarFailure: (): void => showToastSafely('日历未开启，可在“汇总 → 日历分析”重新授权。', 3000),
+      offerReminder: (): Promise<boolean> => this.offerCollectionReminder(),
+      reportReminderFailure: (): void => showToastSafely('提醒未开启，可到“任务 → 采集提醒”检查通知授权与签名能力。', 3000),
+      syncSources: (): Promise<void> => this.syncDailyStartupSources()
+    }, {
+      isCurrent: (): boolean => this.pageLifecycleState.visible && !this.pageLifecycle.disposed &&
+        pageInstance === this.pageLifecycle.instance && generation === this.pageLifecycle.generation,
+      foregroundEpoch: (): number => this.appForegroundEpoch,
+      canPublish: (): boolean => this.pageLifecycleState.visible && !this.pageLifecycle.disposed &&
+        pageInstance === this.pageLifecycle.instance,
+      lifecycleChanged: (): boolean => generation !== this.pageLifecycle.generation,
+      retry: (): void => this.maybeShowCalendarConsent(),
+      reminder: (): void => this.maybeShowSyncReminder(),
+      failed: (): void => dataManagerWarn('STARTUP_SYNC startup services did not finish; content omitted')
+    });
+  }
+
+  private async offerCollectionReminder(): Promise<boolean> {
+    let state = this.collectionReminder.time();
+    let answer = await promptAction.showDialog({ title: '开启每日采集提醒？',
+      message: '每天 ' + String(state.hour).padStart(2, '0') + ':' + String(state.minute).padStart(2, '0') +
+        ' 提醒你收集手机足迹。点击通知并解锁后开始采集，锁屏时不会自动操控手机。\n暂不开启后不再自动询问，可在“任务 → 采集提醒”开启。',
+      buttons: [{ text: '暂不开启', color: AppTheme.dialogText('#7C8496') },
+        { text: '开启提醒', color: AppTheme.dialogText('#6372D8') }] });
+    return answer.index === 1;
   }
 
   private async syncDailyStartupSources(retryFailed: boolean = false): Promise<void> {
-    if (!retryFailed && this.dataManagerSyncFailed) { return; }
-    if (!this.mainDataManagerService.isReady() || this.dataManagerRefreshing || this.mainSourceSyncService.isMailBusy()) { return; }
-    let scheduler = new StartupSourceSync(this.filesDir);
-    if (!retryFailed && !scheduler.isEnabled()) { return; }
-    let mail = new MailStore(this.filesDir).settings();
-    let aiAllowed = AiServiceAccess.isAllowed();
-    let calendarConfigured = new CalendarMemoryStore(this.filesDir).settings().enabled;
-    let candidates: StartupSourceSelection = { mail: mail.enabled && (!mail.aiAllowed || aiAllowed),
-      calendar: calendarConfigured, chat: aiAllowed };
-    let due = scheduler.pendingSelection(candidates, Date.now(), retryFailed);
-    if (!due.mail && !due.calendar && !due.chat) { return; }
-    let readinessStarted = Date.now();
-    let readinessEpoch = this.memoryOperationEpoch;
-    let sourceReady = await this.mainSourceSyncService.readiness(getContext(this) as common.Context, this.filesDir);
-    const calendarReady = calendarConfigured && sourceReady[0];
-    let mailReady = due.mail && sourceReady[1];
-    dataManagerInfo('STARTUP_SYNC_READY calendar=' + calendarReady + ' mail=' + mailReady + ' elapsedMs=' + (Date.now() - readinessStarted));
-    // Explicit work takes precedence over an older asynchronous startup check,
-    // even when that work finished while readiness checks were still waiting.
-    if (this.memoryOperationEpoch !== readinessEpoch || !this.pageVisible ||
-      this.dataManagerRefreshing || (!retryFailed && !scheduler.isEnabled())) { return; }
-    if (calendarConfigured && !calendarReady) { this.reloadDataManagerViewModels(); }
-    let selection: StartupSourceSelection = { mail: mailReady, calendar: due.calendar && calendarReady, chat: due.chat };
-    if (!scheduler.hasDue(selection, Date.now(), retryFailed)) { return; }
-    if (!this.beginMemoryOperation(retryFailed ? 'startup-retry' : 'startup', retryFailed ? '重试未完成的来源' : '每日自动更新',
-      '仅处理已开启的邮件、日历和新增聊天')) { return; }
-    let actions: StartupSourceActions = {
-      mail: async (): Promise<void> => {
-        this.dataManagerProgressStage = '自动更新邮件';
-        let result = await this.mainSourceSyncService.executeMail(this.filesDir, this.getDataManagerModelConfig(), (_message: string): void => {},
-          (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value); });
-        if (!result.ok) { throw new Error(result.error); }
+    if (!retryFailed && this.dataSyncState.failed) { return; }
+    if (!this.mainDataManagerService.isReady() || this.dataSyncState.running) { return; }
+    let readinessEpoch = this.mainDataSyncViewModel.epoch;
+    let current = this.pageLifecycle.foregroundGuard();
+    let canPrepare = (): boolean => this.mainDataSyncViewModel.epoch === readinessEpoch && current() &&
+      !this.dataSyncState.running;
+    await this.mainDataSyncViewModel.coordinateStartupSync({
+      filesDir: this.filesDir, retry: retryFailed, aiAllowed: this.aiAccess.isAllowed(), isCurrent: canPrepare,
+      calendarUnavailable: (): void => this.reloadDataManagerViewModels(),
+      recover: (): Promise<boolean> => this.recoverSyncResources(),
+      begin: (): number | null => this.beginMemoryOperation(retryFailed ? 'startup-retry' : 'startup',
+        retryFailed ? '重试未完成的来源' : '每日自动更新', '仅处理已开启的邮件、日历和新增聊天'),
+      run: async (operationEpoch: number, token: number): Promise<void> => {
+          await this.mainDataSyncViewModel.executeStartupSync(operationEpoch, token, retryFailed, {
+            filesDir: this.filesDir,
+            config: (): DataManagerModelConfig => this.getDataManagerModelConfig(),
+            aiAllowed: (): boolean => this.aiAccess.isAllowed(),
+            onStage: (stage: string): void => { this.updateSyncProgress(operationEpoch, { stage: stage }); },
+            onProgress: (value: DataManagerProgress, start: number, span: number): void => {
+              this.updateStartupWorkProgress(operationEpoch, value, start, span);
+            },
+            onSourceProgress: (value: StartupSyncProgress): void => { this.updateStartupSourceProgress(operationEpoch, value); }
+          }, {
+            completed: (outcome): void => {
+              let snapshot = this.mainDataSyncViewModel.commitStartupOutcome(operationEpoch, outcome);
+              if (snapshot !== null) this.dataSyncState = snapshot;
+            },
+            failed: (error: Error): void => {
+              let snapshot = this.mainDataSyncViewModel.recordStartupFailure(operationEpoch, error.message);
+              if (snapshot !== null) this.dataSyncState = snapshot;
+            }
+          });
       },
-      calendar: async (): Promise<void> => {
-        this.dataManagerProgressStage = '自动更新日历';
-        let inlineMemory = AiServiceAccess.isAllowed() && !selection.chat;
-        let result = await this.mainSourceSyncService.executeCalendarRead(getContext(this) as common.Context, this.filesDir,
-          (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value, 0, inlineMemory ? 25 : 100); });
-        if (!result.ok) { throw new Error(result.error); }
-        if (inlineMemory && AiServiceAccess.isAllowed()) {
-          await this.mainDataManagerService.refreshSourceMemory(this.getDataManagerModelConfig(), false, true,
-            (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value, 25, 75); });
-        }
-      },
-      chat: async (): Promise<void> => {
-        this.dataManagerProgressStage = '自动更新聊天';
-        if (!AiServiceAccess.isAllowed()) { throw new Error('请登录后同步聊天'); }
-        await this.mainDataManagerService.refreshSourceMemory(this.getDataManagerModelConfig(), true,
-          calendarReady, (value: DataManagerProgress): void => { this.updateStartupWorkProgress(value); });
+      end: (epoch: number): void => {
+        if (this.endMemoryOperation(epoch)) this.reloadDataManagerViewModels();
       }
-    };
-    try {
-      let result = await scheduler.run(selection, actions, Date.now(),
-        (value: StartupSyncProgress): void => { this.updateStartupSourceProgress(value); }, retryFailed);
-      let outcome = this.dataSyncStartupOutcomePolicy.project(result, retryFailed, scheduler.isEnabled());
-      this.dataManagerSyncFailed = outcome.failed;
-      if (!outcome.failed) { this.dataManagerProgressPercent = outcome.percent; }
-      this.dataManagerProgressStage = outcome.stage;
-      this.dataManagerProgressMessage = outcome.message;
-    } catch (e) {
-      this.dataManagerSyncFailed = true; this.dataManagerProgressStage = '来源处理未完成';
-      this.dataManagerProgressMessage = (e as Error).message;
-    } finally {
-      this.endMemoryOperation(); this.reloadDataManagerViewModels();
-    }
+    });
   }
 
-  private updateStartupSourceProgress(value: StartupSyncProgress): void {
-    let sourceName = value.source === 'mail' ? '邮件' : value.source === 'calendar' ? '日历' : '新增聊天';
-    let projection = this.mainDataSyncViewModel.startup(value, sourceName);
-    this.startupSourceCompleted = projection.completed; this.startupSourceTotal = projection.total;
-    this.startupSourceInnerPercent = 0;
-    this.dataManagerProgressPercent = projection.percent;
-    if (!value.finished) {
-      this.dataManagerProgressCurrent = projection.current; this.dataManagerProgressTotal = projection.totalItems;
-      this.dataManagerProgressMessage = projection.message;
-    }
+  private updateStartupSourceProgress(epoch: number, value: StartupSyncProgress): void {
+    let projection = this.mainDataSyncViewModel.recordStartupProgress(epoch, value);
+    if (projection === null) return;
+    this.dataSyncState = this.mainDataSyncViewModel.viewSnapshot();
   }
 
-  private updateStartupWorkProgress(value: DataManagerProgress, start: number = 0, span: number = 100): void {
-    let snapshot = this.dataSyncProgressProjector.project(value, start, span,
-      this.dataSyncLifecycleService.currentOperationId());
-    this.dataManagerProgressStage = snapshot.stage;
-    this.dataManagerProgressMessage = this.memoryOperationKind !== 'startup' || this.startupSourceSyncEnabled ?
-      snapshot.message : '已关闭自动更新，当前项完成后停止。';
-    this.dataManagerProgressCurrent = snapshot.current; this.dataManagerProgressTotal = snapshot.total;
-    this.startupSourceInnerPercent = Math.max(this.startupSourceInnerPercent, snapshot.percent);
-    this.dataManagerProgressPercent = 100 * (this.startupSourceCompleted + this.startupSourceInnerPercent / 100) /
-      Math.max(1, this.startupSourceTotal);
+  private updateStartupWorkProgress(epoch: number, value: DataManagerProgress, start: number = 0, span: number = 100): void {
+    let snapshot = this.mainDataSyncViewModel.recordStartupWork(epoch, value, start, span, this.startupSourceSyncEnabled);
+    if (snapshot !== null) this.dataSyncState = this.mainDataSyncViewModel.viewSnapshot();
   }
 
   private startMemoryProgressTimer(reset: boolean = true): void {
-    if (reset) { this.memoryProgressStartedAt = Date.now(); this.memoryElapsedSeconds = 0; }
-    if (this.memoryProgressTimerId !== -1) { return; }
-    this.memoryProgressTimerId = setInterval((): void => {
-      this.memoryElapsedSeconds = Math.floor((Date.now() - this.memoryProgressStartedAt) / 1000);
+    if (reset) this.memoryElapsedSeconds = 0;
+    this.syncProgressTimer.start(reset, (elapsedSeconds: number): void => {
+      this.memoryElapsedSeconds = elapsedSeconds;
       this.refreshModelActivities();
-    }, 1000);
+    });
   }
 
   private refreshModelActivities(): void {
-    this.memoryModelActivities = this.mainDataManagerService.modelActivities(this.memoryProgressStartedAt);
+    this.memoryModelActivities = this.mainDataManagerService.modelActivities(this.syncProgressTimer.startedAt);
   }
 
   private stopMemoryProgressTimer(): void {
-    if (this.memoryProgressTimerId !== -1) { clearInterval(this.memoryProgressTimerId); this.memoryProgressTimerId = -1; }
+    this.syncProgressTimer.stop();
   }
 
   private disableDailyStartupSync(): void {
     try {
-      new StartupSourceSync(this.filesDir).setEnabled(false);
-      AppStorage.setOrCreate(STARTUP_SOURCE_SYNC_ENABLED_KEY, false);
-      this.dataManagerProgressMessage = '已关闭每日自动更新，当前项完成后停止。可到“我的 → 数据采集 → 每日自动更新”重新开启。';
+      this.startupSyncSetting.disable(this.filesDir);
+      this.updateSyncProgress(this.mainDataSyncViewModel.epoch,
+        { message: '已关闭每日自动更新，当前项完成后停止。可到“我的 → 数据采集 → 每日自动更新”重新开启。' });
     } catch (e) { showToastSafely('关闭未保存，请重试'); }
   }
 
-  private async offerCalendarConsent(): Promise<void> {
-    let store = new CalendarMemoryStore(this.filesDir);
+  private async offerCalendarConsent(generation: number): Promise<void> {
+    let pageInstance = this.pageLifecycle.instance;
     let enable = await showCalendarConsentDialog(this.getUIContext(), (skip: boolean): void => {
-      let choice = store.consentChoice();
-      choice.skipReminder = skip;
-      store.saveConsentChoice(choice);
+      if (this.pageLifecycleState.visible && !this.pageLifecycle.disposed && generation === this.pageLifecycle.generation) {
+        this.mainSourceSyncService.setCalendarConsentReminder(this.filesDir, skip);
+      }
     });
-    if (!enable || !this.pageVisible) { return; }
-    await this.mainSourceSyncService.requestCalendarAccess(getContext(this) as common.UIAbilityContext);
-    let settings = store.settings();
-    settings.enabled = true;
-    store.saveSettings(settings);
-    store.markConfigured();
+    if (!enable || !this.pageLifecycleState.visible || this.pageLifecycle.disposed || generation !== this.pageLifecycle.generation) { return; }
+    await this.mainSourceSyncService.requestCalendarAccess();
+    if (this.pageLifecycle.disposed || pageInstance !== this.pageLifecycle.instance) return;
+    this.mainSourceSyncService.enableCalendar(this.filesDir);
     // The startup coordinator performs the source-scoped daily update. Do not
     // turn calendar authorization into a full gallery/task memory sync.
   }
 
   private openCollectionReminderTask(): void {
-    if (!this.pageVisible || this.filesDir.length === 0 || this.collectionReminderRequest.length === 0) { return; }
-    if (CollectionReminderService.pendingIntent(this.collectionReminderRequest) === null) {
-      CollectionReminderService.clearRequest(this.collectionReminderRequest);
+    if (!this.pageLifecycleState.visible || this.filesDir.length === 0 || this.collectionReminderRequest.length === 0) { return; }
+    if (!this.collectionReminder.hasPendingIntent(this.collectionReminderRequest)) {
+      this.collectionReminder.clearRequest(this.collectionReminderRequest);
       return;
     }
-    this.currentTab = MainTabIndex.Summary;
+    this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Summary).tab;
+  }
+
+  private resources(): PageResourcePort {
+    return this.pageBundle.pageResources(this.chatBundle, this.recommendation, this.profileShareViewModel, {
+      profileCancel: (): void => this.cancelProfileShareAnalysis(),
+      homeCancel: (): void => this.invalidateHomeAi(),
+      chatCancel: (): void => { this.cancelPlannerTest(); this.cancelCurrentCloudChat(); },
+      chatDispose: (): void => {
+        try { this.cancelPlannerTest(); } finally {
+          try { this.mainChatRunState.dispose(); } finally { this.chatDisplay.dispose(); this.cloudThinking = false; }
+        }
+      },
+      syncTimer: (): void => this.stopMemoryProgressTimer(), homeTimer: (): void => this.stopHomeRecommendationDateTimer(),
+      report: (phase: string, name: string, error: Error): void => AppLogger.warnCause('PageLifecycle', phase + ' ' + name + ' failed', error)
+    });
   }
 
   onPageHide(): void {
-    this.pageVisible = false;
-    this.cancelCurrentCloudChat();
-    if (this.chatVoiceOrchestrator !== null) {
-      this.mainVoiceService.release(MAIN_VOICE_OWNER_ID);
-      this.chatVoiceOrchestrator = null;
-    }
-    this.stopMemoryProgressTimer();
-    this.appliedPageBackgroundColor = '';
-    this.appliedNavigationBarColor = '';
-    applyPageStatusBar(this.getUIContext(), '#FFFFFF', '#FFFFFF');
-    this.stopHomeRecommendationDateTimer();
+    this.homeStartup.hide();
+    this.pageLifecycle.background((): void => {
+      this.pageLifecycleState = this.pageLifecycle.viewSnapshot();
+      this.mainAvatar.invalidate();
+      if (this.homeAi.suggestionsLoading || this.homeAi.concernsLoading) this.homeStartup.resetAutoStart();
+      this.pageWindow.invalidate();
+    });
   }
 
   private onCurrentTabChanged(): void {
-    if (this.currentTab === MainTabIndex.Summary || this.currentTab === MainTabIndex.Mine) {
-      this.reloadCollectionSourceSyncReadiness();
-    }
-    if (this.currentTab === MainTabIndex.Agents) {
-      this.refreshAgentOverviews();
-    }
-    if (this.currentTab === MainTabIndex.Home) {
-      this.refreshMomentRecommendations();
-    }
-    // An explicit tab switch ends the return path of an earlier settings visit.
-    if (this.currentTab !== MainTabIndex.Mine) { this.clearSettingsOrigin(); }
-    if (this.pageVisible) {
-      let backgroundColor = this.currentPageBackgroundColor();
-      let navigationBarColor = this.currentTab === MainTabIndex.Chat ? backgroundColor : '#FFFFFF';
-      if (backgroundColor !== this.appliedPageBackgroundColor ||
-        navigationBarColor !== this.appliedNavigationBarColor) {
-        applyPageStatusBar(this.getUIContext(), backgroundColor, navigationBarColor);
-        this.appliedPageBackgroundColor = backgroundColor;
-        this.appliedNavigationBarColor = navigationBarColor;
+    this.pageLifecycle.tabChanged(this.currentTab, this.pageLifecycleState.visible, {
+      cancelAgent: (): void => this.mainAgentViewModel.cancelActive(),
+      refreshReadiness: (): void => { this.reloadCollectionSourceSyncReadiness(); },
+      refreshAgents: (): void => this.refreshAgentOverviews(),
+      refreshRecommendations: (): void => { this.refreshMomentRecommendations(); },
+      clearSettingsOrigin: (): void => this.clearSettingsOrigin(),
+      updateWindow: (): void => {
+        let backgroundColor = this.currentPageBackgroundColor();
+        let navigationBarColor = this.currentTab === MainTabIndex.Chat ? backgroundColor : '#FFFFFF';
+        this.pageWindow.update(backgroundColor, navigationBarColor);
       }
-    }
+    });
   }
 
   private onChatAppearanceChanged(): void {
@@ -2934,67 +1277,54 @@ struct Index {
   }
 
   private currentPageBackgroundColor(): string {
-    return mainTabBackgroundColor(this.currentTab, this.activeChatMessages.length > 0 || this.cloudThinking);
+    return mainTabBackgroundColor(this.currentTab, this.chatSessionState.activeMessages.length > 0 || this.cloudThinking);
   }
 
   aboutToDisappear(): void {
-    this.stopMemoryProgressTimer();
-    this.stopHomeRecommendationDateTimer();
-    if (this.chatVoiceOrchestrator !== null) {
-      this.mainVoiceService.release(MAIN_VOICE_OWNER_ID);
-      this.chatVoiceOrchestrator = null;
-    }
-    this.profileKnockShareInitToken++;
-    this.profileKnockShareService.dispose();
+    this.pageLifecycle.destroy((): void => {
+      this.chatAttachments.invalidateSelection();
+      this.pageLifecycleState = this.pageLifecycle.viewSnapshot();
+      this.homeStartup.hide();
+      this.homeStartup.resetConsent();
+      this.mainAvatar.invalidate();
+    });
   }
 
   private initializeStartupServices(): void {
-    Promise.resolve().then(async (): Promise<void> => {
-      this.startupServicesReady = true;
-      this.maybeShowCalendarConsent();
-      if (AiServiceAccess.isAllowed() && !this.homeTaskSuggestionsAutoStarted) {
-        this.homeTaskSuggestionsAutoStarted = true;
-        // Cached comfort cards must not wait behind a separate model request.
-        let homeRefreshes: Promise<void>[] = [this.refreshHomeTaskSuggestions(false), this.refreshHomeComfortConcerns(false)];
-        await Promise.all(homeRefreshes);
-      }
+    let callbacks: HomeStartupCallbacks = {
+      isCurrent: this.pageLifecycle.foregroundGuard(),
+      isAllowed: (): boolean => this.aiAccess.isAllowed(),
+      ready: (): void => { this.maybeShowCalendarConsent(); },
+      refreshSuggestions: (): Promise<void> => this.refreshHomeTaskSuggestions(false),
+      refreshComfort: (): Promise<void> => this.refreshHomeComfortConcerns(false)
+    };
+    this.pageLifecycle.afterCleanup((): void => {
+      this.homeStartup.start(callbacks).catch(() => {
+        dataManagerWarn('Startup services initialization failed');
+      });
     }).catch(() => {
       dataManagerWarn('Startup services initialization failed');
     });
   }
 
   private ensureAiServiceLogin(showPrompt: boolean = true): boolean {
-    return AiLoginGuard.ensure(this.getUIContext(), showPrompt);
+    return this.aiAccess.ensure(showPrompt);
   }
 
   private onAiAccountSessionChanged(): void {
-    if (AiServiceAccess.isAllowed()) {
+    let allowed = this.aiAccess.isAllowed();
+    this.pageLifecycle.accountChanged(allowed, (): void => {
+      if (!allowed) { this.homeStartup.resetAutoStart(); this.mainAvatar.invalidate(); }
+    });
+    if (allowed) {
       // 登录后补上此前静默跳过的首页生成，不恢复被拦截的消息或任务。
       this.initializeStartupServices();
       return;
     }
-    this.homeTaskSuggestionsAutoStarted = false;
-    this.cancelCurrentCloudChat();
-    this.cloudClient.cancelActiveRequests();
-    if (this.chatVoiceOrchestrator !== null) {
-      this.mainVoiceService.release(MAIN_VOICE_OWNER_ID);
-      this.chatVoiceOrchestrator = null;
-    }
   }
 
-  private async initializeProfileKnockShare(ctx: common.UIAbilityContext, initToken: number): Promise<void> {
-    this.profileShareStreamService = new ProfileShareStreamService(
-      (sessionId: string, messageId: string, content: string): void =>
-        this.updateChatMessageContentForSession(sessionId, messageId, content),
-      (snapshot: ChatStreamDisplaySnapshot): void => this.publishProfileShareStreamDisplaySnapshot(snapshot));
-    let mainWindow = await window.getLastWindow(ctx);
-    if (initToken !== this.profileKnockShareInitToken) {
-      return;
-    }
-    let windowId = mainWindow.getWindowProperties().id;
-    this.profileKnockShareService.configure({
-      filesDir: this.filesDir,
-      windowId: windowId,
+  private async initializeProfileKnockShare(): Promise<void> {
+    await this.profileKnockShareService.initialize(this.filesDir, {
       buildLocalProfile: (): ProfileShareEnvelope => this.buildProfileShareEnvelope(),
       onProfileReceived: async (event: ProfileShareReceivedEvent): Promise<void> => {
         await this.handleProfileShareReceived(event);
@@ -3007,258 +1337,51 @@ struct Index {
 
   private buildProfileShareEnvelope(): ProfileShareEnvelope {
     let input: ProfileShareSnapshotInput = {
-      homeProfile: this.homeProfile,
-      sessions: this.chatSessions,
-      activeSessionId: this.activeChatSessionId,
-      activeMessages: this.activeChatMessages
+      homeProfile: this.homeData.home,
+      sessions: this.chatSessionState.sessions,
+      activeSessionId: this.chatSessionState.activeSessionId,
+      activeMessages: this.chatSessionState.activeMessages
     };
-    return this.profileShareSnapshotService.buildEnvelope(input);
+    return this.profileShareViewModel.buildEnvelope(input);
   }
 
-  private createProfileShareCloudSession(event: ProfileShareReceivedEvent): ChatSessionRecord | null {
-    let state = this.mainChatSessionViewModel.create(CHAT_MODE_CLOUD_AGENT);
-    this.applyChatSessionViewState(state);
-    if (state.activeSession === null) {
-      return null;
-    }
-    let title = this.profileShareSessionTitle(event);
-    let renamed = this.mainChatSessionViewModel.rename(state.activeSession.id, title);
-    this.applyChatSessionViewState(renamed);
-    if (renamed.activeSession !== null && renamed.activeSession.id === state.activeSession.id) {
-      return renamed.activeSession;
-    }
-    return state.activeSession;
-  }
-
-  private profileShareSessionTitle(event: ProfileShareReceivedEvent): string {
-    let date = new Date();
-    let timeText = String(date.getMonth() + 1).padStart(2, '0') + '-' +
-      String(date.getDate()).padStart(2, '0') + ' ' +
-      String(date.getHours()).padStart(2, '0') + ':' +
-      String(date.getMinutes()).padStart(2, '0');
-    let sourceLabel = event.source.indexOf('dataReceive') >= 0 || event.source.indexOf('Inbox') >= 0 ? '一碰' : '分享';
-    return sourceLabel + '同频报告 ' + timeText;
+  private createProfileShareCloudSession(title: string): ChatSessionRecord | null {
+    let result = this.chatBundle.sessions.createNamed(CHAT_MODE_CLOUD_AGENT, title);
+    this.applyChatSessionViewState(result.state);
+    return result.session;
   }
 
   private async handleProfileShareReceived(event: ProfileShareReceivedEvent): Promise<void> {
-    let analysisGeneration = ++this.profileShareAnalysisGeneration;
-    this.profileShareAnalysisService.cancel();
-    this.resetProfileShareStreamDisplay();
-    this.currentTab = MainTabIndex.Chat;
-    let profileSession = this.createProfileShareCloudSession(event);
-    if (profileSession === null) {
-      this.appendCloudLog('[一碰分享] 云端 Agent 会话创建失败，无法写入同频报告。');
-      return;
-    }
-    let chatSessionId = profileSession.id;
-    let sourceText = event.sourceUri.length > 0 ? '\n文件：' + event.sourceUri : '';
-    this.appendChatMessageToExactSession(chatSessionId, createChatMessage(this.nextChatMessageId('profile-share'),
-      'system', CHAT_MESSAGE_KIND_CONTEXT_NOTICE,
-      '收到一碰分享的用户画像，已创建新的云端 Agent 会话，正在准备生成同频报告。' + sourceText, new Date().getTime()));
-
-    this.appendChatMessageToExactSession(chatSessionId, createChatMessage(this.nextChatMessageId('profile-user'),
-      'user', CHAT_MESSAGE_KIND_CHAT, '请根据本机用户画像和对方刚刚通过碰一碰分享的用户画像，分析两个人的画像相似度和同频点，并生成同频报告。',
-      new Date().getTime()));
-
-    let assistantMessageId = this.nextChatMessageId('profile-report');
-    this.appendChatMessageToExactSession(chatSessionId, createChatMessage(assistantMessageId, 'assistant',
-      CHAT_MESSAGE_KIND_CHAT, '正在根据双方画像生成同频报告...', new Date().getTime()));
-
-    if (!this.isCloudPlannerConfigReady()) {
-      this.updateChatMessageContentForSession(chatSessionId, assistantMessageId,
-        '已收到对方画像，但 Planner 服务地址或 API Key 尚未配置，暂时无法生成同频报告。');
-      return;
-    }
-
-    let streamedReport = '';
-    this.beginProfileShareStreamDisplay();
-    try {
-      let localProfile = this.buildProfileShareEnvelope().profileText;
-      let report = await this.runProfileShareAffinityAnalysis(localProfile, event.profileText, (delta: string): void => {
-        if (analysisGeneration !== this.profileShareAnalysisGeneration) {
-          return;
-        }
-        streamedReport += delta;
-        this.updateProfileShareStreamDisplayTarget(chatSessionId, assistantMessageId, streamedReport);
-      });
-      if (analysisGeneration !== this.profileShareAnalysisGeneration) {
-        return;
-      }
-      let finalReport = streamedReport.length > 0 ? streamedReport : report;
-      if (finalReport.trim().length === 0) {
-        throw new Error('Planner 返回了空的同频报告。');
-      }
-      this.finishProfileShareStreamMessage(chatSessionId, assistantMessageId, finalReport);
-      this.appendCloudLog('[一碰分享] 同频报告生成完成。');
-    } catch (e) {
-      if (analysisGeneration !== this.profileShareAnalysisGeneration) {
-        return;
-      }
-      let err = e as Error;
-      let errorText = '[错误] 同频报告生成失败：' + err.message;
-      let failureContent = streamedReport.length > 0 ? streamedReport + '\n\n' + errorText : errorText;
-      this.finishProfileShareStreamMessage(chatSessionId, assistantMessageId, failureContent);
-      this.appendCloudLog('[一碰分享] 同频报告生成失败：' + err.message);
-    }
-  }
-
-  private async runProfileShareAffinityAnalysis(localProfile: string, remoteProfile: string,
-    onContentDelta: (delta: string) => void): Promise<string> {
-    if (!this.ensureAiServiceLogin()) {
-      throw new Error(AI_LOGIN_REQUIRED_MESSAGE);
-    }
-    let config = this.getCloudConfig();
-    return await this.profileShareAnalysisService.analyze(localProfile, remoteProfile, {
-      baseUrl: config.plannerBaseUrl,
-      apiKey: cloudPlannerApiKey(config),
-      model: config.plannerModel
-    }, onContentDelta);
-  }
-
-  private buildProfileAffinityMessages(localProfile: string, remoteProfile: string): CloudChatMessage[] {
-    let systemPrompt = '你是一个谨慎的用户画像同频分析助手。你只能根据输入的两份画像摘要分析相似度，' +
-      '不要编造未出现的事实，不要输出隐私原文，不要给出医疗、金融、法律等高风险判断。' +
-      '请用中文输出 Markdown，包含：同频分(0-100)、核心同频点、关键差异、分数原因、适合一起做的事。';
-    let userPrompt = '本机用户画像摘要：\n' +
-      this.profileShareSnapshotService.limitText(localProfile, 12000) +
-      '\n\n对方用户画像摘要：\n' +
-      this.profileShareSnapshotService.limitText(remoteProfile, 12000) +
-      '\n\n请生成一份面向双方用户都能阅读的同频报告。';
-    return [
-      {
-        role: 'system',
-        content: systemPrompt
+    let actions: ProfileShareReceiveActions = {
+      openChat: (): void => { this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Chat).tab; },
+      createSession: (title: string): string => {
+        let session = this.createProfileShareCloudSession(title);
+        return session === null ? '' : session.id;
       },
-      {
-        role: 'user',
-        content: userPrompt
-      }
-    ];
+      append: (sessionId: string, message: ChatMessage): void => this.appendChatMessageToExactSession(sessionId, message),
+      plannerReady: (): boolean => this.isCloudPlannerConfigReady(),
+      update: (sessionId: string, messageId: string, content: string): void =>
+        this.updateChatMessageContentForSession(sessionId, messageId, content),
+      localProfile: (): string => {
+        let localProfile = this.buildProfileShareEnvelope().profileText;
+        if (!this.ensureAiServiceLogin()) throw new Error(AI_LOGIN_REQUIRED_MESSAGE);
+        return localProfile;
+      },
+      log: (message: string): void => this.appendCloudLog(message)
+    };
+    await this.profileShareViewModel.receive(event, actions);
   }
 
-  private migrateEndpointValue(currentValue: string, configuredDefault: string, legacyDefaults: string[],
-    snapshotKey: string, treatEmptyAsDefault: boolean = true): string {
-    let lastAppliedDefault = AppStorage.get(snapshotKey) as string;
-    let shouldUseConfiguredDefault = legacyDefaults.includes(currentValue) ||
-      (lastAppliedDefault !== undefined && lastAppliedDefault.length > 0 && currentValue === lastAppliedDefault);
-    if (treatEmptyAsDefault && currentValue.trim().length === 0) {
-      shouldUseConfiguredDefault = true;
-    }
-    let nextValue = shouldUseConfiguredDefault ? configuredDefault : currentValue;
-    AppStorage.setOrCreate(snapshotKey, configuredDefault);
-    return nextValue;
-  }
-
-  formatSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes}B`;
-    if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)}KB`;
-    if (bytes < 1073741824) return `${(bytes / 1048576).toFixed(1)}MB`;
-    return `${(bytes / 1073741824).toFixed(2)}GB`;
-  }
-
-  private errorMessage(err: Object): string {
-    if (err instanceof Error) {
-      return err.message;
-    }
-    return String(err);
-  }
-
-  private deletePathRecursively(path: string): number {
-    try {
-      let children = fs.listFileSync(path);
-      let deleted = 0;
-      for (let name of children) {
-        deleted += this.deletePathRecursively(`${path}/${name}`);
-      }
-      fs.rmdirSync(path);
-      return deleted + 1;
-    } catch {
-      try {
-        fs.unlinkSync(path);
-        return 1;
-      } catch (e) {
-        let err = e as Error;
-        throw err;
-      }
-    }
-  }
-
-  private calcPathSize(path: string): number {
-    try {
-      let children = fs.listFileSync(path);
-      let sum = 0;
-      for (let name of children) {
-        let childPath = `${path}/${name}`;
-        sum += this.calcPathSize(childPath);
-      }
-      return sum;
-    } catch {
-      try {
-        return fs.statSync(path).size;
-      } catch {
-        return 0;
-      }
-    }
-  }
-
-  private buildFileTree(path: string, depth: number, out: string[]): void {
-    let indent = '';
-    for (let i = 0; i < depth; i++) {
-      indent += '  ';
-    }
-    try {
-      let children = fs.listFileSync(path);
-      let dirSize = this.calcPathSize(path);
-      let baseName = path.substring(path.lastIndexOf('/') + 1);
-      out.push(`${indent}[D] ${baseName}/ (${this.formatSize(dirSize)})`);
-      children.sort();
-      for (let name of children) {
-        this.buildFileTree(`${path}/${name}`, depth + 1, out);
-      }
-    } catch {
-      let fileSize = 0;
-      try { fileSize = fs.statSync(path).size; } catch {}
-      let baseName = path.substring(path.lastIndexOf('/') + 1);
-      out.push(`${indent}[F] ${baseName} (${this.formatSize(fileSize)})`);
-    }
-  }
-
-  // ========== Step 1: Check connection, list files ==========
-  // ========== Step 2: Stream-download one file ==========
-  // ========== Step 3: Download all files ==========
-  private writeTextFile(path: string, content: string): void {
-    let bytes = util.TextEncoder.create('utf-8').encodeInto(content);
-    let file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-    try {
-      fs.writeSync(file.fd, bytes.buffer);
-    } finally {
-      fs.closeSync(file);
-    }
-  }
-
-  private getConfiguredCloudConfig(): CloudModelConfig {
-    return readChatCloudConfig();
-  }
-
-  private getCloudConfig(): CloudModelConfig {
-    return this.getConfiguredCloudConfig();
+  private cancelProfileShareAnalysis(): void {
+    this.profileShareViewModel.cancel();
   }
 
   private isCloudConfigReady(): boolean {
-    let config = this.getCloudConfig();
-    return config.plannerBaseUrl.trim().length > 0 &&
-      config.deciderBaseUrl.trim().length > 0 &&
-      cloudPlannerApiKey(config).trim().length > 0 &&
-      cloudDeciderApiKey(config).trim().length > 0;
+    return this.modelBundle.chatReady();
   }
 
   private isCloudPlannerConfigReady(): boolean {
-    let config = this.getCloudConfig();
-    return config.plannerBaseUrl.trim().length > 0 && cloudPlannerApiKey(config).trim().length > 0;
-  }
-
-  private isConfiguredCloudPlannerReady(config: CloudModelConfig): boolean {
-    return config.plannerBaseUrl.trim().length > 0 && cloudPlannerApiKey(config).trim().length > 0;
+    return this.modelBundle.plannerReady();
   }
 
   async testCloudPlanner() {
@@ -3269,18 +1392,20 @@ struct Index {
       this.appendCloudLog('配置不完整：请先填写 Planner 服务地址和 API Key。', true);
       return;
     }
-    this.cloudThinking = true;
-    let config = this.getCloudConfig();
-    this.appendCloudLog(`测试 Planner：${config.plannerBaseUrl}`, true);
-    try {
-      let response = await this.cloudClient.chatPlanner('请只回复 ok', config);
-      this.appendCloudLog(`Planner 测试返回：\n${response}`);
-    } catch (e) {
-      let err = e as Error;
-      this.appendCloudLog('Planner 连接失败：' + err.message);
-    } finally {
-      this.cloudThinking = false;
-    }
+    if (this.cloudThinking) return;
+    this.appendCloudLog(`测试 Planner：${this.modelBundle.plannerEndpoint()}`, true);
+    await this.plannerTest.run((busy: boolean): void => {
+      this.chatDisplay.setPlannerBusy(busy); this.cloudThinking = this.chatDisplay.isBusy();
+    },
+      (result: string, failed: boolean): void => this.appendCloudLog(failed ? 'Planner 连接失败：' + result :
+        'Planner 测试返回：\n' + result));
+  }
+
+  private cancelPlannerTest(): void {
+    if (!this.plannerTest.isRunning()) return;
+    this.plannerTest.cancel();
+    this.chatDisplay.setPlannerBusy(false);
+    this.cloudThinking = this.chatDisplay.isBusy();
   }
 
   // A result synchronized after a restart also becomes visible to the next
@@ -3289,11 +1414,11 @@ struct Index {
     if (!this.mainChatRunState.requestCancel()) {
       return;
     }
-    this.cloudClient.cancelActiveRequests();
     this.appendCloudLog('ReAct 云端聊天取消：已中断当前 HTTP 请求。');
   }
 
   async runCloudPlannerOnce(voiceMetadata?: ChatVoiceMetadata) {
+    if (this.plannerTest.isRunning()) return;
     if (!this.ensureAiServiceLogin()) {
       return;
     }
@@ -3301,240 +1426,46 @@ struct Index {
       this.appendCloudLog('配置不完整：请先填写 Planner / Decider 的服务地址和 API Key。');
       return;
     }
-    let pendingImageUris = this.cloudPendingChatImageUris;
-    if (!chatCanSendMessageWithImages(this.cloudUserInput, pendingImageUris) || !this.mainChatRunState.begin()) {
-      return;
-    }
-    let activeSession = this.ensureActiveChatSession();
-    if (activeSession === null) {
-      this.appendCloudLog('会话初始化失败，无法调用 Planner。');
-      return;
-    }
-    let task = chatMessageTextForSendWithImages(this.cloudUserInput, pendingImageUris);
-    this.cloudUserInput = chatInputAfterAcceptedSend(this.cloudUserInput, true);
-    this.cloudPendingChatImageUris = [];
-    this.cloudThinking = true;
-    let chatSessionId = activeSession.id;
-    let contextComposer = new ChatContextComposer({
-      settings: this.currentChatContextBudgetSettings(),
-      systemMessage: this.cloudChatSystemMessage(),
-      summarize: async (previous: string, older: ChatMessage[]): Promise<string> =>
-        this.buildCloudChatContextSummaryFromMessages(previous, older)
-    });
-    let pageViewModel = new ChatPageViewModel(
-      async (session: ChatSessionRecord, message: ChatMessage): Promise<CloudChatContextPreparation> =>
-        contextComposer.compose(session, message));
-    pageViewModel.setSession(chatSessionId, activeSession.messages);
-    pageViewModel.beginRun();
-    let adoptedImageUris = this.adoptedChatImagesForSession(chatSessionId, pendingImageUris);
-    let firstAdoptedImageUri = adoptedImageUris.length > 0 ? adoptedImageUris[0] : '';
-    let userMessage = createChatMessage(this.nextChatMessageId('user'), 'user', CHAT_MESSAGE_KIND_CHAT, task,
-      new Date().getTime(), [], firstAdoptedImageUri, adoptedImageUris, voiceMetadata);
-    this.appendChatMessageToExactSession(chatSessionId, userMessage);
-    let assistantMessageId = this.nextChatMessageId('assistant');
-    let assistantMessageCreated = false;
-    let enableThinking = this.chatDeepThinkingEnabled;
-    let toolTraceLines: string[] = [];
-    let streamViewModel = new MainChatStreamViewModel(enableThinking);
-    let streamedContent = (): string => streamViewModel.snapshot().content;
-    let currentStreamRenderContent = (): string => streamViewModel.renderContent();
-    this.resetCloudStreamMessageUpdate();
-    try {
-      let sessionWithUser = this.mainChatSessionViewModel.loadSession(chatSessionId);
-      if (sessionWithUser === null) {
-        throw new Error('发起会话已不存在，无法继续云端聊天。');
-      }
-      let baseContextMessages: CloudChatMessage[] = [];
-      {
-        let contextPreparation = await pageViewModel.prepareContext(sessionWithUser, userMessage);
-        baseContextMessages = contextPreparation.messages;
-        if (contextPreparation.summaryUpdated) {
-          this.updateChatContextSummaryForSession(chatSessionId, contextPreparation.summary, new Date().getTime(),
-            contextPreparation.summaryUntilMessageId, contextPreparation.summaryMessageCount);
-        }
-        if (contextPreparation.noticeNeeded) {
-          this.appendChatMessageToExactSession(chatSessionId, createChatMessage(this.nextChatMessageId('context-notice'), 'system',
-            CHAT_MESSAGE_KIND_CONTEXT_NOTICE, CHAT_CONTEXT_COMPRESSION_NOTICE, new Date().getTime()));
-        }
-        if (contextPreparation.usingCompressedContext) {
-          let compressionLogPrefix = 'ReAct 云端聊天复用已有压缩上下文';
-          if (contextPreparation.compressionAction === 'created') {
-            compressionLogPrefix = 'ReAct 云端聊天上下文已自动压缩';
-          } else if (contextPreparation.compressionAction === 'updated') {
-            compressionLogPrefix = 'ReAct 云端聊天上下文已增量压缩';
-          }
-          this.appendCloudLog(compressionLogPrefix + '，压缩前估算 tokens：' +
-            String(contextPreparation.originalEstimatedTokens) + '，压缩后估算 tokens：' +
-            String(contextPreparation.estimatedTokens) + '，保留历史轮数：' +
-            String(contextPreparation.retainedRounds) + '，当前请求在末尾：' +
-            (contextPreparation.currentRequestAtTail ? '是' : '否') + '，压缩后仍超预算：' +
-            (contextPreparation.overBudgetAfterCompression ? '是' : '否'));
-        }
-      }
-      let contextMessages = await this.attachCurrentImagesToCloudContext(baseContextMessages, userMessage);
-      if (this.mainChatRunState.cancelRequested) {
-        throw new Error('已取消本次回复。');
-      }
-      this.appendChatMessageToExactSession(chatSessionId, createChatMessage(assistantMessageId, 'assistant', CHAT_MESSAGE_KIND_CHAT, '',
-        new Date().getTime()));
-      assistantMessageCreated = true;
-      this.appendCloudLog(`ReAct 云端聊天开始，Think：${enableThinking ? '开启' : '关闭'}，任务：${task}`);
-      let registeredTools = this.chatToolRegistry.listTools();
-      let toolContext: ChatToolExecutionContext = {
-        filesDir: this.filesDir,
-        sessionId: chatSessionId,
-        userMessage: task,
-        imageDataUrls: this.pendingChatImageDataUrls.slice()
-      };
-      let scope = this.mainAgentScopeFactory.create({
-        agentId: 'main', userId: 'local-user', sessionId: chatSessionId,
-        runId: 'main-' + new Date().getTime().toString()
-      });
-      let result = await this.mainChatRunService.run({
-        client: this.cloudClient, config: this.getCloudConfig(), storage: this.agentStorage,
-        filesDir: this.filesDir, scope: scope, messages: contextMessages,
-        requestText: task, imageDataUrls: this.pendingChatImageDataUrls,
-        tools: registeredTools, toolContext: toolContext,
-        onPluginError: (message: string): void => {
-          this.appendCloudLog('主 Agent Plugin 错误：' + message);
-        },
-        onEvent: (event): void => {
-          if (event.kind === 'message_update') {
-            streamViewModel.apply(event.kind, event.content, event.toolName, event.argumentsText);
-            this.scheduleCloudStreamMessageUpdate(chatSessionId, assistantMessageId,
-              currentStreamRenderContent(), toolTraceLines);
-          } else if (event.kind === 'tool_end') {
-            let snapshot = streamViewModel.apply(event.kind, event.content, event.toolName, event.argumentsText);
-            toolTraceLines = snapshot.toolTraceLines;
-            this.scheduleCloudStreamMessageUpdate(chatSessionId, assistantMessageId,
-              currentStreamRenderContent(), toolTraceLines);
-          }
-        }
-      });
-      let response = result.content;
-      let responseForMessage = streamedContent().length > 0 ? currentStreamRenderContent() : response;
-      this.finishCloudStreamMessageUpdate(chatSessionId, assistantMessageId, responseForMessage, toolTraceLines);
-      let finishReasonLog = result.finishReason.length > 0 ? '\nfinish_reason: ' + result.finishReason : '';
-      this.appendCloudLog(`ReAct 云端聊天返回：\n${response}${finishReasonLog}`);
-    } catch (e) {
-      let err = e as Error;
-      if (this.mainChatRunState.cancelRequested) {
-        if (assistantMessageCreated) {
-          this.finishCloudStreamMessageUpdate(chatSessionId, assistantMessageId,
-            this.cancelledCloudChatContent(currentStreamRenderContent()), toolTraceLines);
-        } else {
-          this.resetCloudStreamMessageUpdate();
-          this.appendChatMessageToExactSession(chatSessionId, createChatMessage(assistantMessageId, 'assistant', CHAT_MESSAGE_KIND_CHAT,
-            this.cancelledCloudChatContent(currentStreamRenderContent()), new Date().getTime()));
-        }
-        this.appendCloudLog('ReAct 云端聊天已取消。');
-      } else {
-        this.resetCloudStreamMessageUpdate();
-        if (assistantMessageCreated) {
-          this.updateChatMessageContentForSession(chatSessionId, assistantMessageId, '[错误] ' + err.message,
-            toolTraceLines);
-        } else {
-          this.appendChatMessageToExactSession(chatSessionId, createChatMessage(assistantMessageId, 'assistant', CHAT_MESSAGE_KIND_CHAT,
-            '[错误] ' + err.message, new Date().getTime()));
-        }
-        this.appendCloudLog('ReAct 云端聊天失败：' + err.message);
-      }
-    } finally {
-      pageViewModel.endRun();
-      this.clearCloudStreamPendingPersistence();
-      this.cloudThinking = false;
-      this.mainChatRunState.finish();
-    }
+    await this.mainChat.send((): string => this.cloudUserInput, this.cloudPendingChatImageUris,
+      (): boolean => this.chatDeepThinkingEnabled, {
+      publishSession: (state: ChatSessionViewState): void => this.applyChatSessionViewState(state),
+      onAccepted: (): void => {
+        this.cloudUserInput = chatInputAfterAcceptedSend(this.cloudUserInput, true);
+        this.clearActivePendingChatImageUris();
+      },
+      onBusy: (busy: boolean): void => {
+        this.chatDisplay.setChatBusy(busy); this.cloudThinking = this.chatDisplay.isBusy();
+      },
+      onError: (error: Error): void => showToastSafely(error.message, 2000),
+      log: (message: string): void => this.appendCloudLog(message)
+    }, voiceMetadata);
   }
 
-  private recentHomeTaskSuggestionEvents(): IndexedEvent[] {
-    if (!this.mainDataManagerService.isReady()) {
-      return [];
-    }
-    let options: QueryOptions = {
-      keywords: [],
-      domains: [],
-      entities: [],
-      date: '',
-      month: '',
-      startDate: '',
-      endDate: '',
-      workflowSceneIds: [],
-      limit: HOME_TASK_SOURCE_EVENT_LIMIT
-    };
-    try {
-      return this.mainDataManagerService.queryIndexedEvents(options).events;
-    } catch (e) {
-      AppLogger.warnCause('HomeSuggestion', 'load recent indexed events failed', e as Error);
-      return [];
-    }
-  }
-
-  private recentHomeComfortChatEvents(): IndexedEvent[] {
-    if (!this.mainDataManagerService.isReady()) {
-      let error = new HomeComfortReadError();
-      showToastSafely(error.message, 2500);
-      throw error;
-    }
-    // 解闷上下文独立于“猜你喜欢”：只读取今天及之前 6 天内的聊天场景索引。
-    let today = new Date();
-    let options: QueryOptions = {
-      keywords: [],
-      domains: [],
-      entities: [],
-      date: '',
-      month: '',
-      startDate: formatLocalDateKey(offsetLocalDate(today, 1 - HOME_COMFORT_CHAT_WINDOW_DAYS)),
-      endDate: formatLocalDateKey(today),
-      includeTodoDeadlineInTimeRange: false,
-      workflowSceneIds: [HOME_COMFORT_CHAT_SCENE_ID],
-      limit: 0
-    };
-    try {
-      return this.mainDataManagerService.queryIndexedEvents(options).events;
-    } catch (e) {
-      AppLogger.warnCause('HomeComfort', 'load recent chat events failed', e as Error);
-      let error = new HomeComfortReadError();
-      showToastSafely(error.message, 2500);
-      throw error;
-    }
+  private invalidateHomeAi(): void {
+    this.mainHomeViewModel.invalidateAi();
   }
 
   private async refreshHomeTaskSuggestions(showFailureToast: boolean): Promise<void> {
     if (!this.ensureAiServiceLogin(showFailureToast)) {
       return;
     }
-    if (this.homeTaskSuggestionsLoading) {
-      return;
-    }
-    this.homeTaskSuggestionsLoading = true;
-    this.homeTaskSuggestionError = '';
+    let generation = this.mainHomeViewModel.currentAiGeneration();
     try {
-      let cloudConfig = this.getConfiguredCloudConfig();
-      if (!this.isConfiguredCloudPlannerReady(cloudConfig)) {
-        throw new Error('请先在“我的”中配置 Planner 服务');
-      }
-      let recentEvents = this.recentHomeTaskSuggestionEvents();
-      let previousSuggestions = this.homeTaskSuggestions.slice();
-      let previousTasks = previousSuggestions.map((item: HomeTaskSuggestion): string => item.task);
-      let prompt = buildHomeTaskSuggestionPrompt(recentEvents, this.homeProfile.domains, previousTasks,
-        currentLocalDateKey(), previousSuggestions);
-      let response = await this.cloudClient.chatPlanner(prompt, cloudConfig);
-      this.homeTaskSuggestionBatch++;
-      let batchId = new Date().getTime().toString() + '-' + this.homeTaskSuggestionBatch.toString();
-      this.homeTaskSuggestions = parseHomeTaskSuggestions(response, batchId, previousTasks,
-        recentEvents, this.homeProfile.domains, previousSuggestions);
-      AppLogger.info('HomeSuggestion', 'generated suggestions from recentEvents=' + recentEvents.length.toString() +
-        ' previousSuggestions=' + previousSuggestions.length.toString());
+      let suggestions = await this.mainHomeViewModel.runCurrentSuggestionRefresh(this.homeData.home.domains,
+        (items: HomeTaskSuggestion[]): void => {
+          this.homeAi = this.mainHomeViewModel.aiSnapshot();
+        }, (state: HomeComfortRefreshState): void => {
+          this.homeAi = this.mainHomeViewModel.aiSnapshot();
+        });
+      if (suggestions === null || !this.mainHomeViewModel.acceptsAiResult(generation)) return;
+      AppLogger.info('HomeSuggestion', 'generated suggestions count=' + suggestions.length.toString());
     } catch (e) {
+      if (!this.mainHomeViewModel.acceptsAiResult(generation)) return;
       let err = e as Error;
-      this.homeTaskSuggestionError = err.message.length > 0 ? err.message : '推荐生成失败，请稍后重试';
       AppLogger.errorCause('HomeSuggestion', 'generate suggestions failed', err);
       if (showFailureToast) {
-        showToastSafely(this.homeTaskSuggestionError, 2000);
+        showToastSafely(this.homeAi.suggestionError, 2000);
       }
-    } finally {
-      this.homeTaskSuggestionsLoading = false;
     }
   }
 
@@ -3542,53 +1473,27 @@ struct Index {
     if (!this.ensureAiServiceLogin(showFailureToast)) {
       return;
     }
-    if (this.homeComfortConcernsLoading) {
-      return;
-    }
-    this.homeComfortConcernsLoading = true;
-    this.homeComfortConcernError = '';
+    let generation = this.mainHomeViewModel.currentAiGeneration();
     try {
-      let today = currentLocalDateKey();
-      let store = new HomeComfortConcernStore(this.filesDir);
-      let cached = store.load(today);
-      if (this.homeComfortConcerns.length === 0 && cached) { this.homeComfortConcerns = cached.concerns; }
-      let recentEvents = this.recentHomeComfortChatEvents();
-      let input = homeComfortInputIdentity(recentEvents, today);
-      if (!showFailureToast && cached && cached.input === input) {
-        this.homeComfortConcerns = cached.concerns;
-        AppLogger.info('HomeComfort', 'reused cached concerns count=' + cached.concerns.length);
-        return;
-      }
-      if (recentEvents.length === 0) {
-        // This is a successful empty read. Actual read failures throw above and
-        // never clear a previous result or its conversation.
-        store.save(today, input, []);
-        this.homeComfortChatStore.clear();
-        this.homeComfortConcerns = [];
-        return;
-      }
-      let cloudConfig = this.getConfiguredCloudConfig();
-      if (!this.isConfiguredCloudPlannerReady(cloudConfig)) {
-        throw new Error('请先在“我的”中配置 Planner 服务');
-      }
-      let prompt = buildHomeComfortConcernPrompt(recentEvents, today);
-      let response = await this.cloudClient.chatPlanner(prompt, cloudConfig);
-      this.homeComfortConcernBatch++;
-      let batchId = new Date().getTime().toString() + '-' + this.homeComfortConcernBatch.toString();
-      let concerns = parseHomeComfortConcerns(response, batchId, recentEvents);
-      store.save(today, input, concerns);
-      this.homeComfortChatStore.clear();
-      this.homeComfortConcerns = concerns;
-      AppLogger.info('HomeComfort', 'generated concerns from recentChatEvents=' + recentEvents.length.toString());
+      let result = await this.mainHomeViewModel.runCurrentComfortRefresh(this.filesDir, showFailureToast,
+        (cached: HomeComfortConcern[]): void => {
+        this.homeAi = this.mainHomeViewModel.aiSnapshot();
+      }, (result: HomeComfortRefreshResult): void => {
+        this.homeAi = this.mainHomeViewModel.aiSnapshot();
+      }, (state: HomeComfortRefreshState): void => {
+        this.homeAi = this.mainHomeViewModel.aiSnapshot();
+      });
+      if (result === null || !this.mainHomeViewModel.acceptsAiResult(generation)) return;
+      AppLogger.info('HomeComfort', 'concerns source=' + result.source + ' recentChatEvents=' + result.eventCount.toString());
     } catch (e) {
+      if (!this.mainHomeViewModel.acceptsAiResult(generation)) return;
       let err = e as Error;
-      this.homeComfortConcernError = err.message.length > 0 ? err.message : '烦恼推测生成失败，请稍后重试';
       AppLogger.errorCause('HomeComfort', 'generate concerns failed', err);
-      if (!(err instanceof HomeComfortReadError)) {
-        showToastSafely(showFailureToast ? this.homeComfortConcernError : '解闷内容读取失败，请稍后重试', 2500);
+      if (err instanceof HomeComfortReadError) {
+        showToastSafely(err.message, 2500);
+      } else {
+        showToastSafely(showFailureToast ? this.homeAi.concernError : '解闷内容读取失败，请稍后重试', 2500);
       }
-    } finally {
-      this.homeComfortConcernsLoading = false;
     }
   }
 
@@ -3597,30 +1502,21 @@ struct Index {
     if (!this.ensureAiServiceLogin()) {
       throw new Error(AI_LOGIN_REQUIRED_MESSAGE);
     }
-    let cloudConfig = this.getConfiguredCloudConfig();
-    if (!this.isConfiguredCloudPlannerReady(cloudConfig)) {
-      throw new Error('请先在“我的”中配置 Planner 服务');
+    let result: HomeComfortChatResult;
+    try {
+      result = await this.mainHomeViewModel.replyToCurrentConcern(concern, history);
+    } catch (error) {
+      if (error instanceof HomeComfortReadError) showToastSafely((error as Error).message, 2500);
+      throw error as Error;
     }
-    let recentEvents = this.recentHomeComfortChatEvents();
-    let messages = buildHomeComfortChatMessages(concern, history, recentEvents, currentLocalDateKey());
-    if (messages.length <= 1) {
-      throw new Error('请先输入想聊的内容');
-    }
-    let response = await this.cloudClient.chatPlannerMessages(messages, cloudConfig);
-    let reply = parseHomeComfortReply(response);
-    AppLogger.info('HomeComfort', 'chat reply generated chars=' + reply.length.toString() +
-      ', contextMessages=' + messages.length.toString());
-    return reply;
+    AppLogger.info('HomeComfort', 'chat reply generated chars=' + result.reply.length.toString() +
+      ', contextMessages=' + result.contextMessageCount.toString());
+    return result.reply;
   }
 
   private setHomeRecommendationCompleted(id: string, completed: boolean): void {
-    if (!this.mainDataManagerService.isReady()) {
-      dataManagerWarn('setHomeRecommendationCompleted skipped: facade is null');
-      return;
-    }
-    if (this.mainDataManagerService.setHomeRecommendationCompleted(id, completed)) {
-      this.homeProfile = this.mainDataManagerService.loadHomeViewModel();
-    }
+    let profile = this.mainHomeViewModel.setRecommendationCompleted(id, completed);
+    if (profile !== null) this.publishHomeProjection();
   }
 
   private clearCloudDebugImage(): void {
@@ -3668,48 +1564,48 @@ struct Index {
   }
 
   @Builder DataManagerProgressOverlay() {
-    if (this.dataManagerRefreshing || this.dataManagerSyncFailed) {
+    if (this.dataSyncState.running || this.dataSyncState.failed) {
       Stack({ alignContent: Alignment.Center }) {
         Column() {
-          Text(this.dataManagerProgressStage)
+          Text(this.dataSyncState.progress.stage)
             .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(AppTheme.text('#151A28'))
             .maxLines(1)
-          Progress({ value: this.dataManagerProgressPercent, total: 100, type: ProgressType.Linear })
+          Progress({ value: this.dataSyncState.progress.percent, total: 100, type: ProgressType.Linear })
             .width('100%')
             .height(8)
-            .color(AppTheme.text(this.dataManagerSyncFailed ? '#D94F4F' : '#4F68FF'))
+            .color(AppTheme.text(this.dataSyncState.failed ? '#D94F4F' : '#4F68FF'))
             .backgroundColor(AppTheme.background('#E7EBF5'))
             .margin({ top: 18 })
           Row() {
-            if (this.startupSourceSyncRunning) {
+            if (this.dataSyncState.startupRunning) {
               LoadingProgress().width(18).height(18).color(AppTheme.text('#4F68FF')).margin({ right: 8 })
             }
-            Text(this.dataManagerSyncFailed ? '等待重试' : this.startupSourceSyncRunning ? '阶段进度 ' + Math.round(this.dataManagerProgressPercent) + '%' :
-              (this.dataManagerProgressTotal > 0 ?
-                `${this.dataManagerProgressCurrent}/${this.dataManagerProgressTotal}` : '正在处理…'))
+            Text(this.dataSyncState.failed ? '等待重试' : this.dataSyncState.startupRunning ? '阶段进度 ' + Math.round(this.dataSyncState.progress.percent) + '%' :
+              (this.dataSyncState.progress.total > 0 ?
+                `${this.dataSyncState.progress.current}/${this.dataSyncState.progress.total}` : '正在处理…'))
               .fontSize(13)
               .fontWeight(FontWeight.Bold)
               .fontColor(AppTheme.text('#4F68FF'))
           }
           .width('100%')
           .margin({ top: 10 })
-          if (this.startupSourceSyncRunning) {
-            Text('已处理 ' + this.startupSourceCompleted + '/' + this.startupSourceTotal + ' 项 · 已用时 ' + this.memoryElapsedSeconds + ' 秒')
+          if (this.dataSyncState.startupRunning) {
+            Text('已处理 ' + this.dataSyncState.startupCompleted + '/' + this.dataSyncState.startupTotal + ' 项 · 已用时 ' + this.memoryElapsedSeconds + ' 秒')
               .fontSize(12).fontColor(AppTheme.text('#657086')).width('100%').margin({ top: 8 })
-            if (this.dataManagerProgressTotal > 0) {
-              Text('当前步骤 ' + this.dataManagerProgressCurrent + '/' + this.dataManagerProgressTotal)
+            if (this.dataSyncState.progress.total > 0) {
+              Text('当前步骤 ' + this.dataSyncState.progress.current + '/' + this.dataSyncState.progress.total)
                 .fontSize(12).fontColor(AppTheme.text('#657086')).width('100%').margin({ top: 6 })
             }
           } else {
             Text('已用时 ' + this.memoryElapsedSeconds + ' 秒').fontSize(12)
               .fontColor(AppTheme.text('#657086')).width('100%').margin({ top: 8 })
           }
-          if (this.dataManagerProgressMessage.length > 0) {
-            Text(this.dataManagerProgressMessage)
+          if (this.dataSyncState.progress.message.length > 0) {
+            Text(this.dataSyncState.progress.message)
               .fontSize(14)
-              .fontColor(AppTheme.text(this.dataManagerSyncFailed ? '#B63E3E' : '#657086'))
+              .fontColor(AppTheme.text(this.dataSyncState.failed ? '#B63E3E' : '#657086'))
               .maxLines(8)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
@@ -3719,7 +1615,7 @@ struct Index {
             ModelStreamActivityPanel({ activities: this.memoryModelActivities, debugEnabled: this.debugEnabled })
               .margin({ top: 12 })
           }
-          if (this.startupSourceSyncRunning && this.memoryOperationKind === 'startup') {
+          if (this.dataSyncState.startupRunning && this.dataSyncState.kind === 'startup') {
             Button(this.startupSourceSyncEnabled ? '关闭每日自动更新' : '已关闭，当前项完成后停止')
               .fontSize(14).width('100%').height(42).margin({ top: 18 })
               .backgroundColor(AppTheme.background('#E7EBF5')).fontColor(AppTheme.text('#414D65'))
@@ -3727,7 +1623,7 @@ struct Index {
             Text('可在“我的 → 数据采集”中调整；关闭不影响手动同步。')
               .fontSize(12).fontColor(AppTheme.text('#657086')).width('100%').margin({ top: 8 })
           }
-          if (this.dataManagerSyncFailed && !this.dataManagerRefreshing) {
+          if (this.dataSyncState.failed && !this.dataSyncState.running) {
             Text('已保存的处理结果会保留，可重新同步继续整理。')
               .fontSize(12)
               .fontColor(AppTheme.text('#657086'))
@@ -3739,7 +1635,7 @@ struct Index {
                 .backgroundColor(AppTheme.background('#E7EBF5'))
                 .fontColor(AppTheme.text('#414D65'))
                 .onClick(() => {
-                  this.dataManagerSyncFailed = false;
+                  this.dataSyncState = this.mainDataSyncViewModel.setFailed(false);
                 })
               Button('重新同步')
                 .layoutWeight(1)
@@ -3747,7 +1643,7 @@ struct Index {
                 .backgroundColor(AppTheme.filledBackground('#4F68FF'))
                 .fontColor(AppTheme.text(Color.White))
                 .onClick(() => {
-                  this.dataManagerSyncFailed = false;
+                  this.dataSyncState = this.mainDataSyncViewModel.setFailed(false);
                   this.retryMemoryOperation().catch((e: Error) => {
                     dataManagerError('retry refreshDataManager failed: ' + e.message);
                   });
@@ -3772,7 +1668,7 @@ struct Index {
   }
 
   @Builder SyncReminderOverlay() {
-    if (this.syncReminderVisible) {
+    if (this.syncReminderState.visible) {
       Stack({ alignContent: Alignment.Center }) {
         Column() {
           Text('有新记录待同步')
@@ -3813,7 +1709,7 @@ struct Index {
             Blank().layoutWeight(1)
             Row({ space: 7 }) {
               Stack({ alignContent: Alignment.Center }) {
-                if (this.syncReminderDontRemindAgain) {
+                if (this.syncReminderState.dontRemindAgain) {
                   Row()
                     .width(9)
                     .height(9)
@@ -3824,7 +1720,7 @@ struct Index {
               .width(19)
               .height(19)
               .borderRadius(10)
-              .border({ width: 2, color: AppTheme.border(this.syncReminderDontRemindAgain ? '#4F68FF' : '#A7AEBC') })
+              .border({ width: 2, color: AppTheme.border(this.syncReminderState.dontRemindAgain ? '#4F68FF' : '#A7AEBC') })
               Text('不再提醒')
                 .fontSize(12)
                 .fontColor(AppTheme.text('#687083'))
@@ -3861,19 +1757,19 @@ struct Index {
         },
         navigationBottomInset: this.mainTabBottomInset(),
         comfortChatStore: this.homeComfortChatStore,
-        profile: this.homeProfile,
-        taskSuggestions: this.homeTaskSuggestions,
-        taskSuggestionsLoading: this.homeTaskSuggestionsLoading,
-        taskSuggestionError: this.homeTaskSuggestionError,
+        profile: this.homeData.home,
+        taskSuggestions: this.homeAi.suggestions,
+        taskSuggestionsLoading: this.homeAi.suggestionsLoading,
+        taskSuggestionError: this.homeAi.suggestionError,
         onRefreshTaskSuggestions: async (): Promise<void> => {
           await this.refreshHomeTaskSuggestions(true);
         },
         onOpenTasks: (): void => {
-          this.currentTab = MainTabIndex.Summary;
+          this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Summary).tab;
         },
-        comfortConcerns: this.homeComfortConcerns,
-        comfortConcernsLoading: this.homeComfortConcernsLoading,
-        comfortConcernError: this.homeComfortConcernError,
+        comfortConcerns: this.homeAi.concerns,
+        comfortConcernsLoading: this.homeAi.concernsLoading,
+        comfortConcernError: this.homeAi.concernError,
         onRefreshComfortConcerns: async (): Promise<void> => {
           await this.refreshHomeComfortConcerns(true);
         },
@@ -3884,7 +1780,7 @@ struct Index {
         onSetRecommendationCompleted: (id: string, completed: boolean) => {
           this.setHomeRecommendationCompleted(id, completed);
         },
-        avatarVersions: this.avatarVersions,
+        avatarVersions: this.homeData.avatarVersions,
         onGenerateAvatar: async (mode: AvatarGenerationMode, sourceImage: string) => {
           await this.generateHomeAvatar(mode, sourceImage);
         },
@@ -3901,11 +1797,11 @@ struct Index {
     TabContent() {
       CollectionPage({
         collectionModule: $collectionModule,
-        viewModels: this.collectionViews,
-        refreshing: this.dataManagerRefreshing,
-        calendarSourceSyncReady: this.calendarSourceSyncReady,
-        mailSourceSyncReady: this.mailSourceSyncReady,
-        sourceSyncPending: this.sourceSyncPending,
+        viewModels: this.homeData.collections,
+        refreshing: this.dataSyncState.running,
+        calendarSourceSyncReady: this.dataSyncState.calendarReady,
+        mailSourceSyncReady: this.dataSyncState.mailReady,
+        sourceSyncPending: this.dataSyncState.sourcePending,
         onQuickSyncCalendar: (): void => { this.syncCollectionSource('calendar'); },
         onQuickSyncMail: (): void => { this.syncCollectionSource('mail'); },
         onRefresh: () => { this.refreshDataManager(); },
@@ -3925,21 +1821,22 @@ struct Index {
     TabContent() {
       ChatPage({
         navigationBottomInset: this.mainTabBottomInset(),
-        chatMode: this.chatMode,
-        cloudUserInput: $cloudUserInput,
+        chatMode: this.chatSessionState.mode,
+        cloudUserInput: this.cloudUserInput,
+        onInputChange: (value: string): void => { this.cloudUserInput = value; },
         chatDeepThinkingEnabled: $chatDeepThinkingEnabled,
         cloudOutput: this.cloudOutput,
         cloudDebugImagePath: this.cloudDebugImagePath,
         cloudThinking: this.cloudThinking,
-        sessions: this.chatSessions,
-        activeSessionId: this.activeChatSessionId,
+        sessions: this.chatSessionState.sessions,
+        activeSessionId: this.chatSessionState.activeSessionId,
         messages: this.chatMessagesForDisplay(),
         pendingImageAttachmentUris: this.activePendingChatImageUris(),
         sessionDrawerOpen: this.chatSessionDrawerOpen,
         restoringLocalSession: this.restoringLocalSession,
-        voiceStatus: this.voiceStatus,
-        voicePartialTranscript: this.voicePartialTranscript,
-        voiceActiveMessageId: this.voiceActiveMessageId,
+        voiceStatus: this.voiceSnapshot.status,
+        voicePartialTranscript: this.voiceSnapshot.transcript,
+        voiceActiveMessageId: this.voiceSnapshot.activeMessageId,
         onSwitchMode: async (mode: string) => { await this.switchChatMode(mode); },
         onOpenSessionDrawer: () => { this.chatSessionDrawerOpen = true; },
         onCloseSessionDrawer: () => { this.chatSessionDrawerOpen = false; },
@@ -3973,37 +1870,36 @@ struct Index {
     TabContent() {
       AgentsPage({
         overviews: this.agentOverviews,
+        isActive: this.pageLifecycleState.visible && this.currentTab === MainTabIndex.Agents,
         initialAgentId: this.agentRouteTargetId,
         navigationBottomInset: this.mainTabBottomInset(),
         loadDetail: (agentId: string): AgentDetail => {
-          return this.agentWorkspace === null ? { id: agentId, displayName: '', description: '', memoryEntries: [], audits: [] } :
-            this.agentWorkspace.detail(agentId);
+          return this.mainAgentViewModel.detail(agentId);
         },
-        loadChatHistory: (agentId: string): AgentChatTurn[] => {
-          return this.agentWorkspace === null ? [] : this.agentWorkspace.history(agentId);
+        loadChatHistory: async (agentId: string): Promise<AgentChatTurn[]> => {
+          return await this.mainAgentViewModel.history(agentId);
         },
-        clearChat: (agentId: string): void => { if (this.agentWorkspace !== null) this.agentWorkspace.clear(agentId); },
+        clearChat: async (agentId: string): Promise<void> => { await this.mainAgentViewModel.clear(agentId); },
         pickImages: (maxCount: number): Promise<string[]> => {
-          return this.agentWorkspace === null ? Promise.resolve([]) : this.agentWorkspace.pickImages(maxCount);
+          return this.mainAgentViewModel.pickImages(maxCount);
         },
         sendChat: (agentId: string, text: string, imageUris: string[]): Promise<string> => {
-          return this.agentWorkspace === null ? Promise.reject(new Error('Agent workspace is not initialized.')) :
-            this.agentWorkspace.send(agentId, text, imageUris);
+          return this.mainAgentViewModel.send(agentId, text, imageUris);
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
     .tabBar(this.tabBarStyle(MainTabIndex.Agents))
     TabContent() {
       SettingsCenterPage({
-        calendarSourceSyncReady: this.calendarSourceSyncReady,
-        mailSourceSyncReady: this.mailSourceSyncReady,
-        sourceSyncPending: this.sourceSyncPending,
+        calendarSourceSyncReady: this.dataSyncState.calendarReady,
+        mailSourceSyncReady: this.dataSyncState.mailReady,
+        sourceSyncPending: this.dataSyncState.sourcePending,
         onQuickSyncCalendar: (): void => { this.syncCollectionSource('calendar'); },
         onQuickSyncMail: (): void => { this.syncCollectionSource('mail'); },
         onBackRequest: (): boolean => { return this.navigateSettingsBack(); },
         onMailChanged: (): void => { this.reloadDataManagerViewModels(); },
         onSyncMail: async (): Promise<void> => { await this.syncMailReminders(); },
-        calendarMemoryRefreshing: this.dataManagerRefreshing,
+        calendarMemoryRefreshing: this.dataSyncState.running,
         onReadCalendarMemory: async (): Promise<void> => { await this.syncCalendarMemory(true); },
         onSyncCalendarMemory: async (): Promise<void> => {
           this.reloadDataManagerViewModels();
@@ -4011,8 +1907,10 @@ struct Index {
         },
         autoConfirm: $autoConfirm,
         cloudAutoConfirm: $cloudAutoConfirm,
-        selectedSectionId: $settingsSectionId,
-        scrollTarget: this.settingsScrollTarget,
+        selectedSectionId: this.settingsSelection.section,
+        scrollTarget: this.settingsSelection.scrollTarget,
+        onSelectSection: (section: number): void => { this.settingsSelection = this.settingsNavigation.selectSection(section); },
+        onScrollTargetChange: (target: number): void => { this.settingsSelection = this.settingsNavigation.setScrollTarget(target); },
         cloudOutput: $cloudOutput,
         onTestCloudPlanner: async () => { await this.testCloudPlanner(); }
       })

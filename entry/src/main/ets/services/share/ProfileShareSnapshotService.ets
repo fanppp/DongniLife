@@ -1,10 +1,13 @@
-import { ChatMessage, ChatSessionSummary } from '../../pages/chat/ChatSessionTypes';
+import { ChatMessage, ChatSessionSummary } from '../../domain/chat/ChatSessionTypes';
 import { HomeDomainViewModel, HomeProfileViewModel } from '../../datamanager/DataManagerTypes';
 import { ProfileShareEnvelope, PROFILE_KNOCK_SHARE_UTD } from '../../utils/ProfileKnockShareService';
 import { createAiGeneratedContentMetadata, ensureAiGeneratedTextNotice } from '../../utils/AiGeneratedContent';
 import { getAppBundleName } from '../../utils/AppIdentity';
 import { ProfileShareContextService } from './ProfileShareContextService';
 import { ProfileShareTextService } from './ProfileShareTextService';
+import { WallClockPort } from '../../ports/platform/WallClockPort';
+import { ProfileShareSnapshotInput, ProfileShareSnapshotPort } from '../../ports/share/ProfileShareSnapshotPort';
+export { ProfileShareSnapshotInput } from '../../ports/share/ProfileShareSnapshotPort';
 
 export interface ProfileShareDomainSnapshot { domain: string; title: string; desc: string; fullDesc: string; claims: string[]; eventCount: number; }
 export interface ProfileShareRecommendationSnapshot { domain: string; tag: string; title: string; desc: string; meta: string; completed: boolean; }
@@ -19,16 +22,17 @@ export interface ProfileShareSnapshot {
   recentChatMessages: string[];
 }
 
-export interface ProfileShareSnapshotInput {
-  homeProfile: HomeProfileViewModel;
-  sessions: ChatSessionSummary[];
-  activeSessionId: string;
-  activeMessages: ChatMessage[];
-}
+export class ProfileShareSnapshotService extends ProfileShareSnapshotPort {
+  private readonly text: ProfileShareTextService;
+  private readonly context: ProfileShareContextService;
+  private readonly clock: WallClockPort;
 
-export class ProfileShareSnapshotService {
-  private readonly text: ProfileShareTextService = new ProfileShareTextService();
-  private readonly context: ProfileShareContextService = new ProfileShareContextService();
+  constructor(text: ProfileShareTextService, context: ProfileShareContextService, clock: WallClockPort) {
+    super();
+    this.text = text;
+    this.context = context;
+    this.clock = clock;
+  }
 
   limitText(value: string, maxLength: number): string { return this.text.limit(value, maxLength); }
 
@@ -52,10 +56,10 @@ export class ProfileShareSnapshotService {
     };
   }
 
-  buildText(snapshot: ProfileShareSnapshot): string {
+  buildText(snapshot: ProfileShareSnapshot, generatedAt: Date = new Date(this.clock.nowMs())): string {
     let lines: string[] = [];
     lines.push('应用：MobiInfer LLM Chat');
-    lines.push('生成时间：' + new Date().toLocaleString());
+    lines.push('生成时间：' + generatedAt.toLocaleString());
     lines.push('画像更新时间：' + (snapshot.updatedLabel.length > 0 ? snapshot.updatedLabel : '未知'));
     lines.push('画像完整度：' + String(snapshot.completeness) + '%');
     lines.push('累计事件数：' + String(snapshot.totalEvents));
@@ -84,12 +88,13 @@ export class ProfileShareSnapshotService {
 
   buildEnvelope(input: ProfileShareSnapshotInput): ProfileShareEnvelope {
     let snapshot = this.buildSnapshot(input);
-    let generatedAt = new Date().toISOString();
-    let contentId = 'profile-' + String(new Date(generatedAt).getTime());
+    let generatedDate = new Date(this.clock.nowMs());
+    let generatedAt = generatedDate.toISOString();
+    let contentId = 'profile-' + String(generatedDate.getTime());
     return {
       schemaVersion: 1, typeId: PROFILE_KNOCK_SHARE_UTD, appId: getAppBundleName(),
       appName: 'MobiInfer LLM Chat', generatedAt,
-      profileText: ensureAiGeneratedTextNotice(this.buildText(snapshot)), profile: snapshot,
+      profileText: ensureAiGeneratedTextNotice(this.buildText(snapshot, generatedDate)), profile: snapshot,
       aiGenerated: true, aiContentMetadata: createAiGeneratedContentMetadata(contentId, generatedAt)
     };
   }

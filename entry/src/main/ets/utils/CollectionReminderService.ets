@@ -7,6 +7,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { AppLogger } from './AppLogger';
 import { getAppBundleName } from './AppIdentity';
 import { WorkflowStorage } from './WorkflowStorage';
+import { COLLECTION_REMINDER_REQUEST_KEY } from '../ports/data/CollectionReminderPort';
 import {
   COLLECTION_REMINDER_DETAIL_DAYS,
   CollectionReminderIntent,
@@ -20,8 +21,8 @@ import {
   collectionReminderStamp,
   normalizeCollectionReminderState
 } from './CollectionReminderPolicy';
+export { COLLECTION_REMINDER_REQUEST_KEY } from '../ports/data/CollectionReminderPort';
 
-export const COLLECTION_REMINDER_REQUEST_KEY: string = 'collectionReminderRequest';
 export const COLLECTION_REMINDER_READY_KEY: string = 'collectionReminderWindowReady';
 export const COLLECTION_REMINDER_VERSION_KEY: string = 'collectionReminderVersion';
 const REMINDER_GROUP: string = 'clawmate.daily.collection';

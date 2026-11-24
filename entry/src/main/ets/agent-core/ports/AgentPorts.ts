@@ -2,6 +2,8 @@ export interface ModelPort {
   complete(request: ModelRequest): Promise<ModelResponse>;
   stream(request: ModelRequest, listener: ModelStreamListener): Promise<ModelResponse>;
   cancel(): void;
+  beginRun?(operationId: string): void;
+  drain?(): Promise<void>;
 }
 
 export interface ModelRequest {
@@ -16,6 +18,9 @@ export interface ModelMessage {
   role: string;
   content: string;
   imageDataUrls?: string[];
+  imagePaths?: string[];
+  toolCallId?: string;
+  toolCalls?: ModelToolCall[];
 }
 
 export interface ModelToolDefinition {
@@ -48,6 +53,7 @@ export interface ClockPort {
 export interface FileStorePort {
   read(path: string): Promise<string | null>;
   write(path: string, content: string): Promise<void>;
+  writeAtomic?(path: string, content: string): Promise<void>;
   exists(path: string): Promise<boolean>;
   delete(path: string): Promise<void>;
 }

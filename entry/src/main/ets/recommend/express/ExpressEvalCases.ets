@@ -1,6 +1,6 @@
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 import { RecSignals } from '../RecSignals';
-import { RecService } from '../RecService';
+import { RecServiceFactory } from '../RecService';
 import { ExpressScenario, EXPRESS_SCENARIO_ID } from './ExpressScenario';
 import { recToSafeContext, recSafeContextLeaks } from '../RecSafe';
 import { MealScenario } from '../meal/MealScenario';
@@ -40,11 +40,11 @@ function makeSignal(id: string, place: string, order: string): RecSignal {
 }
 
 export async function expressIntegrationChecks(storage: DataManagerStorage,
-  filesDir: string): Promise<RecEvalFailure[]> {
+  filesDir: string, createService: RecServiceFactory): Promise<RecEvalFailure[]> {
   let f: RecEvalFailure[] = [];
   f = f.concat(await checkSignalStoreLifecycle(storage, filesDir));
-  f = f.concat(await checkExpressEndToEnd(storage, filesDir));
-  f = f.concat(await checkExpressCompletedConsumes(storage, filesDir));
+  f = f.concat(await checkExpressEndToEnd(storage, filesDir, createService));
+  f = f.concat(await checkExpressCompletedConsumes(storage, filesDir, createService));
   return f;
 }
 
@@ -83,14 +83,14 @@ async function checkSignalStoreLifecycle(storage: DataManagerStorage, filesDir: 
 }
 
 // 端到端：信号 → onTrigger → 池内出现取件推荐（含 place/order 原文，端侧展示）
-async function checkExpressEndToEnd(storage: DataManagerStorage, filesDir: string): Promise<RecEvalFailure[]> {
+async function checkExpressEndToEnd(storage: DataManagerStorage, filesDir: string, createService: RecServiceFactory): Promise<RecEvalFailure[]> {
   let f: RecEvalFailure[] = [];
   let dir = filesDir + '/rec-eval-express-e2e';
   let now = new Date(2026, 10, 18, 18, 30, 0, 0);
   let signals = new RecSignals(dir, storage);
   signals.add(makeSignal('pkg1', '坂田菜鸟驿站', '5-3-2048'));
 
-  let service = new RecService(storage, dir,
+  let service = createService(storage, dir,
     (sid: string): RecScenarioDeps => expressDeps(signals.load(now.getTime()), now),
     (): number => now.getTime());
   service.register(new ExpressScenario(storage, (): string => dir));
@@ -145,14 +145,14 @@ async function checkExpressEndToEnd(storage: DataManagerStorage, filesDir: strin
 }
 
 // completed 反馈 → 消费信号（一次性语义）→ 再触发不出推荐
-async function checkExpressCompletedConsumes(storage: DataManagerStorage, filesDir: string): Promise<RecEvalFailure[]> {
+async function checkExpressCompletedConsumes(storage: DataManagerStorage, filesDir: string, createService: RecServiceFactory): Promise<RecEvalFailure[]> {
   let f: RecEvalFailure[] = [];
   let dir = filesDir + '/rec-eval-express-done';
   let now = new Date(2026, 10, 18, 12, 30, 0, 0);
   let signals = new RecSignals(dir, storage);
   signals.add(makeSignal('pkg2', '丰巢柜C', '9527'));
 
-  let service = new RecService(storage, dir,
+  let service = createService(storage, dir,
     (sid: string): RecScenarioDeps => expressDeps(signals.load(now.getTime()), now),
     (): number => now.getTime());
   let scenario = new ExpressScenario(storage, (): string => dir);

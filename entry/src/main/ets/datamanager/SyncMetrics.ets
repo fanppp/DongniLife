@@ -1,6 +1,7 @@
 import { dataManagerInfo } from './DataManagerLog';
+import { SyncMetricsPort } from '../ports/data/SyncMetricsPort';
 
-export class SyncMetrics {
+export class SyncMetrics extends SyncMetricsPort {
   private started: number = Date.now();
   private stageStarted: number = this.started;
   private stage: string = '';

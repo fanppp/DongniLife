@@ -14,6 +14,10 @@ export class MigrationChain {
 
   constructor(migrations: SchemaMigration[]) {
     for (let i = 0; i < migrations.length; i++) {
+      if (!Number.isSafeInteger(migrations[i].fromVersion) || migrations[i].fromVersion < 1 ||
+        !Number.isSafeInteger(migrations[i].toVersion) || migrations[i].toVersion < 1) {
+        throw new Error('Schema versions must be positive integers.');
+      }
       if (migrations[i].fromVersion >= migrations[i].toVersion) {
         throw new Error('Schema migration must increase version.');
       }
@@ -28,6 +32,10 @@ export class MigrationChain {
   }
 
   migrate(document: VersionedDocument, targetVersion: number): VersionedDocument {
+    if (!Number.isSafeInteger(document.schemaVersion) || document.schemaVersion < 1 ||
+      !Number.isSafeInteger(targetVersion) || targetVersion < 1) {
+      throw new Error('Schema versions must be positive integers.');
+    }
     let current = document;
     let steps = 0;
     while (current.schemaVersion < targetVersion) {
@@ -39,6 +47,7 @@ export class MigrationChain {
       if (migration === null) {
         throw new Error('No schema migration from version ' + current.schemaVersion.toString());
       }
+      if (migration.toVersion > targetVersion) throw new Error('Schema migration exceeds target version.');
       current = migration.migrate(current);
       if (current.schemaVersion !== migration.toVersion) {
         throw new Error('Migration did not produce version ' + migration.toVersion.toString());

@@ -1,5 +1,5 @@
 import { AgentPluginContext, PluginHost } from './AgentPlugin';
-import { CancellationToken } from './CancellationToken';
+import { CancellationToken, RunCancellationToken } from './CancellationToken';
 import {
   AgentRuntimeSpec,
   AgentRunResult,
@@ -11,7 +11,7 @@ import {
   runtimeToolDefinitions
 } from './AgentRuntimeTypes';
 import { ModelPort, ModelResponse } from '../ports/AgentPorts';
-import { CheckpointStore, NoopCheckpointStore } from '../orchestration/CheckpointStore';
+import { AgentCheckpoint, CheckpointStore, DEFAULT_CHECKPOINT_TTL_MS } from '../orchestration/CheckpointStore';
 import { RetryPolicy, withRetry } from '../orchestration/RetryPolicy';
 import { RunRecorder } from '../observability/RunRecorder';
 import { ModelRequest } from '../ports/AgentPorts';
@@ -28,35 +28,57 @@ export interface AgentLoopDeps {
   circuitBreaker?: CircuitBreaker;
   modelTimeoutMs?: number;
   pauseRequested?: () => boolean;
+  checkpointNow?: () => number;
+  checkpointTtlMs?: number;
 }
 
 export class AgentPausedError extends Error {
-  constructor() {
+  readonly checkpointId: string;
+  constructor(checkpointId: string) {
     super('Agent run paused at checkpoint.');
     this.name = 'AgentPausedError';
+    this.checkpointId = checkpointId;
   }
 }
 
 export class AgentLoop {
   private deps: AgentLoopDeps;
+  private pendingModelWork: Promise<void>[] = [];
 
   constructor(deps: AgentLoopDeps) {
     this.deps = deps;
   }
 
+  async drainModelWork(): Promise<void> {
+    while (this.pendingModelWork.length > 0) await Promise.all(this.pendingModelWork.slice());
+  }
+
+  private trackModelWork<T>(work: Promise<T>): Promise<T> {
+    let settled = work.then((): void => {}, (_error: Error): void => {});
+    this.pendingModelWork.push(settled);
+    settled.then((): void => {
+      this.pendingModelWork = this.pendingModelWork.filter((item: Promise<void>): boolean => item !== settled);
+    });
+    return work;
+  }
+
   async run(messages: RuntimeMessage[], spec: AgentRuntimeSpec,
     pluginContext: AgentPluginContext, token: CancellationToken,
-    toolContext: RuntimeToolContext): Promise<AgentRunResult> {
+    toolContext: RuntimeToolContext, checkpoint?: AgentCheckpoint): Promise<AgentRunResult> {
     let context = messages.slice();
     let finalContent = '';
-    let toolCallCount = 0;
+    let toolCallCount = checkpoint === undefined ? 0 : checkpoint.toolCallCount;
     let finishReason = 'stop';
     let iterations = 0;
-    for (iterations = 1; iterations <= spec.maxIterations; iterations++) {
+    let firstIteration = checkpoint === undefined ? 1 : checkpoint.iteration + 1;
+    for (iterations = firstIteration; iterations <= spec.maxIterations; iterations++) {
       token.throwIfCancelled();
       if (this.deps.pauseRequested !== undefined && this.deps.pauseRequested()) {
-        this.deps.emit({ kind: 'run_paused', scope: pluginContext.scope, iteration: iterations - 1 });
-        throw new AgentPausedError();
+        let checkpointId = await this.saveCheckpoint(context, pluginContext.scope, iterations - 1, toolCallCount, finishReason);
+        token.throwIfCancelled();
+        if (checkpointId === null) throw new Error('Cannot pause without a saved checkpoint.');
+        this.deps.emit({ kind: 'run_paused', scope: pluginContext.scope, iteration: iterations - 1, checkpointId: checkpointId });
+        throw new AgentPausedError(checkpointId);
       }
       this.deps.emit({ kind: 'turn_start', scope: pluginContext.scope, iteration: iterations });
       let response = await this.request(context, spec, token, pluginContext.scope, iterations);
@@ -75,6 +97,7 @@ export class AgentLoop {
           toolName: rawCall.name,
           argumentsText: rawCall.argumentsText
         }, pluginContext);
+        token.throwIfCancelled();
         toolCallCount += 1;
         this.deps.emit({ kind: 'tool_start', scope: pluginContext.scope, iteration: iterations,
           toolCallId: call.toolCallId, toolName: call.toolName, argumentsText: call.argumentsText });
@@ -85,24 +108,29 @@ export class AgentLoop {
         } else {
           result = await tool.execute(call.toolCallId, call.argumentsText, token, toolContext);
         }
+        token.throwIfCancelled();
         let output: RuntimeToolResult = await this.deps.pluginHost.afterToolCall(call, result, pluginContext);
+        token.throwIfCancelled();
         context.push({ role: 'tool', content: output.content, toolCallId: call.toolCallId });
         this.deps.emit({ kind: 'tool_end', scope: pluginContext.scope, iteration: iterations,
           toolCallId: call.toolCallId, toolName: call.toolName, argumentsText: call.argumentsText,
           content: output.content, success: output.success, terminal: output.terminal, durationMs: 0 });
         if (output.terminal) {
           shouldTerminate = true;
+          break;
         }
       }
       this.deps.emit({ kind: 'turn_end', scope: pluginContext.scope, iteration: iterations });
-      await this.saveCheckpoint(context, pluginContext.scope, iterations, toolCallCount, finishReason);
-      if (this.deps.pauseRequested !== undefined && this.deps.pauseRequested()) {
-        this.deps.emit({ kind: 'run_paused', scope: pluginContext.scope, iteration: iterations });
-        throw new AgentPausedError();
-      }
       if (shouldTerminate) {
         finishReason = 'tool_terminal';
         break;
+      }
+      let checkpointId = await this.saveCheckpoint(context, pluginContext.scope, iterations, toolCallCount, finishReason);
+      token.throwIfCancelled();
+      if (this.deps.pauseRequested !== undefined && this.deps.pauseRequested()) {
+        if (checkpointId === null) throw new Error('Cannot pause without a saved checkpoint.');
+        this.deps.emit({ kind: 'run_paused', scope: pluginContext.scope, iteration: iterations, checkpointId: checkpointId });
+        throw new AgentPausedError(checkpointId);
       }
     }
     if (iterations > spec.maxIterations) {
@@ -113,12 +141,18 @@ export class AgentLoop {
   }
 
   private async saveCheckpoint(messages: RuntimeMessage[], scope: AgentPluginContext['scope'],
-    iteration: number, toolCallCount: number, finishReason: string): Promise<void> {
-    let store = this.deps.checkpointStore === undefined ? new NoopCheckpointStore() : this.deps.checkpointStore;
+    iteration: number, toolCallCount: number, finishReason: string): Promise<string | null> {
+    let store = this.deps.checkpointStore;
+    if (store === undefined) return null;
+    let checkpointId = scope.runId + '-iteration-' + iteration.toString();
     try {
+      let now = this.deps.checkpointNow === undefined ? new Date().getTime() : this.deps.checkpointNow();
+      let ttl = this.deps.checkpointTtlMs === undefined ? DEFAULT_CHECKPOINT_TTL_MS : this.deps.checkpointTtlMs;
+      if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(ttl) || ttl < 1 ||
+        !Number.isSafeInteger(now + ttl)) throw new Error('invalid checkpoint lifetime');
       await store.save({
         schemaVersion: 1,
-        checkpointId: scope.runId + '-iteration-' + iteration.toString(),
+        checkpointId: checkpointId,
         agentId: scope.agentId,
         scopeNamespace: scope.sessionNamespace,
         runId: scope.runId,
@@ -126,11 +160,14 @@ export class AgentLoop {
         messages: messages.slice(),
         toolCallCount: toolCallCount,
         finishReason: finishReason,
-        createdAt: new Date().getTime()
+        createdAt: now,
+        expiresAt: now + ttl
       }, scope);
+      return checkpointId;
     } catch (error) {
       this.deps.emit({ kind: 'checkpoint_error', scope: scope, iteration: iteration,
         error: (error as Error).message });
+      return null;
     }
   }
 
@@ -145,13 +182,21 @@ export class AgentLoop {
       temperature: spec.temperature
     };
     if (!spec.stream) {
+      let retryCancellation = new RunCancellationToken();
+      let unsubscribe = token.onCancel((): void => retryCancellation.cancel());
+      let invoke = (): Promise<ModelResponse> => this.trackModelWork(this.deps.model.complete(request));
       let operation = (): Promise<ModelResponse> => this.deps.retryPolicy === undefined ?
-        this.deps.model.complete(request) : withRetry(() => this.deps.model.complete(request), this.deps.retryPolicy);
+        invoke() : withRetry(invoke, this.deps.retryPolicy,
+          retryCancellation);
       let timedOperation = (): Promise<ModelResponse> => this.deps.modelTimeoutMs === undefined ? operation() :
         withTimeout(operation, this.deps.modelTimeoutMs, 'Model completion timed out.',
-          (): void => this.deps.model.cancel());
-      let response = await (this.deps.circuitBreaker === undefined ? timedOperation() :
-        this.deps.circuitBreaker.execute(timedOperation));
+          (): void => { retryCancellation.cancel(); this.deps.model.cancel(); });
+      let response: ModelResponse;
+      try {
+        response = await (this.deps.circuitBreaker === undefined ? timedOperation() :
+          this.deps.circuitBreaker.execute(timedOperation));
+        token.throwIfCancelled();
+      } finally { unsubscribe(); }
       if (this.deps.recorder !== undefined) {
         await this.deps.recorder.record({ sequence: iteration, request: request as ModelRequest,
           response: response }, scope);
@@ -159,20 +204,23 @@ export class AgentLoop {
       return response;
     }
     let streamed = '';
-    let streamOperation = (): Promise<ModelResponse> => this.deps.model.stream(request, {
+    let streamExpired = false;
+    let streamOperation = (): Promise<ModelResponse> => this.trackModelWork(this.deps.model.stream(request, {
       onContentDelta: (delta: string): void => {
+        if (token.isCancelled || streamExpired) return;
         streamed += delta;
         this.deps.emit({ kind: 'message_update', scope: scope, iteration: iteration, content: delta });
       }
-    });
+    }));
     // Streaming retries can duplicate deltas and corrupt UI/recording state. Retry only complete calls
     // until the provider exposes an attempt-scoped resumable stream contract.
     let streamedOperation = (): Promise<ModelResponse> => streamOperation();
     let timedStream = (): Promise<ModelResponse> => this.deps.modelTimeoutMs === undefined ? streamedOperation() :
       withTimeout(streamedOperation, this.deps.modelTimeoutMs, 'Model stream timed out.',
-        (): void => this.deps.model.cancel());
+        (): void => { streamExpired = true; this.deps.model.cancel(); });
     let response = await (this.deps.circuitBreaker === undefined ? timedStream() :
       this.deps.circuitBreaker.execute(timedStream));
+    token.throwIfCancelled();
     if (streamed.length > 0) {
       response.content = streamed;
     }

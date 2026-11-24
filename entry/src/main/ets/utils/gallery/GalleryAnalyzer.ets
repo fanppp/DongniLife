@@ -83,6 +83,8 @@ export class GalleryAnalyzer {
     this.cloudClient = cloudClient;
   }
 
+  cancelLocationRequests(): void { this.reverseGeocoder.cancel(); }
+
   async analyzeUris(uris: string[], config: GalleryAnalyzerConfig, onProgress: GalleryProgressHandler,
     onResult?: (result: GalleryAnalysisResult) => void, options?: GalleryAnalyzeOptions): Promise<GalleryAnalysisResult[]> {
     let inputs: GalleryPhotoInput[] = [];
@@ -114,7 +116,10 @@ export class GalleryAnalyzer {
       failed: 0,
       current: '准备分析'
     };
-    onProgress(progress);
+    let reportProgress: GalleryProgressHandler = (value: GalleryProgress): void => {
+      try { onProgress(value); } catch (_error) {}
+    };
+    reportProgress(progress);
     let results: GalleryAnalysisResult[] = [];
     let gates: GalleryStageGates = {
       ocr: new GallerySemaphore(config.ocrConcurrency),
@@ -139,19 +144,24 @@ export class GalleryAnalyzer {
             progress.failed += 1;
             progress.pending = Math.max(0, progress.selected - progress.processed);
             if (options.onPrepareError) { options.onPrepareError(input, message); }
-            onProgress(progress);
+            reportProgress(progress);
             return true;
           }
         }
         if (options && options.shouldPause && options.shouldPause()) { return false; }
         progress.current = '分析第 ' + (index + 1) + '/' + inputs.length + ' 张';
-        onProgress(progress);
-        let outcome = await this.analyzeOne(input, config, gates, progress, onProgress);
+        reportProgress(progress);
+        let transient = options !== undefined && options.persistResults === false;
+        let outcome = await this.analyzeOne(input, config, gates, progress, reportProgress,
+          !transient, transient ? options?.shouldPause : undefined);
+        if (options && options.persistResults === false && options.shouldPause && options.shouldPause()) return false;
+        if (options && options.onItemPrepared) { options.onItemPrepared(input, outcome); }
         // Persist the thumbnail and original reference before removing our full-size staging copy.
         // Cache hits need this too, so legacy results are repaired without calling the model again.
         this.logInfo('cache result start id=' + outcome.result.id);
         let cacheStartedAt = new Date().getTime();
-        let result = await GalleryImageStore.persist(this.filesDir, input, outcome.result);
+        let result = options && options.persistResults === false ? outcome.result :
+          await GalleryImageStore.persist(this.filesDir, input, outcome.result);
         this.logInfo('cache result done id=' + result.id + ' elapsedMs=' + this.elapsed(cacheStartedAt));
         outcome.result = result;
         results.push(result);
@@ -159,7 +169,7 @@ export class GalleryAnalyzer {
         progress.processed += 1;
         progress.pending = Math.max(0, progress.selected - progress.processed);
         if (outcome.skippedByKeyword === true) { progress.skipped += 1; }
-        onProgress(progress);
+        reportProgress(progress);
         if (options && options.onItemDone) { options.onItemDone(input, outcome); }
         if (onResult && outcome.skippedByKeyword !== true) { onResult(result); }
         return true;
@@ -171,11 +181,12 @@ export class GalleryAnalyzer {
       ' results=' + results.length +
       ' failed=' + progress.failed +
       ' elapsedMs=' + this.elapsed(batchStartedAt));
-    return GalleryStorage.loadResults(this.filesDir);
+    return options && options.persistResults === false ? results : GalleryStorage.loadResults(this.filesDir);
   }
 
   private async analyzeOne(input: GalleryPhotoInput, config: GalleryAnalyzerConfig, gates: GalleryStageGates, progress: GalleryProgress,
-    onProgress: GalleryProgressHandler): Promise<GalleryAnalyzeOutcome> {
+    onProgress: GalleryProgressHandler, persistLocation: boolean,
+    shouldStop?: () => boolean): Promise<GalleryAnalyzeOutcome> {
     let uri = input.uri;
     let id = this.stableId(uri);
     let inputId = input.id;
@@ -200,7 +211,7 @@ export class GalleryAnalyzer {
     this.logInfo('item start id=' + id + ' uri=' + uri);
     let cached = GalleryStorage.loadResult(this.filesDir, date, id);
     if (cached && this.isSuccessfulCachedResult(cached)) {
-      let cachedLocation = await this.ensureResultLocation(cached, config, id);
+      let cachedLocation = await this.ensureResultLocation(cached, config, id, persistLocation);
       if (cachedLocation.updated) {
         this.logInfo('item cached location enriched id=' + id + ' date=' + cachedLocation.result.date);
         return {
@@ -243,7 +254,7 @@ export class GalleryAnalyzer {
         }
         let refreshedCached = GalleryStorage.loadResult(this.filesDir, date, id);
         if (refreshedCached && this.isSuccessfulCachedResult(refreshedCached)) {
-          let refreshedLocation = await this.ensureResultLocation(refreshedCached, config, id);
+          let refreshedLocation = await this.ensureResultLocation(refreshedCached, config, id, persistLocation);
           if (refreshedLocation.updated) {
             this.logInfo('item refreshed cache location enriched id=' + id + ' date=' + refreshedLocation.result.date);
             return {
@@ -279,11 +290,13 @@ export class GalleryAnalyzer {
         await this.scaleForAnalysis(pixelMap, config.imageScale, id);
       }
       this.logInfo('decode done id=' + id + ' elapsedMs=' + this.elapsed(decodeStartedAt));
-      locationRecord = await this.resolveLocationForCoordinates(resultLatitude, resultLongitude, config, id);
+      locationRecord = await this.resolveLocationForCoordinates(resultLatitude, resultLongitude, config, id, persistLocation);
+      if (shouldStop !== undefined && shouldStop()) throw new Error('请求已取消');
 
       await gates.ocr.acquire();
       let ocrText = '';
       try {
+        if (shouldStop !== undefined && shouldStop()) throw new Error('请求已取消');
         if (!config.skipOcr) {
           let ocrStartedAt = new Date().getTime();
           this.logInfo('ocr start id=' + id);
@@ -301,6 +314,7 @@ export class GalleryAnalyzer {
       }
       progress.ocrDone += 1;
       onProgress(progress);
+      if (shouldStop !== undefined && shouldStop()) throw new Error('请求已取消');
 
       if (config.useOcrKeywordFilter) {
         let keywordMatch = GalleryKeywordFilter.matchUsefulKeywords(ocrText);
@@ -348,12 +362,14 @@ export class GalleryAnalyzer {
       progress.current = '压缩图片 ' + id;
       onProgress(progress);
       let imageBase64 = await this.pixelMapToJpegBase64(pixelMap);
+      if (shouldStop !== undefined && shouldStop()) throw new Error('请求已取消');
       this.logInfo('pack image done id=' + id + ' base64Chars=' + imageBase64.length + ' elapsedMs=' + this.elapsed(packStartedAt));
       await gates.model.acquire();
       let rawModelText = '';
       let modelJson: GalleryModelJson = {};
       let exifText = this.exifPromptText(exifMetadata, resultLatitude, resultLongitude, locationRecord);
       try {
+        if (shouldStop !== undefined && shouldStop()) throw new Error('请求已取消');
         let modelStartedAt = new Date().getTime();
         this.logInfo('model start id=' + id + ' baseUrl=' + config.apiBaseUrl + ' model=' + config.model);
         progress.current = '模型分析 ' + id;
@@ -367,6 +383,7 @@ export class GalleryAnalyzer {
           this.logInfo('model fields merged id=' + id + ' fields=' + fieldCount.toString());
           this.logInfo('model fields raw id=' + id + ' preview=' + this.previewForLog(rawModelText, 512));
           if (fieldCount === 0) {
+            if (shouldStop !== undefined && shouldStop()) throw new Error('请求已取消');
             this.logInfo('model fields empty fallback full-json id=' + id);
             rawModelText = await this.cloudClient.analyzeGalleryImage(imageBase64, ocrText, exifText, this.toCloudConfig(config));
             this.logInfo('model full-json fallback raw id=' + id + ' chars=' + rawModelText.length.toString() +
@@ -537,14 +554,14 @@ export class GalleryAnalyzer {
   }
 
   private async ensureResultLocation(result: GalleryAnalysisResult, config: GalleryAnalyzerConfig,
-    id: string): Promise<GalleryLocationEnrichResult> {
+    id: string, persistLocation: boolean): Promise<GalleryLocationEnrichResult> {
     if (this.hasResolvedLocation(result.location)) {
       return {
         result: result,
         updated: false
       };
     }
-    let location = await this.resolveLocationForCoordinates(result.latitude, result.longitude, config, id);
+    let location = await this.resolveLocationForCoordinates(result.latitude, result.longitude, config, id, persistLocation);
     if (!location) {
       return {
         result: result,
@@ -559,7 +576,7 @@ export class GalleryAnalyzer {
   }
 
   private async resolveLocationForCoordinates(latitude: number | undefined, longitude: number | undefined,
-    config: GalleryAnalyzerConfig, id: string): Promise<GalleryLocationCacheRecord | undefined> {
+    config: GalleryAnalyzerConfig, id: string, persistLocation: boolean): Promise<GalleryLocationCacheRecord | undefined> {
     let lat = Number(latitude);
     let lon = Number(longitude);
     if (!GalleryExifUtils.isValidLocation(lat, lon)) {
@@ -578,11 +595,12 @@ export class GalleryAnalyzer {
     if (amapKey.length === 0) {
       return undefined;
     }
-    if (!this.locationRequests[key]) {
+    let requestKey = (persistLocation ? 'persist:' : 'transient:') + key;
+    if (!this.locationRequests[requestKey]) {
       this.logInfo('location reverse start id=' + id + ' key=' + key);
-      this.locationRequests[key] = this.reverseGeocoder.reverse(lat, lon, amapKey)
+      this.locationRequests[requestKey] = this.reverseGeocoder.reverse(lat, lon, amapKey)
         .then((record: GalleryLocationCacheRecord) => {
-          GalleryStorage.saveLocationCacheRecord(this.filesDir, record);
+          if (persistLocation) GalleryStorage.saveLocationCacheRecord(this.filesDir, record);
           this.logInfo('location reverse done id=' + id + ' key=' + key);
           return record;
         })
@@ -594,7 +612,7 @@ export class GalleryAnalyzer {
     } else {
       this.logInfo('location reverse reuse pending id=' + id + ' key=' + key);
     }
-    return await this.locationRequests[key];
+    return await this.locationRequests[requestKey];
   }
 
   private hasResolvedLocation(record?: GalleryLocationCacheRecord): boolean {

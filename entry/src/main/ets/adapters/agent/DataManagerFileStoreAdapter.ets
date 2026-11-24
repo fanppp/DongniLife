@@ -1,5 +1,6 @@
 import { FileStorePort } from '../../agent-core/ports/AgentPorts';
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
+import { AtomicTextWriter } from './AtomicTextWriter';
 
 export class DataManagerFileStoreAdapter implements FileStorePort {
   private storage: DataManagerStorage;
@@ -17,6 +18,10 @@ export class DataManagerFileStoreAdapter implements FileStorePort {
 
   async write(path: string, content: string): Promise<void> {
     this.storage.writeText(this.absolute(path), content);
+  }
+
+  async writeAtomic(path: string, content: string): Promise<void> {
+    await AtomicTextWriter.write(this.storage, this.absolute(path), content);
   }
 
   async exists(path: string): Promise<boolean> { return this.storage.exists(this.absolute(path)); }

@@ -14,5 +14,9 @@ export class RunController {
   attachPermit(release: (() => void) | null): void { this.releasePermit = release; }
   requestPause(): void { if (this.runningValue) this.pauseValue = true; }
   cancel(): void { this.tokenValue?.cancel(); }
-  finish(): void { this.tokenValue = null; this.releasePermit?.(); this.releasePermit = null; this.runningValue = false; this.pauseValue = false; }
+  finish(): void {
+    let release = this.releasePermit;
+    this.tokenValue = null; this.releasePermit = null; this.runningValue = false; this.pauseValue = false;
+    if (release !== null) release();
+  }
 }

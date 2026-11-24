@@ -3,6 +3,7 @@ import { FrostedPage } from '../../components/FrostedPage';
 import { APP_HEADER_CONTENT_GAP, AppHeader } from '../../components/AppHeader';
 import { showToastSafely } from '../../utils/PromptSafe';
 import { AgentMemoryEntry } from '../../services/agent/AgentMemory';
+import { AgentOperationCancelledError } from '../../domain/agent/AgentOperationCancelledError';
 import {
   AgentAuditSummary,
   AgentChatTurn,
@@ -25,15 +26,16 @@ export struct AgentsPage {
   @Prop overviews: AgentOverview[] = [];
   @Prop navigationBottomInset: number = 0;
   @Prop @Watch('onInitialAgentIdChanged') initialAgentId: string = '';
+  @Prop @Watch('onActiveChanged') isActive: boolean = true;
   loadDetail: (agentId: string) => AgentDetail = (): AgentDetail => {
     return { id: '', displayName: '', description: '', memoryEntries: [], audits: [] };
   };
   // 读回该 Agent 已持久化的会话（沙箱 sessions/，进页时展示）。
-  loadChatHistory: (agentId: string) => AgentChatTurn[] = (): AgentChatTurn[] => {
+  loadChatHistory: (agentId: string) => Promise<AgentChatTurn[]> = async (): Promise<AgentChatTurn[]> => {
     return [];
   };
   // 清空该 Agent 的会话。
-  clearChat: (agentId: string) => void = (): void => {
+  clearChat: (agentId: string) => Promise<void> = async (): Promise<void> => {
   };
   // 选图（复用主聊天相册通道，返回本地 URI）。
   pickImages: (maxCount: number) => Promise<string[]> = (): Promise<string[]> => {
@@ -51,13 +53,48 @@ export struct AgentsPage {
   @State private chatBusy: boolean = false;
   @State private pendingImageUris: string[] = [];
   private pageScroller: Scroller = new Scroller();
+  private chatGeneration: number = 0;
+  private handledInitialAgentId: string = '';
 
   aboutToAppear(): void {
-    if (this.initialAgentId.length > 0) this.openAgent(this.initialAgentId);
+    if (this.isActive) this.onActiveChanged();
   }
+  aboutToDisappear(): void { this.chatGeneration++; }
 
   private onInitialAgentIdChanged(): void {
-    if (this.initialAgentId.length > 0) this.openAgent(this.initialAgentId);
+    if (this.initialAgentId.length === 0) { this.handledInitialAgentId = ''; return; }
+    if (this.isActive && this.initialAgentId.length > 0) {
+      this.handledInitialAgentId = this.initialAgentId;
+      this.openAgent(this.initialAgentId);
+    }
+  }
+
+  private onActiveChanged(): void {
+    if (!this.isActive) {
+      this.chatGeneration++;
+      this.chatBusy = false;
+      return;
+    }
+    if (this.initialAgentId.length > 0 && this.initialAgentId !== this.handledInitialAgentId) {
+      this.handledInitialAgentId = this.initialAgentId;
+      this.openAgent(this.initialAgentId);
+    } else if (this.selectedAgentId.length > 0) {
+      this.reloadVisibleHistory();
+    }
+  }
+
+  private async reloadVisibleHistory(): Promise<void> {
+    let generation = ++this.chatGeneration;
+    let agentId = this.selectedAgentId;
+    this.chatBusy = true;
+    try {
+      let turns = await this.loadChatHistory(agentId);
+      if (generation === this.chatGeneration && this.isActive) this.chatTurns = turns;
+    } catch (error) {
+      if (!(error instanceof AgentOperationCancelledError) && generation === this.chatGeneration && this.isActive) {
+        showToastSafely('读取会话失败：' + (error as Error).message, 2000);
+      }
+    } finally { if (generation === this.chatGeneration && this.isActive) this.chatBusy = false; }
   }
 
   private agentIconText(id: string): string {
@@ -65,30 +102,50 @@ export struct AgentsPage {
     return value === undefined ? '能' : value;
   }
 
-  private openAgent(agentId: string): void {
+  private async openAgent(agentId: string): Promise<void> {
+    let generation = ++this.chatGeneration;
     this.detail = this.loadDetail(agentId);
     this.selectedAgentId = agentId;
-    this.chatTurns = this.loadChatHistory(agentId);
+    this.chatTurns = [];
     this.chatInput = '';
-    this.chatBusy = false;
+    this.chatBusy = true;
     this.pendingImageUris = [];
     this.pageScroller.scrollTo({ xOffset: 0, yOffset: 0 });
+    try {
+      let turns = await this.loadChatHistory(agentId);
+      if (generation === this.chatGeneration) this.chatTurns = turns;
+    } catch (error) {
+      if (!(error instanceof AgentOperationCancelledError) && generation === this.chatGeneration) {
+        showToastSafely('读取会话失败：' + (error as Error).message, 2000);
+      }
+    } finally { if (generation === this.chatGeneration) this.chatBusy = false; }
   }
 
   private closeAgent(): void {
+    this.chatGeneration++;
     this.selectedAgentId = '';
     this.detail = null;
     this.chatTurns = [];
     this.chatInput = '';
     this.pendingImageUris = [];
+    this.chatBusy = false;
   }
 
-  private clearChatHistory(): void {
+  private async clearChatHistory(): Promise<void> {
     if (this.selectedAgentId.length === 0 || this.chatBusy) {
       return;
     }
-    this.clearChat(this.selectedAgentId);
-    this.chatTurns = [];
+    let agentId = this.selectedAgentId;
+    let generation = this.chatGeneration;
+    this.chatBusy = true;
+    try {
+      await this.clearChat(agentId);
+      if (generation === this.chatGeneration) this.chatTurns = [];
+    } catch (error) {
+      if (!(error instanceof AgentOperationCancelledError) && generation === this.chatGeneration) {
+        showToastSafely('清空会话失败：' + (error as Error).message, 2000);
+      }
+    } finally { if (generation === this.chatGeneration) this.chatBusy = false; }
   }
 
   private async pickChatImages(): Promise<void> {
@@ -100,7 +157,9 @@ export struct AgentsPage {
       showToastSafely('最多支持 ' + SUB_AGENT_CHAT_IMAGE_MAX.toString() + ' 张图片', 1600);
       return;
     }
+    let generation = this.chatGeneration;
     let uris = await this.pickImages(remaining);
+    if (generation !== this.chatGeneration) return;
     if (uris.length > 0) {
       this.pendingImageUris = this.pendingImageUris.concat(uris);
     }
@@ -113,6 +172,7 @@ export struct AgentsPage {
       return;
     }
     let agentId = this.selectedAgentId;
+    let generation = this.chatGeneration;
     let displayText = text.length > 0 ? text : '请分析这张图片。';
     let userTurn: AgentChatTurn = { role: 'user', text: displayText };
     if (images.length > 0) {
@@ -124,15 +184,19 @@ export struct AgentsPage {
     this.chatBusy = true;
     try {
       let reply = await this.sendChat(agentId, text.length > 0 ? text : displayText, images);
+      if (generation !== this.chatGeneration) return;
       this.chatTurns = this.chatTurns.concat([{ role: 'assistant', text: reply } as AgentChatTurn]);
       // 聊天可能写入扩展 Agent 记忆，刷新详情投影；并以持久化会话为准回读（含归档图路径）。
       this.detail = this.loadDetail(agentId);
-      this.chatTurns = this.loadChatHistory(agentId);
+      let turns = await this.loadChatHistory(agentId);
+      if (generation === this.chatGeneration) this.chatTurns = turns;
     } catch (e) {
       let err = e as Error;
-      showToastSafely('对话失败：' + err.message, 2000);
+      if (!(e instanceof AgentOperationCancelledError) && generation === this.chatGeneration) {
+        showToastSafely('对话失败：' + err.message, 2000);
+      }
     } finally {
-      this.chatBusy = false;
+      if (generation === this.chatGeneration) this.chatBusy = false;
     }
   }
 

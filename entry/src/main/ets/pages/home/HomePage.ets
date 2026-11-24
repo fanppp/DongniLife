@@ -7,7 +7,7 @@ import {
   HomeProfileViewModel,
   HomeRecommendationViewModel
 } from '../../datamanager/DataManagerTypes';
-import { createEmptyHomeProfileViewModel } from '../../datamanager/DataManagerFacade';
+import { createEmptyHomeProfileViewModel } from '../../domain/home/HomeInitialState';
 import { AvatarDomainSnapshot, AvatarGenerationMode, AvatarVersionViewModel } from '../../datamanager/avatar/AvatarTypes';
 import { GalleryPhotoPicker } from '../../utils/gallery/GalleryPhotoPicker';
 import { promptAction } from '@kit.ArkUI';

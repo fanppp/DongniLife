@@ -13,38 +13,21 @@ import { parseJsonCompat } from './JsonCompat';
 import { WorkflowJsonRepair } from './WorkflowJsonRepair';
 import { cloudApiProvider, normalizeCloudChatUrl } from './CloudApiCompatibility';
 import { GalleryModelJson } from './gallery/GalleryTypes';
+import { RequestGroupRegistry } from '../ports/model/RequestGroupRegistry';
+import { CloudModelConfig, cloudPlannerApiKey, cloudDeciderApiKey } from '../ports/model/CloudModelConfig';
+import { MainCloudGateway } from '../ports/model/MainCloudGateway';
+import { CloudImageUrl, CloudTextPart, CloudImagePart, CloudContentPart, CloudToolCallFunction, CloudToolCall,
+  CloudChatMessage, CloudChatTemplateKwargs, CloudChatToolFunctionDefinition, CloudChatToolDefinition,
+  CloudChatCompletionOptions, CloudChatStreamDeltaHandler, CloudChatCompletionStreamCallbacks,
+  CloudChatStreamProgress, CloudChatCompletionResult, CloudModelPort } from '../ports/model/CloudModelPort';
+export { CloudModelConfig, cloudPlannerApiKey, cloudDeciderApiKey } from '../ports/model/CloudModelConfig';
+export { CloudImageUrl, CloudTextPart, CloudImagePart, CloudContentPart, CloudToolCallFunction, CloudToolCall,
+  CloudChatMessage, CloudChatTemplateKwargs, CloudChatToolFunctionDefinition, CloudChatToolDefinition,
+  CloudChatCompletionOptions, CloudChatStreamDeltaHandler, CloudChatCompletionStreamCallbacks,
+  CloudChatStreamProgress, CloudChatCompletionResult, CloudModelPort } from '../ports/model/CloudModelPort';
 
 // OpenAI-compatible 云端模型客户端。Planner 和 Decider 可以指向不同 base URL，
 // 请求按服务商规范化到 chat/completions，并支持在任务取消时销毁未完成请求。
-export interface CloudModelConfig {
-  plannerBaseUrl: string;
-  plannerModel: string;
-  plannerApiKey?: string;
-  deciderBaseUrl: string;
-  deciderApiKey?: string;
-  // 历史共享密钥字段，保留给旧调用方和旧配置做兼容兜底。
-  apiKey: string;
-  deciderModel: string;
-  mcpBaseUrl?: string;
-  mcpApiKey?: string;
-}
-
-export function cloudPlannerApiKey(config: CloudModelConfig): string {
-  let plannerApiKey = config.plannerApiKey;
-  if (plannerApiKey !== undefined) {
-    return plannerApiKey.trim();
-  }
-  return config.apiKey.trim();
-}
-
-export function cloudDeciderApiKey(config: CloudModelConfig): string {
-  let deciderApiKey = config.deciderApiKey;
-  if (deciderApiKey !== undefined) {
-    return deciderApiKey.trim();
-  }
-  return config.apiKey.trim();
-}
-
 export interface GalleryCloudModelConfig {
   baseUrl: string;
   apiKey: string;
@@ -69,96 +52,6 @@ export interface GalleryQuestionAnswerResult {
   matchedIds: string[];
   confidence: number;
   rawText: string;
-}
-
-export interface CloudImageUrl {
-  url: string;
-}
-
-export interface CloudTextPart {
-  type: string;
-  text: string;
-}
-
-export interface CloudImagePart {
-  type: string;
-  image_url: CloudImageUrl;
-}
-
-export type CloudContentPart = CloudTextPart | CloudImagePart;
-
-export interface CloudToolCallFunction {
-  name: string;
-  arguments: string;
-}
-
-export interface CloudToolCall {
-  id: string;
-  type: string;
-  function: CloudToolCallFunction;
-}
-
-export interface CloudChatMessage {
-  role: string;
-  content: string | CloudContentPart[];
-  tool_call_id?: string;
-  tool_calls?: CloudToolCall[];
-  name?: string;
-  reasoning_content?: string;
-}
-
-export interface CloudChatTemplateKwargs {
-  enable_thinking: boolean;
-}
-
-export interface CloudChatToolFunctionDefinition {
-  name: string;
-  description: string;
-  parameters: Object;
-  strict?: boolean;
-}
-
-export interface CloudChatToolDefinition {
-  type: string;
-  function: CloudChatToolFunctionDefinition;
-}
-
-export interface CloudChatCompletionOptions {
-  baseUrl: string;
-  apiKey: string;
-  messages: CloudChatMessage[];
-  temperature?: number;
-  model?: string;
-  maxTokens?: number;
-  readTimeout?: number;
-  logResponseContent?: boolean;
-  separateReasoning?: boolean;
-  chatTemplateKwargs?: CloudChatTemplateKwargs;
-  top_p?: number;
-  top_k?: number;
-  min_p?: number;
-  presence_penalty?: number;
-  repetition_penalty?: number;
-  tools?: CloudChatToolDefinition[];
-  toolChoice?: string;
-}
-
-export type CloudChatStreamDeltaHandler = (delta: string) => void;
-
-export interface CloudChatCompletionStreamCallbacks {
-  onContentDelta?: CloudChatStreamDeltaHandler;
-  onProgress?: (progress: CloudChatStreamProgress) => void;
-}
-
-export interface CloudChatStreamProgress {
-  phase: string;
-  responseCode: number;
-  receivedBytes: number;
-  contentChars: number;
-  reasoningChars: number;
-  contentDelta: string;
-  reasoningDelta: string;
-  finishReason: string;
 }
 
 export interface CloudChatStreamDiagnostics {
@@ -267,13 +160,6 @@ export interface CloudChatStreamChunk {
   done: boolean;
 }
 
-export interface CloudChatCompletionResult {
-  content: string;
-  toolCalls: CloudToolCall[];
-  finishReason: string;
-  assistantMessage: CloudChatMessage;
-}
-
 interface CloudEmbeddingRequest {
   model: string;
   input: string;
@@ -301,19 +187,8 @@ interface GalleryFieldAnalysisBundle {
   rawText: string;
 }
 
-// 模型端口（设计稿 §4.7，O2 关闭）：ChatReactAgent/AgentAdapter 依赖本接口而非
-// 具体类，使评测可注入 fake（ScriptedModelPort）。CloudModelClient 直接 implements
-// 本接口（纯声明、零方法改动，由编译器保证契约满足；不另设 adapter 对象，避免死代码）。
-// 评测 fake：同一脚本同时驱动流式/非流式两方法，验收断言两条路径结果逐字段一致。
-export interface CloudModelPort {
-  chatCompletion(options: CloudChatCompletionOptions): Promise<CloudChatCompletionResult>;
-  chatCompletionStream(options: CloudChatCompletionOptions,
-    callbacks: CloudChatCompletionStreamCallbacks): Promise<CloudChatCompletionResult>;
-  cancelActiveRequests(): void;
-}
-
-export class CloudModelClient implements CloudModelPort {
-  private activeRequests: http.HttpRequest[] = [];
+export class CloudModelClient implements MainCloudGateway {
+  private activeRequests: RequestGroupRegistry<http.HttpRequest> = new RequestGroupRegistry<http.HttpRequest>();
   private readonly galleryChatOptions: CloudChatOptions = {
     temperature: 0,
     top_p: 1,
@@ -326,21 +201,41 @@ export class CloudModelClient implements CloudModelPort {
     }
   };
 
-  private registerActiveRequest(request: http.HttpRequest): void {
-    this.activeRequests.push(request);
+  private registerActiveRequest(request: http.HttpRequest, operationId: string = ''): void {
+    if (!this.activeRequests.register(request, operationId)) {
+      AppRequests.destroyHttp(request);
+      throw new Error('请求已取消');
+    }
+    AppRequests.onHttpDestroyed(request, (): void => { this.unregisterActiveRequest(request); });
   }
 
   private unregisterActiveRequest(request: http.HttpRequest): void {
-    this.activeRequests = this.activeRequests.filter((item: http.HttpRequest) => item !== request);
+    this.activeRequests.unregister(request);
+  }
+
+  cancelOperation(operationId: string): void {
+    if (operationId.length === 0) return;
+    let pending = this.activeRequests.takeOperation(operationId);
+    for (let i = 0; i < pending.length; i++) {
+      AppRequests.cancelHttp(pending[i]);
+    }
+  }
+
+  finishOperation(operationId: string): boolean {
+    if (operationId.length === 0) return false;
+    return this.activeRequests.finishOperation(operationId);
+  }
+
+  onOperationDrained(operationId: string, listener: () => void): void {
+    this.activeRequests.onDrained(operationId, listener);
   }
 
   cancelActiveRequests(): void {
     // 浮窗终止任务时会调用这里，主动 destroy 当前 HTTP 请求，避免云端长推理阻塞收尾。
-    let pending = this.activeRequests.slice();
-    this.activeRequests = [];
+    let pending = this.activeRequests.takeAll();
     for (let i = 0; i < pending.length; i++) {
       try {
-        AppRequests.destroyHttp(pending[i]);
+        AppRequests.cancelHttp(pending[i]);
       } catch (e) {
         AppLogger.warnCause('CloudModel', 'destroy pending request failed', e as Error);
       }
@@ -729,19 +624,19 @@ export class CloudModelClient implements CloudModelPort {
       expectDataType: http.HttpDataType.STRING
     };
 
-    let httpReq = AppRequests.createHttp();
-    this.registerActiveRequest(httpReq);
     let url = this.normalizeChatUrl(options.baseUrl);
     let startedAt = new Date().getTime();
-    AppLogger.info('CloudModel', 'chat request start url=' + url +
-      ' model=' + (options.model === undefined ? '' : options.model) +
+    AppLogger.info('CloudModel', 'chat request start' + (options.logResponseContent === false ? '' : ' url=' + url +
+      ' model=' + (options.model === undefined ? '' : options.model)) +
       ' messages=' + options.messages.length.toString() +
       ' text_chars=' + CloudModelClient.messageTextChars(options.messages).toString() +
       ' has_image=' + CloudModelClient.messagesContainImage(options.messages).toString() +
       ' max_tokens=' + (options.maxTokens === undefined ? '' : options.maxTokens.toString()) +
       ' read_timeout=' + (options.readTimeout === undefined ? '' : options.readTimeout.toString()));
+    let httpReq = AppRequests.createHttp();
+    this.registerActiveRequest(httpReq, options.operationId === undefined ? '' : options.operationId);
     try {
-      let response = await httpReq.request(url, requestOptions);
+      let response = await AppRequests.requestCancellable(httpReq, url, requestOptions);
       AiServiceAccess.requireAllowed();
       let elapsedMs = new Date().getTime() - startedAt;
       let responseText = response.result as string;
@@ -762,13 +657,12 @@ export class CloudModelClient implements CloudModelPort {
       return parsed;
     } catch (e) {
       let err = e as Error;
-      AppLogger.error('CloudModel', 'chat request failed url=' + url +
-        ' model=' + (options.model === undefined ? '' : options.model) +
+      AppLogger.error('CloudModel', 'chat request failed' + (options.logResponseContent === false ? '' : ' url=' + url +
+        ' model=' + (options.model === undefined ? '' : options.model)) +
         ' elapsedMs=' + (new Date().getTime() - startedAt).toString() +
         ' error=' + (options.logResponseContent === false ? err.name : (err.message || String(e))));
       throw err;
     } finally {
-      this.unregisterActiveRequest(httpReq);
       AppRequests.destroyHttp(httpReq);
     }
   }
@@ -790,18 +684,18 @@ export class CloudModelClient implements CloudModelPort {
       readTimeout: options.readTimeout === undefined ? 120000 : options.readTimeout
     };
 
-    let httpReq = AppRequests.createHttp();
-    this.registerActiveRequest(httpReq);
     let url = this.normalizeChatUrl(options.baseUrl);
-    AppLogger.info('CloudModel', 'chat stream request start url=' + url +
-      ' model=' + (options.model === undefined ? '' : options.model) +
+    AppLogger.info('CloudModel', 'chat stream request start' + (options.logResponseContent === false ? '' : ' url=' + url +
+      ' model=' + (options.model === undefined ? '' : options.model)) +
       ' messages=' + options.messages.length.toString() +
       ' text_chars=' + CloudModelClient.messageTextChars(options.messages).toString() +
       ' has_image=' + CloudModelClient.messagesContainImage(options.messages).toString() +
       ' max_tokens=' + (options.maxTokens === undefined ? '' : options.maxTokens.toString()) +
       ' read_timeout=' + (options.readTimeout === undefined ? '' : options.readTimeout.toString()));
-    return new Promise<CloudChatCompletionResult>((resolve, reject) => {
-      let self = this;
+    let httpReq = AppRequests.createHttp();
+    this.registerActiveRequest(httpReq, options.operationId === undefined ? '' : options.operationId);
+    try {
+    return await new Promise<CloudChatCompletionResult>((resolve, reject) => {
       let resolved = false;
       let textBuffer = '';
       let rawResponseText = '';
@@ -822,9 +716,8 @@ export class CloudModelClient implements CloudModelPort {
       const MAX_RAW_RESPONSE_CHARS: number = 200000;
 
       let cleanup = (): void => {
-        httpReq.off('dataReceive');
-        httpReq.off('dataEnd');
-        self.unregisterActiveRequest(httpReq);
+        try { httpReq.off('dataReceive'); } catch (_error) {}
+        try { httpReq.off('dataEnd'); } catch (_error) {}
         try {
           AppRequests.destroyHttp(httpReq);
         } catch (e) {
@@ -864,11 +757,12 @@ export class CloudModelClient implements CloudModelPort {
         return CloudModelClient.formatStreamDiagnosticsForLog(buildDiagnostics(toolCallCountOverride));
       };
       let reportProgress = (phase: string, contentDelta: string = '', reasoningDelta: string = ''): void => {
-        if (callbacks.onProgress) {
+        if (callbacks.onProgress || (callbacks.onDataProgress && contentDelta.length > 0)) {
           let value: CloudChatStreamProgress = { phase: phase, responseCode: responseCode, receivedBytes: receivedBytes,
             contentChars: contentDeltaChars, reasoningChars: reasoningDeltaChars, contentDelta: contentDelta,
             reasoningDelta: reasoningDelta, finishReason: finishReason };
-          callbacks.onProgress(value);
+          if (callbacks.onProgress) { try { callbacks.onProgress(value); } catch (_error) {} }
+          if (callbacks.onDataProgress && contentDelta.length > 0) callbacks.onDataProgress(value);
         }
       };
       let httpStatusErrorMessage = (code: number): string => {
@@ -885,7 +779,7 @@ export class CloudModelClient implements CloudModelPort {
         }
         contentParts.push(delta);
         if (callbacks.onContentDelta !== undefined) {
-          callbacks.onContentDelta(delta);
+          try { callbacks.onContentDelta(delta); } catch (_error) {}
         }
       };
       let closeSeparateReasoning = (): void => {
@@ -909,8 +803,15 @@ export class CloudModelClient implements CloudModelPort {
         }
         finishResultPending = false;
         if (sseLineCount === 0 && rawResponseText.trim().length > 0) {
+          let fallbackResult: CloudChatCompletionResult;
           try {
-            let fallbackResult = CloudModelClient.parseNonSseStreamFallbackResponse(rawResponseText);
+            fallbackResult = CloudModelClient.parseNonSseStreamFallbackResponse(rawResponseText);
+          } catch (e) {
+            let err = e as Error;
+            finishWithError('Cloud stream non-SSE response: ' + err.message);
+            return;
+          }
+          try {
             contentDeltaChars = fallbackResult.content.length;
             finishReason = fallbackResult.finishReason;
             reportProgress('buffered', fallbackResult.content);
@@ -921,7 +822,7 @@ export class CloudModelClient implements CloudModelPort {
             resolve(fallbackResult);
           } catch (e) {
             let err = e as Error;
-            finishWithError('Cloud stream non-SSE response: ' + err.message);
+            finishWithError(err.message);
           }
           return;
         }
@@ -960,7 +861,7 @@ export class CloudModelClient implements CloudModelPort {
         reject(new Error(message));
       };
       AppRequests.onHttpCancel(httpReq, () => {
-        finishWithError(AiServiceAccess.isAllowed() ? '隐私授权已撤回' : AI_LOGIN_REQUIRED_MESSAGE);
+        finishWithError(AiServiceAccess.isAllowed() ? '请求已取消' : AI_LOGIN_REQUIRED_MESSAGE);
       });
       let decodeStreamData = (data: ArrayBuffer): string => {
         try {
@@ -1048,6 +949,7 @@ export class CloudModelClient implements CloudModelPort {
       });
       reportProgress('waiting');
       httpReq.requestInStream(this.normalizeChatUrl(options.baseUrl), requestOptions).then((code: number) => {
+        if (resolved) return;
         responseCode = code;
         reportProgress('receiving');
         AppLogger.info('CloudModel', 'chat stream response status: ' + diagnosticsForLog());
@@ -1062,6 +964,9 @@ export class CloudModelClient implements CloudModelPort {
         finishWithError(e.message);
       });
     });
+    } finally {
+      AppRequests.destroyHttp(httpReq);
+    }
   }
 
   async chatCompletionText(options: CloudChatCompletionOptions): Promise<string> {
@@ -1071,7 +976,7 @@ export class CloudModelClient implements CloudModelPort {
 
   private async chatMessages(baseUrl: string, messages: CloudChatMessage[], apiKey: string,
     model?: string, maxTokens?: number, readTimeout?: number,
-    chatOptions?: CloudChatOptions): Promise<string> {
+    chatOptions?: CloudChatOptions, operationId?: string): Promise<string> {
     // 这里返回 string 而不是直接抛业务错误，是为了让 PC Agent 仍能收到 action=error 的 JSON。
     let options: CloudChatCompletionOptions = {
       baseUrl: baseUrl,
@@ -1082,6 +987,7 @@ export class CloudModelClient implements CloudModelPort {
       maxTokens: maxTokens,
       readTimeout: readTimeout
     };
+    options.operationId = operationId;
     if (chatOptions !== undefined) {
       if (chatOptions.top_p !== undefined) {
         options.top_p = chatOptions.top_p;
@@ -1107,6 +1013,7 @@ export class CloudModelClient implements CloudModelPort {
       return content;
     } catch (e) {
       let err = e as Error;
+      if (operationId !== undefined && this.activeRequests.isCancelled(operationId)) throw err;
       AppLogger.error('CloudModel', 'chatMessages returning action=error baseUrl=' + baseUrl +
         ' model=' + (model === undefined ? '' : model) +
         ' error=' + (err.message || String(e)));
@@ -1115,7 +1022,7 @@ export class CloudModelClient implements CloudModelPort {
   }
 
   private async chat(baseUrl: string, content: CloudContentPart[], apiKey: string,
-    chatTemplateKwargs?: CloudChatTemplateKwargs, model?: string): Promise<string> {
+    chatTemplateKwargs?: CloudChatTemplateKwargs, model?: string, operationId?: string): Promise<string> {
     let message: CloudChatMessage = {
       role: 'user',
       content: content
@@ -1123,7 +1030,7 @@ export class CloudModelClient implements CloudModelPort {
     let chatOptions: CloudChatOptions | undefined = chatTemplateKwargs === undefined ? undefined : {
       chat_template_kwargs: chatTemplateKwargs
     };
-    return this.chatMessages(baseUrl, [message], apiKey, model, undefined, undefined, chatOptions);
+    return this.chatMessages(baseUrl, [message], apiKey, model, undefined, undefined, chatOptions, operationId);
   }
 
   async summarizeGalleryMonth(config: GalleryCloudModelConfig, monthAggregateText: string): Promise<GalleryMonthSummaryResult> {
@@ -1296,21 +1203,21 @@ export class CloudModelClient implements CloudModelPort {
     return text;
   }
 
-  async chatPlanner(prompt: string, config: CloudModelConfig): Promise<string> {
+  async chatPlanner(prompt: string, config: CloudModelConfig, operationId?: string): Promise<string> {
     // Planner 只吃纯文本，用来选择目标 App 或做一次性任务分解。
     let textPart: CloudTextPart = {
       type: 'text',
       text: prompt
     };
     return this.chat(config.plannerBaseUrl, [textPart], cloudPlannerApiKey(config), { enable_thinking: false },
-      config.plannerModel);
+      config.plannerModel, operationId);
   }
 
-  async chatPlannerMessages(messages: CloudChatMessage[], config: CloudModelConfig): Promise<string> {
+  async chatPlannerMessages(messages: CloudChatMessage[], config: CloudModelConfig, operationId?: string): Promise<string> {
     return this.chatMessages(config.plannerBaseUrl, messages, cloudPlannerApiKey(config), config.plannerModel,
       undefined, undefined, {
         chat_template_kwargs: { enable_thinking: false }
-      });
+      }, operationId);
   }
 
   async chatPcAgentPrompt(prompt: string, imageBase64: string, config: CloudModelConfig): Promise<string> {
@@ -1512,7 +1419,6 @@ export class CloudModelClient implements CloudModelPort {
       let err = e as Error;
       throw err;
     } finally {
-      this.unregisterActiveRequest(httpReq);
       AppRequests.destroyHttp(httpReq);
     }
   }

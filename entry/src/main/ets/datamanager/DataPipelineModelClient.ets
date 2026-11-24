@@ -1,5 +1,6 @@
 import { JSON as ArkJSON } from '@kit.ArkTS';
 import { CHAT_DEDUP_MODEL_LIMIT } from './ChatFactDedup';
+import { SyncCancelledError } from '../domain/data/SyncCancelledError';
 import { CloudChatMessage, CloudModelClient, CloudChatCompletionOptions, CloudChatStreamProgress } from '../utils/CloudModelClient';
 import { DebugSettings } from '../utils/DebugSettings';
 import { actionDateExpression, actionReferenceDate, eventTimeTextSupported, resolveActionDate, supportedFactDate } from '../utils/ChatMessageTime';
@@ -622,6 +623,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
         this.profilePromptText(input), events, 8, onWork, budget);
       return this.normalizeBlockPayload(raw, events);
     } catch (e) {
+      this.ensureSyncRequestActive();
       if (!(e instanceof ProfileResponseError) || depth >= 3 || events.length < 2) { throw new Error((e as Error).message); }
       if (onWork) { onWork('模型结果未通过校验，正在拆小本批事实'); }
       let middle = Math.ceil(events.length / 2);
@@ -679,6 +681,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
         this.profilePromptText(this.profileMergePayload(domain, candidates, [], 1, 0, 0)), evidence,
         final ? 5 : Math.min(6, candidates.length), onWork, budget);
     } catch (e) {
+      this.ensureSyncRequestActive();
       if (!(e instanceof ProfileResponseError) || depth >= 3 || candidates.length < 2) { throw new Error((e as Error).message); }
       if (onWork) { onWork('摘要输出未通过校验，正在缩小合并范围'); }
       let middle = Math.ceil(candidates.length / 2);
@@ -739,9 +742,32 @@ export class DataPipelineModelClient implements ProfileBlockModel {
   }
   private cloudClient: CloudModelClient;
   private requestSequence: number = 0;
+  private syncOperationId: string = '';
+  private syncCancelled: boolean = false;
 
-  constructor(cloudClient: CloudModelClient = new CloudModelClient()) {
+  constructor(cloudClient: CloudModelClient) {
     this.cloudClient = cloudClient;
+  }
+
+  startSyncScope(operationId: string): void {
+    if (operationId.length === 0 || this.syncOperationId.length > 0) throw new Error('同步模型请求组不可用');
+    this.syncOperationId = operationId;
+    this.syncCancelled = false;
+  }
+  cancelSyncScope(operationId: string): void {
+    if (operationId.length === 0 || operationId !== this.syncOperationId || this.syncCancelled) return;
+    this.syncCancelled = true;
+    this.cloudClient.cancelOperation(operationId);
+  }
+  finishSyncScope(operationId: string): boolean {
+    if (operationId.length === 0 || operationId !== this.syncOperationId) return false;
+    if (!this.cloudClient.finishOperation(operationId)) return false;
+    this.syncOperationId = '';
+    this.syncCancelled = false;
+    return true;
+  }
+  private ensureSyncRequestActive(): void {
+    if (this.syncCancelled) throw new SyncCancelledError();
   }
 
   async extractChatMemory(inputs: ChatMemoryInput[], config: DataManagerModelConfig,
@@ -844,6 +870,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
       }
       return result;
     } catch (e) {
+      this.ensureSyncRequestActive();
       if (chatRequest) { return this.newDecision('chat_dedup_failed_preserved'); }
       return this.heuristicDedupDecision(fact, candidates, 'model_dedup_fallback');
     }
@@ -896,6 +923,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
         result[sourceRef] = facts.length > 0 ? facts : heuristicSplit(entry);
       });
     } catch (e) {
+      this.ensureSyncRequestActive();
       let err = e as Error;
       dataManagerError(`Batch split fallback: chunk=${chunkIndex}/${chunkCount}, error=${err.message}`);
     }
@@ -969,6 +997,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
         accept(rawEvent);
       });
     } catch (e) {
+      this.ensureSyncRequestActive();
       let err = e as Error;
       dataManagerError(`Batch enrich failed: chunk=${chunkIndex}/${chunkCount}, error=${err.message}`);
       if (callbacks && !/保存事件检查点失败|Cloud HTTP (400|401|403|404|405|429)|登录|请先配置|取消|终止|已撤回|cancel|abort/i.test(err.message)) {
@@ -1011,6 +1040,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
       });
       return normalizeEntityMentions(resolved);
     } catch (e) {
+      this.ensureSyncRequestActive();
       let err = e as Error;
       dataManagerError(`Entity resolution fallback: type=${entityType}, error=${err.message}`);
       return [];
@@ -1036,6 +1066,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
       }
       return await this.combineProfileBlocks(domain, blocks, events, config, true);
     } catch (e) {
+      this.ensureSyncRequestActive();
       let err = e as Error;
       dataManagerError(`Profile model failed: domain=${domain}, error=${err.message}`);
       return this.emptyProfilePayload('model_error');
@@ -1056,6 +1087,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
         let groups = await this.planCollectionGroupChunk(tabId, title, chunk, config, 'chunk' + chunkIndex);
         plannedGroups = plannedGroups.concat(groups);
       } catch (e) {
+        this.ensureSyncRequestActive();
         let err = e as Error;
         dataManagerError(`Collection planner chunk failed: tab=${tabId}, chunk=${chunkIndex}, error=${err.message}`);
       }
@@ -1071,6 +1103,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
       dataManagerInfo(`Collection planner merge request: tab=${tabId}, groups=${plannedGroups.length}`);
       return await this.mergeCollectionGroups(tabId, title, plannedGroups, config);
     } catch (e) {
+      this.ensureSyncRequestActive();
       let err = e as Error;
       dataManagerError(`Collection planner merge fallback: tab=${tabId}, error=${err.message}`);
       return plannedGroups;
@@ -1091,6 +1124,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
         dataManagerInfo(`Collection assignment request: tab=${tabId}, chunk=${chunkIndex + 1}/${chunks.length}, events=${chunk.length}, candidates=${candidateGroups.length}`);
         assignments = assignments.concat(await this.assignCollectionGroupChunk(tabId, title, chunk, candidateGroups, eventMap, config));
       } catch (e) {
+        this.ensureSyncRequestActive();
         let err = e as Error;
         dataManagerError(`Collection assignment chunk failed: tab=${tabId}, chunk=${chunkIndex}, error=${err.message}`);
       }
@@ -1823,6 +1857,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
       let raw = await this.callJson(config, 'profile.short_summary.' + domain, PROFILE_SHORT_SUMMARY_REPAIR_SYSTEM_PROMPT, this.profilePromptText(payload));
       return normalizeProfileShortSummary(raw['short_summary']);
     } catch (e) {
+      this.ensureSyncRequestActive();
       let err = e as Error;
       dataManagerError(`Profile short summary repair failed: domain=${domain}, error=${err.message}`);
       return '';
@@ -1969,6 +2004,8 @@ export class DataPipelineModelClient implements ProfileBlockModel {
     validatePayload?: (payload: JsonMap) => void,
     onRetry?: (attempt: number, total: number) => void, profileBudget?: ProfileRequestBudget,
     requestLabel: string = '', onEventItem?: (item: JsonMap) => void): Promise<JsonMap> {
+    this.ensureSyncRequestActive();
+    let operationId = this.syncOperationId;
     let messages: CloudChatMessage[] = [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt }
@@ -1976,11 +2013,12 @@ export class DataPipelineModelClient implements ProfileBlockModel {
     let startedAt = Date.now();
     this.requestSequence += 1;
     let requestId = this.requestSequence;
-    dataManagerInfo(`Model request start: id=${requestId}, kind=${kind}, baseUrl=${config.baseUrl}, systemChars=${systemPrompt.length}, promptChars=${userPrompt.length}, stream=true, readTimeout=${SYNC_MODEL_READ_TIMEOUT_MS}`);
+    dataManagerInfo(`Model request start: id=${requestId}, kind=${kind}, systemChars=${systemPrompt.length}, promptChars=${userPrompt.length}, stream=true, readTimeout=${SYNC_MODEL_READ_TIMEOUT_MS}`);
     let profileRequest = kind.startsWith('profile.');
     let temperatures: number[] = onEventItem ? [0] : profileRequest ? [0, 0] : [0, 0.5, 1.0];
     try {
       for (let attempt = 0; attempt < temperatures.length; attempt++) {
+        this.ensureSyncRequestActive();
         if (profileRequest && profileBudget) {
           if (profileBudget.remaining <= 0) { throw new Error('本批画像多次未通过校验，已保留成功摘要，请检查模型服务后重试'); }
           profileBudget.remaining--;
@@ -1989,12 +2027,14 @@ export class DataPipelineModelClient implements ProfileBlockModel {
         let activityId = String(requestId) + '-' + String(attempt + 1);
         this.streamActivities.begin(activityId, kind, requestLabel || this.modelRequestLabel(kind), attempt + 1);
         let lastStreamDiagnosticAt = 0;
+        let repeatedOutput = false;
         let eventParser = new EventStreamParser();
         this.syncCalls++; this.syncInputChars += systemPrompt.length + userPrompt.length;
         let requestStarted = Date.now();
         let content = '';
         let truncated = false;
         let options: CloudChatCompletionOptions = {
+          operationId: operationId.length > 0 ? operationId : undefined,
           baseUrl: config.baseUrl,
           apiKey: config.apiKey,
           model: config.model,
@@ -2002,7 +2042,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
           temperature: temperature,
           readTimeout: SYNC_MODEL_READ_TIMEOUT_MS,
           maxTokens: kind.startsWith('profile.') ? PROFILE_SYNC_MAX_TOKENS : undefined,
-          logResponseContent: profileRequest ? false : undefined,
+          logResponseContent: false,
           separateReasoning: true,
           chatTemplateKwargs: {
             enable_thinking: false
@@ -2011,17 +2051,7 @@ export class DataPipelineModelClient implements ProfileBlockModel {
         try {
           let result = await this.cloudClient.chatCompletionStream(options, {
             onProgress: (value: CloudChatStreamProgress): void => {
-              let repeated = this.streamActivities.update(activityId, value, DebugSettings.isEnabled());
-              if (onEventItem && value.contentDelta.length > 0) {
-                eventParser.append(value.contentDelta).forEach((item: JsonMap) => { if (onEventItem) { onEventItem(item); } });
-              }
-              if (repeated) {
-                dataManagerInfo('SYNC_MODEL_REPEATED id=' + requestId + ' kind=' + kind +
-                  ' contentChars=' + value.contentChars + ' reasoningChars=' + value.reasoningChars);
-                // The transport catches callback errors and destroys only this
-                // HTTP request. Completed event checkpoints remain available.
-                throw new Error('MODEL_REPEATED_OUTPUT: 检测到重复片段，已中断当前' + this.modelRequestLabel(kind) + '请求');
-              }
+              repeatedOutput = this.streamActivities.update(activityId, value, DebugSettings.isEnabled());
               let now = Date.now();
               if (now - lastStreamDiagnosticAt >= 2000 || ['completed', 'buffered', 'failed'].includes(value.phase)) {
                 dataManagerInfo('SYNC_MODEL_STREAM id=' + requestId + ' attempt=' + (attempt + 1) + ' kind=' + kind +
@@ -2029,13 +2059,34 @@ export class DataPipelineModelClient implements ProfileBlockModel {
                   ' contentChars=' + value.contentChars + ' reasoningChars=' + value.reasoningChars + ' elapsedMs=' + (now - requestStarted));
                 lastStreamDiagnosticAt = now;
               }
+            },
+            onDataProgress: (value: CloudChatStreamProgress): void => {
+              this.ensureSyncRequestActive();
+              if (onEventItem && value.contentDelta.length > 0) {
+                eventParser.append(value.contentDelta).forEach((item: JsonMap) => { if (onEventItem) { onEventItem(item); } });
+              }
+              if (repeatedOutput) {
+                dataManagerInfo('SYNC_MODEL_REPEATED id=' + requestId + ' kind=' + kind +
+                  ' contentChars=' + value.contentChars + ' reasoningChars=' + value.reasoningChars);
+                throw new Error('MODEL_REPEATED_OUTPUT: 检测到重复片段，已中断当前' + this.modelRequestLabel(kind) + '请求');
+              }
             }
           });
+          this.ensureSyncRequestActive();
           content = result.content;
           truncated = result.finishReason === 'length' || result.finishReason === 'max_tokens';
         } catch (e) {
-          this.streamActivities.finish(activityId, (e as Error).message.includes('MODEL_REPEATED_OUTPUT') ? 'repeated' : 'failed');
-          throw new Error((e as Error).message);
+          this.ensureSyncRequestActive();
+          let message = (e as Error).message || '';
+          this.streamActivities.finish(activityId, message.includes('MODEL_REPEATED_OUTPUT') ? 'repeated' : 'failed');
+          let status = /^Cloud HTTP (\d{3})$/.exec(message);
+          if (status !== null) throw new Error('Cloud HTTP ' + status[1]);
+          if (/time(?:d)?[\s_-]*out|超时/i.test(message)) throw new Error('model request timeout');
+          if (/cancel|abort|取消|终止|已撤回/i.test(message)) throw new Error('模型请求已取消');
+          if (message.includes('MODEL_REPEATED_OUTPUT')) throw new Error('MODEL_REPEATED_OUTPUT');
+          if (message.startsWith('保存事件检查点失败')) throw new Error('保存事件检查点失败');
+          if (/登录|请先配置/.test(message)) throw new Error('请先登录并检查模型服务配置');
+          throw new Error('模型服务请求失败，请检查网络或配置后重试');
         } finally { this.syncWaitMs += Date.now() - requestStarted; }
         dataManagerInfo(`Model request response: id=${requestId}, kind=${kind}, attempt=${attempt + 1}/${temperatures.length}, temperature=${temperature}, ms=${Date.now() - startedAt}, responseChars=${content.length}`);
         try {
@@ -2050,20 +2101,19 @@ export class DataPipelineModelClient implements ProfileBlockModel {
           this.streamActivities.finish(activityId, 'succeeded');
           return payload;
         } catch (e) {
+          this.ensureSyncRequestActive();
           this.streamActivities.finish(activityId, 'invalid');
           let err = e as Error;
           let canRetry = !truncated && attempt + 1 < temperatures.length;
-          dataManagerError(`Model request parse failed: id=${requestId}, kind=${kind}, attempt=${attempt + 1}/${temperatures.length}, temperature=${temperature}, responseChars=${content.length}, retry=${canRetry}, error=${err.message}`);
-          // Chat output can contain personal details; diagnostics only need counts and the validation error.
-          if (kind !== 'chat.memory' && !kind.startsWith('profile.')) {
-            this.logRawModelOutput(requestId, kind, content);
-          }
+          dataManagerError(`Model request parse failed: id=${requestId}, kind=${kind}, attempt=${attempt + 1}/${temperatures.length}, temperature=${temperature}, responseChars=${content.length}, retry=${canRetry}, errorType=${err.name}`);
           if (!canRetry) {
+            let message = truncated ? (profileRequest ? '画像模型输出被截断，需要缩小本批输入' :
+              '模型输出被截断，本批未通过校验，请缩小输入或检查输出上限') : '模型输出未通过格式或内容校验，请稍后重试';
             if (kind === 'chat.memory') {
-              throw new ChatMemoryResponseError(err.message);
+              throw new ChatMemoryResponseError(message);
             }
-            if (profileRequest) { throw new ProfileResponseError(err.message); }
-            throw err;
+            if (profileRequest) { throw new ProfileResponseError(message); }
+            throw new Error(message);
           }
           if (onRetry) {
             onRetry(attempt + 2, temperatures.length);
@@ -2078,8 +2128,9 @@ export class DataPipelineModelClient implements ProfileBlockModel {
       }
       throw new Error('Model JSON parse retry exhausted');
     } catch (e) {
+      this.ensureSyncRequestActive();
       let err = e as Error;
-      dataManagerError(`Model request failed: id=${requestId}, kind=${kind}, baseUrl=${config.baseUrl}, ms=${Date.now() - startedAt}, error=${err.message}`);
+      dataManagerError(`Model request failed: id=${requestId}, kind=${kind}, ms=${Date.now() - startedAt}, errorType=${err.name}`);
       if (/time(?:d)?[\s_-]*out/i.test(err.message)) {
         let stage = kind.startsWith('profile.') ? '画像生成' : kind.startsWith('enrich.') ? '事件分析' :
           kind.startsWith('collection.') ? '采集分组' : kind.startsWith('entity.') ? '实体整理' :
@@ -2099,21 +2150,6 @@ export class DataPipelineModelClient implements ProfileBlockModel {
     if (kind === 'enrich.batch') { return '事件分析'; }
     if (kind === 'home.recommendation') { return '提醒分析'; }
     return '记忆整理';
-  }
-
-  private logRawModelOutput(requestId: number, kind: string, content: string): void {
-    let maxChunkLength = 1800;
-    if (content.length === 0) {
-      dataManagerError(`Model request raw output: id=${requestId}, kind=${kind}, chunk=1/1, text=`);
-      return;
-    }
-    let totalChunks = Math.ceil(content.length / maxChunkLength);
-    for (let index = 0; index < totalChunks; index++) {
-      let start = index * maxChunkLength;
-      let end = Math.min(content.length, start + maxChunkLength);
-      let chunk = content.substring(start, end);
-      dataManagerError(`Model request raw output: id=${requestId}, kind=${kind}, chunk=${index + 1}/${totalChunks}, text=${chunk}`);
-    }
   }
 
   private parseJsonObject(rawText: string): JsonMap {

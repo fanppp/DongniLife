@@ -1,7 +1,9 @@
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
-import { stringifyJsonCompat } from '../../utils/JsonCompat';
+import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
 import { AgentSandbox } from '../../services/agent/AgentSandbox';
 import { AgentAuditRecord, AgentToolCallRecord } from '../../services/agent/AgentTypes';
+import { LegacyAuditRecord, normalizeAgentAuditRecord } from '../../domain/agent/AgentAuditMigration';
+import { AtomicTextWriter } from './AtomicTextWriter';
 
 // 审计写入端口（设计稿 §4.6）：四方法显式区分 start/append/finish/fail，
 // 任一返回 false=写失败，订阅者只记 error+置 isPersisted=false，绝不影响 run 结果。
@@ -10,13 +12,17 @@ import { AgentAuditRecord, AgentToolCallRecord } from '../../services/agent/Agen
 // 终态唯一性由订阅者保证（§4.6）：finish/fail 互斥，单次 run 只调其一。
 
 export interface AuditWriter {
-  writeStart(record: AgentAuditRecord): boolean;
-  writeAppend(record: AgentAuditRecord): boolean;
-  writeFinish(record: AgentAuditRecord): boolean;
-  writeFail(record: AgentAuditRecord): boolean;
+  writeStart(record: AgentAuditRecord): Promise<boolean>;
+  writeAppend(record: AgentAuditRecord): Promise<boolean>;
+  writeFinish(record: AgentAuditRecord): Promise<boolean>;
+  writeFail(record: AgentAuditRecord): Promise<boolean>;
 }
 
 const CONTENT_PREVIEW_MAX_LENGTH = 500;
+
+export function auditRedactText(value: string): string {
+  return value.length === 0 ? '' : '[redacted]';
+}
 
 /** contentPreview 的唯一生成处（§8：只能由现有截断函数生成，不在循环层重复实现）。 */
 export function auditContentPreview(content: string): string {
@@ -29,11 +35,12 @@ export function auditContentPreview(content: string): string {
 export function createEmptyAuditRecord(runId: string, agentId: string, startedAt: string,
   userMessage: string, systemPromptSha256: string, model: string): AgentAuditRecord {
   return {
+    schemaVersion: 1,
     runId: runId,
     agentId: agentId,
     startedAt: startedAt,
     finishedAt: '',
-    userMessage: userMessage,
+    userMessage: auditRedactText(userMessage),
     systemPromptSha256: systemPromptSha256,
     model: model,
     registeredTools: [],
@@ -58,25 +65,45 @@ export class SandboxAuditWriter implements AuditWriter {
     this.sandbox = sandbox;
   }
 
-  writeStart(record: AgentAuditRecord): boolean {
+  async writeStart(record: AgentAuditRecord): Promise<boolean> {
     return this.write(record);
   }
 
-  writeAppend(record: AgentAuditRecord): boolean {
+  async writeAppend(record: AgentAuditRecord): Promise<boolean> {
     return this.write(record);
   }
 
-  writeFinish(record: AgentAuditRecord): boolean {
+  async writeFinish(record: AgentAuditRecord): Promise<boolean> {
     return this.write(record);
   }
 
-  writeFail(record: AgentAuditRecord): boolean {
+  async writeFail(record: AgentAuditRecord): Promise<boolean> {
     return this.write(record);
   }
 
-  private write(record: AgentAuditRecord): boolean {
+  private async write(record: AgentAuditRecord): Promise<boolean> {
     try {
-      this.sandbox.writeJsonAtomic('audit/' + record.runId + '.json', record as Object);
+      if (record.schemaVersion !== undefined && record.schemaVersion !== 1) return false;
+      let path = 'audit/' + record.runId + '.json';
+      let safe: AgentAuditRecord = {
+        schemaVersion: 1,
+        runId: record.runId, agentId: record.agentId, startedAt: record.startedAt, finishedAt: record.finishedAt,
+        userMessage: auditRedactText(record.userMessage), systemPromptSha256: record.systemPromptSha256,
+        model: record.model, registeredTools: record.registeredTools.slice(), iterations: record.iterations,
+        toolCallCount: record.toolCallCount, toolCalls: record.toolCalls.map((call: AgentToolCallRecord): AgentToolCallRecord => ({
+          toolName: call.toolName, argumentsText: auditRedactText(call.argumentsText), success: call.success,
+          terminal: call.terminal, contentPreview: auditRedactText(call.contentPreview)
+        })), reachedLimit: record.reachedLimit, finishReason: record.finishReason,
+        content: auditRedactText(record.content), memoryEntryCount: record.memoryEntryCount,
+        toolCallsComplete: record.toolCallsComplete
+      };
+      await AtomicTextWriter.writeChecked(this.sandbox.storageRef(), this.sandbox.resolve(path),
+        stringifyJsonCompat(safe as Object, 2) + '\n', (): boolean => {
+          let content = this.sandbox.readTextForUpdate(path);
+          if (content === null) return true;
+          let previous = parseJsonCompat<LegacyAuditRecord | null>(content);
+          return normalizeAgentAuditRecord(previous, record.agentId, record.runId) !== null;
+        });
       return true;
     } catch (e) {
       return false;
@@ -103,33 +130,33 @@ export class FailingAuditWriter implements AuditWriter {
     this.delegate = delegate === undefined ? null : delegate;
   }
 
-  writeStart(record: AgentAuditRecord): boolean {
+  async writeStart(record: AgentAuditRecord): Promise<boolean> {
     this.calls.push('start');
     return this.apply('start', this.config.failStart, record);
   }
 
-  writeAppend(record: AgentAuditRecord): boolean {
+  async writeAppend(record: AgentAuditRecord): Promise<boolean> {
     this.calls.push('append');
     return this.apply('append', this.config.failAppend, record);
   }
 
-  writeFinish(record: AgentAuditRecord): boolean {
+  async writeFinish(record: AgentAuditRecord): Promise<boolean> {
     this.calls.push('finish');
     return this.apply('finish', this.config.failFinish, record);
   }
 
-  writeFail(record: AgentAuditRecord): boolean {
+  async writeFail(record: AgentAuditRecord): Promise<boolean> {
     this.calls.push('fail');
     return this.apply('fail', this.config.failFail, record);
   }
 
-  private apply(stage: string, shouldFail: boolean, record: AgentAuditRecord): boolean {
+  private async apply(stage: string, shouldFail: boolean, record: AgentAuditRecord): Promise<boolean> {
     if (shouldFail) {
       this.persisted = false;
       return false;
     }
     if (this.delegate !== null) {
-      let ok = this.delegateWrite(stage, record);
+      let ok = await this.delegateWrite(stage, record);
       if (!ok) {
         this.persisted = false;
       }
@@ -138,7 +165,7 @@ export class FailingAuditWriter implements AuditWriter {
     return true;
   }
 
-  private delegateWrite(stage: string, record: AgentAuditRecord): boolean {
+  private async delegateWrite(stage: string, record: AgentAuditRecord): Promise<boolean> {
     let writer = this.delegate as AuditWriter;
     if (stage === 'start') {
       return writer.writeStart(record);

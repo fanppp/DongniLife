@@ -1,6 +1,7 @@
 import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
+import { ImageEncodingPort } from '../../ports/platform/ImageEncodingPort';
 
 // 图片编码器（设计稿 §4.4）：URI→jpeg data URL 的唯一编码点，从 Index 原样抽出。
 // UI 边界传 uris，adapter 步 0' 调本模块；转发路径（dataUrls）不经过这里（零重编码）。
@@ -13,7 +14,8 @@ function fileIoOpenTarget(uri: string): string {
   return normalized;
 }
 
-export class AgentImageEncoder {
+export class AgentImageEncoder implements ImageEncodingPort {
+  encodeUri(uri: string): Promise<string> { return AgentImageEncoder.encodeUri(uri); }
   static async encodeUri(uri: string): Promise<string> {
     let imageFile: fileIo.File | null = null;
     let imageSource: image.ImageSource | null = null;

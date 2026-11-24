@@ -1,5 +1,5 @@
-export const CHAT_MODE_CLOUD_AGENT: string = 'cloud_agent';
-export const CHAT_MODE_LOCAL_INFERENCE: string = 'local_inference';
+import { CHAT_MODE_CLOUD_AGENT, CHAT_MODE_LOCAL_INFERENCE } from '../../domain/chat/ChatMode';
+export { CHAT_MODE_CLOUD_AGENT, CHAT_MODE_LOCAL_INFERENCE, chatModeLabel } from '../../domain/chat/ChatMode';
 export const CLOUD_AGENT_DEFAULT_OUTPUT: string = '请先配置 Planner 和 Decider 云端服务';
 export const CHAT_COMPOSER_MIN_HEIGHT: number = 58;
 export const CHAT_COMPOSER_LINE_HEIGHT: number = 22;
@@ -12,13 +12,6 @@ export function chatPageBackgroundColor(hasConversationContent: boolean): string
 
 export function isSupportedChatMode(mode: string): boolean {
   return mode === CHAT_MODE_CLOUD_AGENT || mode === CHAT_MODE_LOCAL_INFERENCE;
-}
-
-export function chatModeLabel(mode: string): string {
-  if (mode === CHAT_MODE_LOCAL_INFERENCE) {
-    return '本地推理';
-  }
-  return '云端智能体';
 }
 
 export function chatModePlaceholder(mode: string): string {

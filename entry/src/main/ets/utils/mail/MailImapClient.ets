@@ -2,6 +2,7 @@ import { socket } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { AppLogger } from '../AppLogger';
 import { AppRequests } from '../AppRequests';
+import { ManagedCancellationToken } from '../../agent-core/runtime/OperationLifecycle';
 import { MAIL_CREDENTIAL_MISSING_MESSAGE } from './MailCredentialStore';
 import { DataManagerProgress, DataManagerProgressCallback } from '../../datamanager/DataManagerTypes';
 import { MailSettings, MailItem, MailSnapshot, MailReadResult, mailDay, mailDayBounds, validateMailSettings, MAIL_RETENTION_DAYS } from './MailTypes';
@@ -9,6 +10,7 @@ import { ImapFrames, imapFetch, imapField, imapBody, mailBodyPart, mailQuoted, m
   mailPlainHtml, mailInternalDate, mailSearchDate } from './MailImapCodec';
 
 const BODY_LIMIT: number = 65536;
+export const MAIL_SOCKET_CLOSE_FAILED: string = 'mail_socket_close_failed';
 
 export class MailImapClient {
   private connection: socket.TLSSocket = socket.constructTLSSocketInstance();
@@ -19,6 +21,11 @@ export class MailImapClient {
   private sequence: number = 0;
   private deadline: number = Date.now() + 180000;
   private closed: boolean = false;
+  private closePromise: Promise<void> | null = null;
+  private closeFailed: boolean = false;
+  private bindPromise: Promise<void> | null = null;
+  private connectPromise: Promise<void> | null = null;
+  private connectPending: boolean = false;
   private unregister: (() => void) | null = null;
 
   private fail(message: string): void {
@@ -71,12 +78,14 @@ export class MailImapClient {
     }
   }
   private async open(settings: MailSettings): Promise<void> {
+    if (this.closed) throw new Error('邮箱连接已取消');
     this.unregister = AppRequests.registerExternalRequest((): void => { this.close(); });
     let timer = setTimeout((): void => { this.fail('邮箱TLS连接超时'); this.close(); }, 20000);
     try {
       // NetworkKit initializes the native TLS socket on bind. Subscribe only
       // after it succeeds; the OS chooses the interface and an ephemeral port.
-      await this.connection.bind({ address: '0.0.0.0', family: 1, port: 0 });
+      this.bindPromise = this.connection.bind({ address: '0.0.0.0', family: 1, port: 0 });
+      await this.bindPromise;
       if (this.closed) { throw new Error('邮箱连接已取消'); }
       this.connection.on('message', (message: socket.SocketMessageInfo): void => {
         try {
@@ -87,25 +96,47 @@ export class MailImapClient {
       });
       this.connection.on('close', (): void => { this.fail('邮箱连接已关闭，请重试'); });
       this.connection.on('error', (): void => { this.fail('邮箱网络或TLS连接异常，请检查网络、服务器域名及证书'); });
-      await this.connection.connect({ address: { address: settings.host, port: settings.port, family: 1 },
+      if (this.closed) throw new Error('邮箱连接已取消');
+      this.connectPromise = this.connection.connect({ address: { address: settings.host, port: settings.port, family: 1 },
         secureOptions: { protocols: [socket.Protocol.TLSv12, socket.Protocol.TLSv13] },
         skipRemoteValidation: false, timeout: 20000 });
+      this.connectPending = true;
+      try { await this.connectPromise; } finally { this.connectPending = false; }
       if (this.closed || this.failure) { throw new Error(this.failure || '邮箱连接已取消'); }
       let greeting = await this.next();
       if (!greeting.startsWith('* OK')) { throw new Error('目标不是可用的IMAP加密收信服务'); }
     } catch (e) { throw new Error('邮箱加密连接失败，请检查网络、域名和TLS端口（通常993），不支持明文143端口'); }
     finally { clearTimeout(timer); }
   }
-  close(): void {
-    if (this.closed) { return; }
+  close(): Promise<void> {
+    if (this.closePromise !== null) return this.closePromise;
     this.closed = true;
-    if (this.unregister !== null) { this.unregister(); this.unregister = null; }
     this.fail('邮箱连接已结束');
-    this.connection.close().catch((): void => {});
+    let binding = this.bindPromise;
+    let connecting = this.connectPending ? this.connectPromise : null;
+    this.closePromise = Promise.resolve().then(async (): Promise<void> => {
+      if (binding === null) return;
+      try { await binding; } catch (_error) {}
+      await this.connection.close();
+      if (connecting !== null) {
+        let connected = false;
+        try { await connecting; connected = true; } catch (_error) {}
+        if (connected) await this.connection.close();
+      }
+    }).then((): void => {
+      if (this.unregister !== null) { this.unregister(); this.unregister = null; }
+    }, (_error: Error): void => { this.closeFailed = true; throw new Error(MAIL_SOCKET_CLOSE_FAILED); });
+    this.closePromise.catch((_error: Error): void => {});
+    return this.closePromise;
+  }
+  retryClose(): Promise<void> {
+    if (this.closeFailed) { this.closePromise = null; this.closeFailed = false; }
+    return this.close();
   }
 
   async readToday(settings: MailSettings, secret: string, accountKey: string, cached: MailSnapshot,
-    now: number = Date.now(), days: number = 1, progress?: DataManagerProgressCallback): Promise<MailReadResult> {
+    now: number = Date.now(), days: number = 1, progress?: DataManagerProgressCallback,
+    cancellation?: ManagedCancellationToken): Promise<MailReadResult> {
     if (!Number.isInteger(days) || days < 1 || days > MAIL_RETENTION_DAYS) { throw new Error('邮件读取范围无效'); }
     let bounds = mailDayBounds(now, days);
     AppLogger.info('Mail', 'read begin days=' + days + ' limit=' + settings.maxMessages);
@@ -115,7 +146,9 @@ export class MailImapClient {
         progress(value);
       }
     };
+    let unsubscribe = cancellation === undefined ? (): void => {} : cancellation.subscribe((): void => { this.close(); });
     try {
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('邮箱读取已取消');
       validateMailSettings(settings);
       if (!secret || /[\x00-\x1f\x7f]/.test(secret)) { throw new Error(MAIL_CREDENTIAL_MISSING_MESSAGE); }
       report('连接邮箱', '正在建立加密连接，请稍候', 0, 0, 2);
@@ -224,8 +257,9 @@ export class MailImapClient {
       if (candidates.some((uid: number): boolean => fetched.indexOf(uid) < 0)) { partial = true; }
       items.sort((a: MailItem, b: MailItem): number => b.receivedAt - a.receivedAt);
       report('邮件读取完成', '已读取 ' + items.length + ' 封近 ' + days + ' 天邮件', items.length, items.length, 60);
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('邮箱读取已取消');
       AppLogger.info('Mail', 'read finished count=' + items.length + ' partial=' + partial);
       return { uidValidity: uidValidity, items: items, partial: partial };
-    } finally { this.close(); }
+    } finally { unsubscribe(); await this.close(); }
   }
 }

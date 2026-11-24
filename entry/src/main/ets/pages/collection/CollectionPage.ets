@@ -8,7 +8,7 @@ import {
   CollectionGroupViewModel,
   CollectionViewModel
 } from '../../datamanager/DataManagerTypes';
-import { collectionViewModelByTabIndex, createEmptyCollectionViewModels } from '../../datamanager/DataManagerFacade';
+import { collectionViewModelByTabIndex, createEmptyCollectionViewModels } from '../../domain/collection/CollectionInitialState';
 import { dataManagerInfo } from '../../datamanager/DataManagerLog';
 import { DEBUG_ENABLED_STORAGE_KEY } from '../../utils/DebugSettings';
 import { memorySceneConfigs, normalizeMemorySceneId, WorkflowSceneConfig } from '../../utils/WorkflowSceneConfig';

@@ -2,11 +2,12 @@ import {
   CloudChatCompletionOptions,
   CloudChatCompletionResult,
   CloudChatCompletionStreamCallbacks,
+  CloudChatStreamProgress,
   CloudChatMessage,
   CloudModelPort,
   CloudToolCall,
   CloudToolCallFunction
-} from '../../utils/CloudModelClient';
+} from '../../ports/model/CloudModelPort';
 
 // 评测替身（设计稿 §4.7）：按脚本步骤实现 CloudModelPort，覆盖 AgentRuntime loop 全链路。
 // 一致性约束（§8）：同一脚本步骤同时驱动 chatCompletion（直接返回完整结果）与
@@ -25,13 +26,19 @@ export interface ScriptedModelPortOptions {
   hangOnStep?: number;       // 第几步（0 起）挂起等待 cancel，缺省不挂起
 }
 
+interface ScriptedPendingRequest {
+  operationId: string;
+  reject: (error: Error) => void;
+}
+
 export class ScriptedModelPort implements CloudModelPort {
   private steps: ScriptedStep[];
   private cursor: number = 0;
   private chunkSize: number;
   private hangOnStep: number;
   private cancelRequested: boolean = false;
-  private pendingRejects: Array<(err: Error) => void> = [];
+  private pendingRejects: ScriptedPendingRequest[] = [];
+  private cancelledOperations: Set<string> = new Set<string>();
   streamCallCount: number = 0;
   nonStreamCallCount: number = 0;
 
@@ -44,27 +51,46 @@ export class ScriptedModelPort implements CloudModelPort {
 
   chatCompletion(options: CloudChatCompletionOptions): Promise<CloudChatCompletionResult> {
     this.nonStreamCallCount += 1;
+    let operationId = options.operationId === undefined ? '' : options.operationId;
+    if (this.cancelledOperations.has(operationId)) return Promise.reject(new Error('request cancelled by client'));
     if (this.cursor === this.hangOnStep) {
-      return this.hangUntilCancelled();
+      return this.hangUntilCancelled(operationId);
     }
     return Promise.resolve(this.nextResult());
   }
 
-  chatCompletionStream(options: CloudChatCompletionOptions,
+  async chatCompletionStream(options: CloudChatCompletionOptions,
     callbacks: CloudChatCompletionStreamCallbacks): Promise<CloudChatCompletionResult> {
     this.streamCallCount += 1;
+    let operationId = options.operationId === undefined ? '' : options.operationId;
+    if (this.cancelledOperations.has(operationId)) throw new Error('request cancelled by client');
     if (this.cursor === this.hangOnStep) {
-      return this.hangUntilCancelled();
+      return await this.hangUntilCancelled(operationId);
     }
     let result = this.nextResult();
-    if (callbacks.onContentDelta !== undefined) {
-      let content = result.content;
-      for (let i = 0; i < content.length; i += this.chunkSize) {
-        let end = Math.min(i + this.chunkSize, content.length);
-        callbacks.onContentDelta(content.substring(i, end));
+    let content = result.content;
+    this.emitProgress(callbacks, 'waiting', '', 0, result.finishReason);
+    for (let i = 0; i < content.length; i += this.chunkSize) {
+      if (this.cancelledOperations.has(operationId)) throw new Error('request cancelled by client');
+      let end = Math.min(i + this.chunkSize, content.length);
+      let delta = content.substring(i, end);
+      if (callbacks.onContentDelta !== undefined) {
+        try { callbacks.onContentDelta(delta); } catch (_error) {}
       }
+      this.emitProgress(callbacks, 'receiving', delta, end, result.finishReason);
     }
-    return Promise.resolve(result);
+    if (this.cancelledOperations.has(operationId)) throw new Error('request cancelled by client');
+    this.emitProgress(callbacks, 'completed', '', content.length, result.finishReason);
+    return result;
+  }
+
+  private emitProgress(callbacks: CloudChatCompletionStreamCallbacks, phase: string, delta: string,
+    contentChars: number, finishReason: string): void {
+    let progress: CloudChatStreamProgress = { phase: phase, responseCode: phase === 'waiting' ? -1 : 200,
+      receivedBytes: contentChars, contentChars: contentChars, reasoningChars: 0, contentDelta: delta,
+      reasoningDelta: '', finishReason: phase === 'completed' ? finishReason : '' };
+    if (callbacks.onProgress !== undefined) { try { callbacks.onProgress(progress); } catch (_error) {} }
+    if (delta.length > 0 && callbacks.onDataProgress !== undefined) callbacks.onDataProgress(progress);
   }
 
   cancelActiveRequests(): void {
@@ -72,21 +98,29 @@ export class ScriptedModelPort implements CloudModelPort {
     let rejects = this.pendingRejects.slice();
     this.pendingRejects = [];
     for (let i = 0; i < rejects.length; i++) {
-      rejects[i](new Error('request cancelled by client'));
+      rejects[i].reject(new Error('request cancelled by client'));
     }
+  }
+
+  cancelOperation(operationId: string): void {
+    if (operationId.length === 0) return;
+    this.cancelledOperations.add(operationId);
+    let pending = this.pendingRejects.filter((item: ScriptedPendingRequest): boolean => item.operationId === operationId);
+    this.pendingRejects = this.pendingRejects.filter((item: ScriptedPendingRequest): boolean => item.operationId !== operationId);
+    for (let i = 0; i < pending.length; i++) pending[i].reject(new Error('request cancelled by client'));
   }
 
   wasCancelRequested(): boolean {
     return this.cancelRequested;
   }
 
-  private hangUntilCancelled(): Promise<CloudChatCompletionResult> {
+  private hangUntilCancelled(operationId: string): Promise<CloudChatCompletionResult> {
     return new Promise<CloudChatCompletionResult>((_resolve, reject) => {
       if (this.cancelRequested) {
         reject(new Error('request cancelled by client'));
         return;
       }
-      this.pendingRejects.push(reject);
+      this.pendingRejects.push({ operationId: operationId, reject: reject });
     });
   }
 

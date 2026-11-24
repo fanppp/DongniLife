@@ -1,16 +1,10 @@
+import { AiGeneratedContentMetadata } from '../domain/share/ProfileShareTypes';
+export { AiGeneratedContentMetadata } from '../domain/share/ProfileShareTypes';
+
 export const AI_GENERATED_LABEL_TEXT: string = 'AI生成';
 export const AI_GENERATED_TEXT_NOTICE: string = '【AI生成内容】';
 export const AI_GENERATED_SERVICE_PROVIDER: string = 'MobiInfer LLM Chat';
 export const AI_GENERATED_CONTENT_PROPERTY: string = 'ai_generated';
-
-export interface AiGeneratedContentMetadata {
-  generatedContent: boolean;
-  contentProperty: string;
-  serviceProvider: string;
-  contentId: string;
-  generatedAt: string;
-  explicitLabel: string;
-}
 
 export function createAiGeneratedContentMetadata(contentId: string,
   generatedAt: string): AiGeneratedContentMetadata {

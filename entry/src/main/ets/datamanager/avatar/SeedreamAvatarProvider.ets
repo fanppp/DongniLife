@@ -3,6 +3,7 @@ import { AiServiceAccess } from '../../utils/AiServiceAccess';
 import { http } from '@kit.NetworkKit';
 import { JSON as ArkJSON, util } from '@kit.ArkTS';
 import { parseJsonCompat } from '../../utils/JsonCompat';
+import { ManagedCancellationToken, ManagedResource, ManagedResourceLease, ManagedResourceRegistry } from '../../agent-core/runtime/OperationLifecycle';
 import {
   AvatarGenerationParams,
   AvatarProviderConfig,
@@ -79,20 +80,31 @@ export function normalizeSeedreamImageBase64(raw: string): string {
   return seedreamFirstDataString(raw, 'b64_json');
 }
 
+class AvatarHttpResource implements ManagedResource {
+  private request: http.HttpRequest | null = null;
+  attach(request: http.HttpRequest): void { this.request = request; }
+  async close(): Promise<void> {
+    if (this.request !== null && !AppRequests.destroyHttp(this.request)) throw new Error('avatar request remains active');
+  }
+}
+
 export class SeedreamAvatarProvider {
-  async generateTextToImage(config: AvatarProviderConfig, request: AvatarProviderRequest): Promise<AvatarProviderResult> {
-    return this.generate(config, request, '');
+  async generateTextToImage(config: AvatarProviderConfig, request: AvatarProviderRequest,
+    cancellation?: ManagedCancellationToken, resources?: ManagedResourceRegistry): Promise<AvatarProviderResult> {
+    return this.generate(config, request, '', cancellation, resources);
   }
 
-  async generateImageToImage(config: AvatarProviderConfig, request: AvatarProviderRequest): Promise<AvatarProviderResult> {
+  async generateImageToImage(config: AvatarProviderConfig, request: AvatarProviderRequest,
+    cancellation?: ManagedCancellationToken, resources?: ManagedResourceRegistry): Promise<AvatarProviderResult> {
     let sourceImage = request.sourceImage.trim();
     if (sourceImage.length === 0) {
       throw new Error('Seedream image-to-image requires a source image');
     }
-    return this.generate(config, request, sourceImage);
+    return this.generate(config, request, sourceImage, cancellation, resources);
   }
 
-  async downloadImageToBase64(url: string, timeoutMs: number): Promise<string> {
+  async downloadImageToBase64(url: string, timeoutMs: number, cancellation?: ManagedCancellationToken,
+    resources?: ManagedResourceRegistry): Promise<string> {
     AiServiceAccess.requireAllowed();
     let normalizedUrl = url.trim();
     if (normalizedUrl.length === 0) {
@@ -105,9 +117,8 @@ export class SeedreamAvatarProvider {
       expectDataType: http.HttpDataType.ARRAY_BUFFER
     };
 
-    let httpReq = AppRequests.createHttp();
     try {
-      let response = await httpReq.request(normalizedUrl, requestOptions);
+      let response = await this.requestHttp(normalizedUrl, requestOptions, cancellation, resources);
       AiServiceAccess.requireAllowed();
       if (response.responseCode < 200 || response.responseCode >= 300) {
         throw new Error(`Seedream image download HTTP ${response.responseCode}: ${response.result}`);
@@ -118,13 +129,11 @@ export class SeedreamAvatarProvider {
     } catch (e) {
       let err = e as Error;
       throw err;
-    } finally {
-      AppRequests.destroyHttp(httpReq);
     }
   }
 
   private async generate(config: AvatarProviderConfig, request: AvatarProviderRequest,
-    image: string): Promise<AvatarProviderResult> {
+    image: string, cancellation?: ManagedCancellationToken, resources?: ManagedResourceRegistry): Promise<AvatarProviderResult> {
     AiServiceAccess.requireAllowed();
     let imageBaseUrl = config.imageBaseUrl.trim();
     if (imageBaseUrl.length === 0) {
@@ -160,9 +169,8 @@ export class SeedreamAvatarProvider {
       expectDataType: http.HttpDataType.STRING
     };
 
-    let httpReq = AppRequests.createHttp();
     try {
-      let response = await httpReq.request(imageBaseUrl, requestOptions);
+      let response = await this.requestHttp(imageBaseUrl, requestOptions, cancellation, resources);
       AiServiceAccess.requireAllowed();
       if (response.responseCode < 200 || response.responseCode >= 300) {
         throw new Error(`Seedream HTTP ${response.responseCode}: ${response.result}`);
@@ -171,7 +179,7 @@ export class SeedreamAvatarProvider {
       let imageBase64 = normalizeSeedreamImageBase64(raw);
       let imageUrl = normalizeSeedreamImageUrl(raw);
       if (imageBase64.length === 0 && imageUrl.length > 0) {
-        imageBase64 = await this.downloadImageToBase64(imageUrl, config.timeoutMs);
+        imageBase64 = await this.downloadImageToBase64(imageUrl, config.timeoutMs, cancellation, resources);
       }
       if (imageBase64.length === 0) {
         throw new Error('Seedream response has no image data');
@@ -196,8 +204,38 @@ export class SeedreamAvatarProvider {
     } catch (e) {
       let err = e as Error;
       throw err;
+    }
+  }
+
+  private async requestHttp(url: string, options: http.HttpRequestOptions,
+    cancellation?: ManagedCancellationToken, resources?: ManagedResourceRegistry): Promise<http.HttpResponse> {
+    if (cancellation !== undefined && cancellation.cancelled) throw new Error('请求已取消');
+    let request: http.HttpRequest | null = null;
+    let resource = new AvatarHttpResource();
+    let lease: ManagedResourceLease | undefined = undefined;
+    let unsubscribe: () => void = (): void => {};
+    try {
+      if (resources !== undefined) {
+        let registered = resources.register('network', resource);
+        lease = registered;
+      }
+      request = AppRequests.createHttp();
+      resource.attach(request);
+      if (resources !== undefined && lease !== undefined) {
+        let registered = lease;
+        AppRequests.onHttpDestroyed(request, (): void => { resources.confirmClosed(registered); });
+      }
+      let pending = AppRequests.requestCancellable(request, url, options);
+      let activeRequest = request;
+      if (cancellation !== undefined) unsubscribe = cancellation.subscribe((): void => AppRequests.cancelHttp(activeRequest));
+      let response = await pending;
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('请求已取消');
+      return response;
     } finally {
-      AppRequests.destroyHttp(httpReq);
+      unsubscribe();
+      if ((request === null || AppRequests.destroyHttp(request)) && resources !== undefined && lease !== undefined) {
+        resources.unregister(lease);
+      }
     }
   }
 }

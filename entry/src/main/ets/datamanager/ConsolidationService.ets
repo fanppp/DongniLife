@@ -2,6 +2,7 @@ import { JSON as ArkJSON } from '@kit.ArkTS';
 import { DataManagerPaths } from './DataManagerPaths';
 import { DataManagerStorage } from './DataManagerStorage';
 import { DataPipelineModelClient } from './DataPipelineModelClient';
+import { SyncCancelledError } from '../domain/data/SyncCancelledError';
 import { dataManagerInfo, dataManagerWarn } from './DataManagerLog';
 import {
   AggregatedRecord,
@@ -99,12 +100,15 @@ export class ConsolidationService {
     this.modelClient = modelClient;
   }
 
-  async consolidateAll(modelConfig: DataManagerModelConfig, dedupWindow: number = 5, progress?: DataManagerProgressCallback): Promise<ConsolidationResult> {
+  async consolidateAll(modelConfig: DataManagerModelConfig, dedupWindow: number = 5, progress?: DataManagerProgressCallback,
+    canContinue?: () => boolean): Promise<ConsolidationResult> {
+    this.ensureActive(canContinue);
     this.paths.ensureBaseDirs();
     this.emitProgress(progress, '扫描日志', '正在扫描 daily-log', 0, 100, 5);
     dataManagerInfo(`Consolidation start: dailyRoot=${this.paths.dailyLogRoot}, dedupWindow=${dedupWindow}, modelEnabled=${modelConfig.enabled}`);
     let entries = this.collectSourceEntries();
     let groups = this.groupEntriesByMonth(entries);
+    this.ensureActive(canContinue);
     this.writeOutputStateIndex(groups);
     this.emitProgress(progress, '扫描日志', `发现 ${entries.length} 条 daily-log`, 1, 100, 10);
     dataManagerInfo(`Consolidation collected: entries=${entries.length}, groups=${groups.length}`);
@@ -123,6 +127,7 @@ export class ConsolidationService {
     });
     dataManagerInfo(`Consolidation pending groups: pending=${pendingPlans.length}, skipped=${groups.length - pendingPlans.length}`);
     if (pendingPlans.length === 0) {
+      this.ensureActive(canContinue);
       this.saveOutputCatalog(groups, counts);
       this.emitProgress(progress, '整理日志', 'daily-log 无新增整理项', groups.length, Math.max(1, groups.length), 58);
       return {
@@ -136,10 +141,12 @@ export class ConsolidationService {
     let detailedProgress = pendingPlans.length === 1 ? progress : undefined;
     let tasks = pendingPlans.map((plan: EntryGroupPlan): (() => Promise<ConsolidationGroupResult>) => {
       return async (): Promise<ConsolidationGroupResult> => {
+        this.ensureActive(canContinue);
         this.emitProgress(progress, '整理日志', `整理 ${plan.group.fileName}`, completedGroups, pendingPlans.length,
           10 + Math.round(completedGroups * 45 / Math.max(1, pendingPlans.length)));
         dataManagerInfo(`Consolidation group start: month=${plan.group.month}, file=${plan.group.fileName}, entries=${plan.group.entries.length}, pending=${plan.pendingEntryCount}`);
-        let result = await this.consolidateGroup(plan.group, modelConfig, dedupWindow, detailedProgress);
+        let result = await this.consolidateGroup(plan.group, modelConfig, dedupWindow, detailedProgress, 12, 55, canContinue);
+        this.ensureActive(canContinue);
         completedGroups++;
         dataManagerInfo(`Consolidation group done: month=${plan.group.month}, file=${plan.group.fileName}, records=${result.records.length}, completed=${completedGroups}/${pendingPlans.length}`);
         this.emitProgress(progress, '整理日志', `已整理 ${completedGroups}/${pendingPlans.length} 个新增日志文件`, completedGroups, pendingPlans.length,
@@ -151,6 +158,7 @@ export class ConsolidationService {
       };
     });
     let results = await runLimitedTasks<ConsolidationGroupResult>(tasks, DEFAULT_CONSOLIDATION_GROUP_CONCURRENCY);
+    this.ensureActive(canContinue);
     let totalRecords = skippedRecords;
     let outputFiles = groups.length - pendingPlans.length;
     results.forEach((result: ConsolidationGroupResult) => {
@@ -168,15 +176,19 @@ export class ConsolidationService {
     };
   }
 
-  async consolidateChat(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback): Promise<string[]> {
+  async consolidateChat(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback,
+    canContinue?: () => boolean): Promise<string[]> {
+    this.ensureActive(canContinue);
     this.paths.ensureBaseDirs();
     let groups = this.groupEntriesByMonth(this.collectSourceEntries(true));
     let pending = this.planEntryGroups(groups).filter((plan: EntryGroupPlan): boolean => plan.pendingEntryCount > 0);
     this.emitProgress(progress, '整理聊天', '需更新 ' + pending.length + ' 个聊天记录分组', 0, pending.length, 10);
     for (let index = 0; index < pending.length; index++) {
+      this.ensureActive(canContinue);
       await this.consolidateGroup(pending[index].group, modelConfig, 5, progress,
-        10 + 45 * index / pending.length, 10 + 45 * (index + 1) / pending.length);
+        10 + 45 * index / pending.length, 10 + 45 * (index + 1) / pending.length, canContinue);
     }
+    this.ensureActive(canContinue);
     this.emitProgress(progress, '整理聊天', '聊天记录整理完成', pending.length, pending.length, 58);
     let relativePaths = groups.map((group: EntryGroup): string =>
       this.storage.relativePath(this.paths.outputsRoot, this.paths.outputStatePath(group.month, group.fileName)));
@@ -204,16 +216,18 @@ export class ConsolidationService {
         this.readConsolidatedState(this.paths.outputStatePath(group.month, group.fileName)).records.length);
       payload.record_counts = counts;
     }
+    this.ensureActive(canContinue);
     this.storage.writeJsonAtomic(path, payload);
     return relativePaths.map((relative: string): string => this.storage.join(this.paths.outputsRoot, relative));
   }
 
   async consolidateChanged(modelConfig: DataManagerModelConfig, changedPaths: string[], allPaths: string[],
-    progress?: DataManagerProgressCallback): Promise<ConsolidationResult> {
+    progress?: DataManagerProgressCallback, canContinue?: () => boolean): Promise<ConsolidationResult> {
+    this.ensureActive(canContinue);
     let catalogPath = this.storage.join(this.paths.outputsRoot, OUTPUT_STATE_INDEX_FILE_NAME);
     let previous = this.storage.readJson<ConsolidationOutputStateIndex | null>(catalogPath, null);
     if (!previous || previous.schema !== 'datamanager-consolidation-output-state-index-v1' || !previous.record_counts) {
-      return await this.consolidateAll(modelConfig, 5, progress);
+      return await this.consolidateAll(modelConfig, 5, progress, canContinue);
     }
     let previousCounts = previous.record_counts;
     let affected = stableUnique(changedPaths.map((path: string): string => path.substring(0, 7) + '/' + this.storage.basename(path) + '.state.json'));
@@ -225,10 +239,12 @@ export class ConsolidationService {
     let retained = previous.state_paths.filter((path: string): boolean => affected.indexOf(path) < 0);
     retained.forEach((path: string) => counts[path] = previousCounts[path] || 0);
     let tasks = groups.map((group: EntryGroup): (() => Promise<number>) => async (): Promise<number> => {
+      this.ensureActive(canContinue);
       this.emitProgress(progress, '整理变化日志', '整理 ' + group.fileName, 0, groups.length, 25);
-      return (await this.consolidateGroup(group, modelConfig, 5, progress)).records.length;
+      return (await this.consolidateGroup(group, modelConfig, 5, progress, 12, 55, canContinue)).records.length;
     });
     let results = await runLimitedTasks<number>(tasks, DEFAULT_CONSOLIDATION_GROUP_CONCURRENCY);
+    this.ensureActive(canContinue);
     groups.forEach((group: EntryGroup, index: number) => { let key = groupStateKey(group); retained.push(key); counts[key] = results[index]; });
     let document: ConsolidationOutputStateIndex = { schema: 'datamanager-consolidation-output-state-index-v1',
       generated_at: nowIsoLocal(), state_paths: stableUnique(retained).sort(), record_counts: counts };
@@ -373,7 +389,9 @@ export class ConsolidationService {
     this.storage.writeJsonAtomic(this.storage.join(this.paths.outputsRoot, OUTPUT_STATE_INDEX_FILE_NAME), payload as Object);
   }
 
-  private async consolidateGroup(group: EntryGroup, modelConfig: DataManagerModelConfig, dedupWindow: number, progress?: DataManagerProgressCallback, startPercent: number = 12, endPercent: number = 55): Promise<ConsolidatedState> {
+  private async consolidateGroup(group: EntryGroup, modelConfig: DataManagerModelConfig, dedupWindow: number, progress?: DataManagerProgressCallback,
+    startPercent: number = 12, endPercent: number = 55, canContinue?: () => boolean): Promise<ConsolidatedState> {
+    this.ensureActive(canContinue);
     let statePath = this.paths.outputStatePath(group.month, group.fileName);
     let markdownPath = this.paths.outputMarkdownPath(group.month, group.fileName);
     let state = this.readConsolidatedState(statePath);
@@ -392,7 +410,9 @@ export class ConsolidationService {
       return state;
     }
     this.emitProgress(progress, '拆分事实', `批量拆分 ${pendingEntries.length} 条日志`, 0, pendingEntries.length, startPercent);
+    this.ensureActive(canContinue);
     let factsBySource = await this.modelClient.splitEntriesIntoFacts(pendingEntries, modelConfig, group.entries);
+    this.ensureActive(canContinue);
     let totalFacts = 0;
     pendingEntries.forEach((entry: SourceEntry) => {
       totalFacts += (factsBySource[entry.source_ref] || []).length;
@@ -408,6 +428,7 @@ export class ConsolidationService {
     for (let entry of pendingEntries) {
       let facts = factsBySource[entry.source_ref] || [];
       for (let fact of facts) {
+        this.ensureActive(canContinue);
         processedFacts++;
         let percent = startPercent + Math.round((endPercent - startPercent) * processedFacts / Math.max(1, totalFacts));
         this.emitProgress(progress, '语义去重', `整理 ${group.fileName} (${processedFacts}/${Math.max(1, totalFacts)})`, processedFacts, Math.max(1, totalFacts), percent);
@@ -445,6 +466,7 @@ export class ConsolidationService {
           if (chat) { chatModelRequests++; }
           decision = await this.modelClient.decideDedup(fact, scopedRecords, modelConfig,
             chat ? CHAT_DEDUP_MODEL_LIMIT : dedupWindow, chatRequest);
+          this.ensureActive(canContinue);
         }
         let matchedRecord = this.findMatchedRecord(chat ? scopedRecords : records, decision);
         let decisionText = normalizeFreeText(decision.decision);
@@ -488,6 +510,7 @@ export class ConsolidationService {
       metadata: metadata,
       records: records
     };
+    this.ensureActive(canContinue);
     this.storage.writeJsonAtomic(statePath, nextState as Object);
     this.storage.writeTextAtomic(markdownPath, renderConsolidatedMarkdown(records));
     if (chatWindow) {
@@ -495,6 +518,10 @@ export class ConsolidationService {
         ' comparisons=' + chatModelRequests + ' duplicates=' + chatDuplicates);
     }
     return nextState;
+  }
+
+  private ensureActive(canContinue?: () => boolean): void {
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
   }
 
   private emitProgress(progress: DataManagerProgressCallback | undefined, stage: string, message: string, current: number, total: number, percent: number): void {

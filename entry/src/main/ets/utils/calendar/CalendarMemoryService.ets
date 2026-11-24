@@ -4,6 +4,8 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { stringifyJsonCompat } from '../JsonCompat';
 import { dataManagerInfo, dataManagerWarn } from '../../datamanager/DataManagerLog';
 import { CalendarMemoryStore } from './CalendarMemoryStore';
+import { SyncCancelledError } from '../../domain/data/SyncCancelledError';
+import { ManagedResourceAlertPort, ManagedResourceCloseReport } from '../../agent-core/runtime/OperationLifecycle';
 import { DataManagerProgress, DataManagerProgressCallback } from '../../datamanager/DataManagerTypes';
 import { CalendarMemorySnapshot, CalendarSource, CalendarSeries, CalendarOccurrence,
   calendarWindow, calendarSourceSelected, emptyCalendarSnapshot } from './CalendarMemoryPolicy';
@@ -24,11 +26,38 @@ interface CalendarReadStats {
   skippedOccurrences: number;
 }
 
-async function calendarReadWithDeadline<T>(operation: Promise<T>, phase: string, calendarId: number = -1): Promise<T> {
+class CalendarReadScope {
+  private pending: Promise<void>[] = [];
+  private readonly operationId: string;
+  private readonly alerts: ManagedResourceAlertPort | null;
+  private alerted: boolean = false;
+  constructor(operationId: string = '', alerts: ManagedResourceAlertPort | null = null) {
+    this.operationId = operationId; this.alerts = alerts;
+  }
+  track<T>(operation: Promise<T>): void {
+    let tracked = operation.then((): void => {}, (_error: Error): void => {});
+    this.pending.push(tracked);
+    tracked.then((): void => { this.pending = this.pending.filter((item: Promise<void>): boolean => item !== tracked); });
+  }
+  async drain(): Promise<void> {
+    while (this.pending.length > 0) await Promise.all(this.pending.slice());
+  }
+  reportTimeout(): void {
+    if (this.alerted || this.pending.length === 0 || this.alerts === null) return;
+    this.alerted = true;
+    let report: ManagedResourceCloseReport = { closed: 0, failures: this.pending.length,
+      failureDetails: [{ leaseId: 1, kind: 'provider', errorName: 'Timeout' }] };
+    try { this.alerts.resourceLeak(this.operationId, this.operationId, this.pending.length, report); } catch (_error) {}
+  }
+}
+
+async function calendarReadWithDeadline<T>(scope: CalendarReadScope, operation: Promise<T>, phase: string,
+  calendarId: number = -1): Promise<T> {
+  scope.track(operation);
   let started = Date.now();
   let timer: number = -1;
   let timeout = new Promise<T>((_resolve, reject): void => {
-    timer = setTimeout(() => { reject(new Error('读取系统日历超时，请稍后重试。')); }, 15000);
+    timer = setTimeout(() => { scope.reportTimeout(); reject(new Error('读取系统日历超时，请稍后重试。')); }, 15000);
   });
   try {
     let result = await Promise.race([operation, timeout]);
@@ -46,25 +75,45 @@ async function calendarReadWithDeadline<T>(operation: Promise<T>, phase: string,
 
 export class CalendarMemoryService {
   private static running: Promise<CalendarMemorySnapshot> | null = null;
+  private static readinessRunning: Promise<number> | null = null;
+  private static nextOperationId: number = 0;
 
-  static async canAutoRefresh(context: common.Context): Promise<boolean> {
+  static async canAutoRefresh(context: common.Context, canContinue?: () => boolean,
+    alerts: ManagedResourceAlertPort | null = null): Promise<boolean> {
+    if (canContinue !== undefined && !canContinue()) return false;
     let store = new CalendarMemoryStore(context.filesDir);
-    if (!store.settings().enabled) { return false; }
-    let granted = false;
+    let settings = store.settings();
+    if (!settings.enabled) return false;
+    let settingsVersion = stringifyJsonCompat(settings);
     try {
-      granted = await abilityAccessCtrl.createAtManager().checkAccessToken(context.applicationInfo.accessTokenId,
-        READ_PERMISSION) === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
-    } catch (e) { granted = false; }
-    if (!granted) {
-      // Permission checks never open a dialog or query the calendar provider.
-      // Preserve raw records but stop presenting a previously authorized cache.
-      let snapshot = store.snapshot();
-      let message = '日历未授权，已跳过自动更新；可到日历分析重新授权。';
-      if (snapshot.available || snapshot.error !== message) {
-        snapshot.available = false; snapshot.error = message; store.save(snapshot);
+      let grant = await CalendarMemoryService.readinessPermission(context, alerts);
+      if ((canContinue !== undefined && !canContinue()) || stringifyJsonCompat(store.settings()) !== settingsVersion) return false;
+      let granted = grant === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+      if (!granted) {
+        let snapshot = store.snapshot();
+        let message = '日历未授权，已跳过自动更新；可到日历分析重新授权。';
+        if (snapshot.available || snapshot.error !== message) {
+          snapshot.available = false; snapshot.error = message; store.save(snapshot);
+        }
       }
+      return granted;
+    } catch (_error) {
+      return false;
     }
-    return granted;
+  }
+
+  private static async readinessPermission(context: common.Context, alerts: ManagedResourceAlertPort | null): Promise<number> {
+    if (CalendarMemoryService.readinessRunning !== null) return await CalendarMemoryService.readinessRunning;
+    let scope = new CalendarReadScope('calendar-ready-' + (++CalendarMemoryService.nextOperationId).toString(), alerts);
+    let work = calendarReadWithDeadline(scope,
+      abilityAccessCtrl.createAtManager().checkAccessToken(context.applicationInfo.accessTokenId, READ_PERMISSION),
+      'readiness-permission');
+    let settled = (async (): Promise<number> => {
+      try { return await work; }
+      finally { await scope.drain(); CalendarMemoryService.readinessRunning = null; }
+    })();
+    CalendarMemoryService.readinessRunning = settled;
+    return await settled;
   }
 
   static async requestAccess(context: common.UIAbilityContext): Promise<void> {
@@ -75,11 +124,18 @@ export class CalendarMemoryService {
     }
   }
 
-  static async refresh(context: common.Context, progress?: DataManagerProgressCallback): Promise<CalendarMemorySnapshot> {
-    if (CalendarMemoryService.running !== null) { return CalendarMemoryService.running; }
-    let work = CalendarMemoryService.read(context, progress);
+  static async refresh(context: common.Context, progress?: DataManagerProgressCallback,
+    canContinue?: () => boolean, alerts: ManagedResourceAlertPort | null = null): Promise<CalendarMemorySnapshot> {
+    CalendarMemoryService.ensureActive(canContinue);
+    if (CalendarMemoryService.running !== null) throw new Error('日历正在同步，请稍候');
+    let scope = new CalendarReadScope('calendar-' + (++CalendarMemoryService.nextOperationId).toString(), alerts);
+    let work = CalendarMemoryService.read(context, scope, progress, canContinue);
     CalendarMemoryService.running = work;
-    try { return await work; } finally { CalendarMemoryService.running = null; }
+    try { return await work; } finally { await scope.drain(); CalendarMemoryService.running = null; }
+  }
+
+  private static ensureActive(canContinue?: () => boolean): void {
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
   }
 
   private static report(progress: DataManagerProgressCallback | undefined, stage: string, message: string,
@@ -90,7 +146,9 @@ export class CalendarMemoryService {
     }
   }
 
-  private static async read(context: common.Context, progress?: DataManagerProgressCallback): Promise<CalendarMemorySnapshot> {
+  private static async read(context: common.Context, scope: CalendarReadScope, progress?: DataManagerProgressCallback,
+    canContinue?: () => boolean): Promise<CalendarMemorySnapshot> {
+    CalendarMemoryService.ensureActive(canContinue);
     let store = new CalendarMemoryStore(context.filesDir);
     let settings = store.settings();
     if (!settings.enabled) { return store.snapshot(); }
@@ -100,23 +158,29 @@ export class CalendarMemoryService {
     let stats: CalendarReadStats = { missingDefinitions: 0, recoveredDefinitions: 0, instanceFallbacks: 0,
       disappearedEvents: 0, skippedOccurrences: 0 };
     try {
-      let grant = await abilityAccessCtrl.createAtManager().checkAccessToken(context.applicationInfo.accessTokenId, READ_PERMISSION);
+      let grant = await calendarReadWithDeadline(scope,
+        abilityAccessCtrl.createAtManager().checkAccessToken(context.applicationInfo.accessTokenId, READ_PERMISSION),
+        'permission');
+      CalendarMemoryService.ensureActive(canContinue);
       if (grant !== abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
         throw new Error('日历读取权限未授予或已撤销，请重新授权。');
       }
       let manager = calendarManager.getCalendarManager(context);
       CalendarMemoryService.report(progress, '读取日历', '正在获取已授权的日历列表', 0, 0, 3);
-      let calendars = await calendarReadWithDeadline(manager.getAllCalendars(), 'calendars');
+      CalendarMemoryService.ensureActive(canContinue);
+      let calendars = await calendarReadWithDeadline(scope, manager.getAllCalendars(), 'calendars');
+      CalendarMemoryService.ensureActive(canContinue);
       let window = calendarWindow(Date.now(), settings.pastDays);
       let next = emptyCalendarSnapshot();
       next.windowStart = window[0]; next.windowEnd = window[1];
       let completed = 0;
       for (let calendar of calendars) {
+        CalendarMemoryService.ensureActive(canContinue);
         let account = calendar.getAccount();
         let source: CalendarSource = { id: calendar.id, name: account.displayName || '个人日历', type: account.type };
         next.sources.push(source);
         if (calendarSourceSelected(source, settings)) {
-          await CalendarMemoryService.readCalendar(calendar, source, next, stats, progress, completed, calendars.length);
+          await CalendarMemoryService.readCalendar(calendar, source, next, stats, scope, progress, completed, calendars.length, canContinue);
         }
         completed++;
         CalendarMemoryService.report(progress, '读取日历', '已检查 ' + completed + '/' + calendars.length + ' 个日历',
@@ -134,6 +198,7 @@ export class CalendarMemoryService {
         next.readWarning = '有 ' + stats.skippedOccurrences + ' 项异常日程暂未读取，其余日程已更新，可稍后重新同步。';
       }
       CalendarMemoryService.report(progress, '保存日历', '正在保存本次日程', 0, 0, 95);
+      CalendarMemoryService.ensureActive(canContinue);
       // Publish only after every selected source and its recheck succeeded.
       // Unreadable rows are explicit warnings; provider failures retain the old snapshot.
       store.save(next);
@@ -147,6 +212,7 @@ export class CalendarMemoryService {
         next.occurrences.length, next.occurrences.length, 100);
       return next;
     } catch (e) {
+      if (e instanceof SyncCancelledError || (canContinue !== undefined && !canContinue())) throw new SyncCancelledError();
       let error = e as Error;
       // Preserve raw records on failure; suppress their use until access is restored.
       let current = store.snapshot();
@@ -161,14 +227,16 @@ export class CalendarMemoryService {
   }
 
   private static async readCalendar(calendar: calendarManager.Calendar, source: CalendarSource,
-    snapshot: CalendarMemorySnapshot, stats: CalendarReadStats, progress?: DataManagerProgressCallback,
-    sourceIndex: number = 0, sourceTotal: number = 1): Promise<void> {
+    snapshot: CalendarMemorySnapshot, stats: CalendarReadStats, scope: CalendarReadScope, progress?: DataManagerProgressCallback,
+    sourceIndex: number = 0, sourceTotal: number = 1, canContinue?: () => boolean): Promise<void> {
     let instances: Record<string, calendarManager.Event> = {};
     // Query occurrences rather than original start times: a recurring series may
     // have started years before our window. Small windows bound each provider read.
     for (let start = snapshot.windowStart; start < snapshot.windowEnd; start += 14 * 86400000) {
-      let items = await calendarReadWithDeadline(calendar.queryEventInstances(start,
+      CalendarMemoryService.ensureActive(canContinue);
+      let items = await calendarReadWithDeadline(scope, calendar.queryEventInstances(start,
         Math.min(snapshot.windowEnd, start + 14 * 86400000), undefined, EVENT_FIELDS), 'instances', source.id);
+      CalendarMemoryService.ensureActive(canContinue);
       items.forEach((item: calendarManager.Event) => {
         let at = item.instanceStartTime ?? item.startTime;
         if (item.id === undefined || !Number.isFinite(at)) { throw new Error('日历返回的日程缺少ID或时间'); }
@@ -190,9 +258,11 @@ export class CalendarMemoryService {
     });
     let seriesMap: Record<string, CalendarSeries> = {};
     for (let offset = 0; offset < ids.length; offset += DEFINITION_BATCH_SIZE) {
+      CalendarMemoryService.ensureActive(canContinue);
       let requested = ids.slice(offset, offset + DEFINITION_BATCH_SIZE);
-      let definitions = await calendarReadWithDeadline(calendar.getEvents(
+      let definitions = await calendarReadWithDeadline(scope, calendar.getEvents(
         calendarManager.EventFilter.filterById(requested), DEFINITION_FIELDS), 'definitions', source.id);
+      CalendarMemoryService.ensureActive(canContinue);
       definitions.forEach((item: calendarManager.Event) => {
         if (item.id === undefined || requested.indexOf(item.id) < 0) { return; }
         seriesMap[String(item.id)] = CalendarMemoryService.seriesFromEvent(item, source, item.id);
@@ -204,7 +274,7 @@ export class CalendarMemoryService {
     let missing = ids.filter((id: number): boolean => !seriesMap[String(id)]);
     if (missing.length > 0) {
       instances = await CalendarMemoryService.recheckMissing(calendar, source, snapshot, instances, seriesMap, missing,
-        stats, progress, sourceIndex, sourceTotal);
+        stats, scope, progress, sourceIndex, sourceTotal, canContinue);
     }
     let missingIds = new Set<number>(missing);
     let usedSeries: Record<string, boolean> = {};
@@ -264,7 +334,8 @@ export class CalendarMemoryService {
   private static async recheckMissing(calendar: calendarManager.Calendar, source: CalendarSource,
     snapshot: CalendarMemorySnapshot, original: Record<string, calendarManager.Event>,
     seriesMap: Record<string, CalendarSeries>, missing: number[], stats: CalendarReadStats,
-    progress: DataManagerProgressCallback | undefined, sourceIndex: number, sourceTotal: number): Promise<Record<string, calendarManager.Event>> {
+    scope: CalendarReadScope, progress: DataManagerProgressCallback | undefined, sourceIndex: number, sourceTotal: number,
+    canContinue?: () => boolean): Promise<Record<string, calendarManager.Event>> {
     stats.missingDefinitions += missing.length;
     dataManagerWarn('CALENDAR_RECHECK_BEGIN calendarId=' + source.id + ' missing=' + missing.length +
       ' eventIds=' + missing.slice(0, 20).join(','));
@@ -278,19 +349,23 @@ export class CalendarMemoryService {
     // query covers the same window so moved/deleted instances cannot survive from
     // the first read. Never classify a rejected query as an empty/deleted result.
     for (let offset = 0; offset < missing.length; offset += DEFINITION_BATCH_SIZE) {
+      CalendarMemoryService.ensureActive(canContinue);
       let requested = missing.slice(offset, offset + DEFINITION_BATCH_SIZE);
       CalendarMemoryService.report(progress, '复查日程', '正在复查 ' + requested.length + ' 项日程详情',
         offset, missing.length, 10 + 75 * (sourceIndex + 0.95) / Math.max(1, sourceTotal));
-      let definitions = await calendarReadWithDeadline(calendar.getEvents(
+      CalendarMemoryService.ensureActive(canContinue);
+      let definitions = await calendarReadWithDeadline(scope, calendar.getEvents(
         calendarManager.EventFilter.filterById(requested), DEFINITION_FIELDS), 'recheck-definitions', source.id);
+      CalendarMemoryService.ensureActive(canContinue);
       let recovered = 0;
       definitions.forEach((item: calendarManager.Event) => {
         if (item.id === undefined || requested.indexOf(item.id) < 0 || seriesMap[String(item.id)]) { return; }
         seriesMap[String(item.id)] = CalendarMemoryService.seriesFromEvent(item, source, item.id);
         recovered++;
       });
-      let current = await calendarReadWithDeadline(calendar.queryEventInstances(snapshot.windowStart, snapshot.windowEnd,
+      let current = await calendarReadWithDeadline(scope, calendar.queryEventInstances(snapshot.windowStart, snapshot.windowEnd,
         requested, EVENT_FIELDS), 'recheck-instances', source.id);
+      CalendarMemoryService.ensureActive(canContinue);
       let present: Record<string, boolean> = {};
       let fallback = 0;
       current.forEach((item: calendarManager.Event) => {

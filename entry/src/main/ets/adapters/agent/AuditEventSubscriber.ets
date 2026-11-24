@@ -10,11 +10,12 @@ import {
 } from './AgentAdapterTypes';
 import {
   AuditWriter,
-  auditContentPreview,
+  auditRedactText,
   createEmptyAuditRecord
 } from './AuditWriter';
 import { AgentAuditRecord, AgentToolCallRecord } from '../../services/agent/AgentTypes';
 import { AgentMemory } from '../../services/agent/AgentMemory';
+import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
 
 // 审计事件订阅者（设计稿 §4.2/§4.6）：把 adapter 类型化事件落成三段式审计，
 // Structured Runtime events are consumed directly; no trace-string parsing is needed.
@@ -29,6 +30,7 @@ export class AuditEventSubscriber {
   private record: AgentAuditRecord | null = null;
   private persisted: boolean = true;
   private terminalWritten: boolean = false;
+  private pending: Promise<void> = Promise.resolve();
 
   constructor(writer: AuditWriter, memory: AgentMemory) {
     this.writer = writer;
@@ -56,11 +58,27 @@ export class AuditEventSubscriber {
     if (this.record === null) {
       return;
     }
-    if (!this.writer.writeStart(this.record)) {
-      this.persisted = false;
-      this.log.error('audit writeStart failed runId=' + this.record.runId);
-    }
+    this.enqueue('start', this.record);
   }
+
+  private enqueue(stage: string, record: AgentAuditRecord): void {
+    let snapshot = parseJsonCompat<AgentAuditRecord>(stringifyJsonCompat(record as Object));
+    this.pending = this.pending.then(async (): Promise<void> => {
+      let ok = false;
+      try {
+        if (stage === 'start') ok = await this.writer.writeStart(snapshot);
+        else if (stage === 'append') ok = await this.writer.writeAppend(snapshot);
+        else if (stage === 'fail') ok = await this.writer.writeFail(snapshot);
+        else ok = await this.writer.writeFinish(snapshot);
+      } catch (_error) {}
+      if (!ok) {
+        this.persisted = false;
+        try { this.log.error('audit write ' + stage + ' failed runId=' + snapshot.runId); } catch (_error) {}
+      }
+    });
+  }
+
+  async flush(): Promise<void> { await this.pending; }
 
   private onStart(event: AgentStartEvent): void {
     this.record = createEmptyAuditRecord(event.runId, event.agentId,
@@ -72,27 +90,26 @@ export class AuditEventSubscriber {
   }
 
   private onToolEnd(event: ToolExecutionEndEvent): void {
-    if (this.record === null) {
+    if (this.record === null || this.terminalWritten || event.runId !== this.record.runId ||
+      event.agentId !== this.record.agentId) {
       return;
     }
     let toolCall: AgentToolCallRecord = {
       toolName: event.toolName,
-      argumentsText: event.argumentsText,
+      argumentsText: auditRedactText(event.argumentsText),
       success: event.success,
       terminal: event.terminal,
-      contentPreview: auditContentPreview(event.contentPreview)
+      contentPreview: auditRedactText(event.contentPreview)
     };
     this.record.toolCalls.push(toolCall);
     this.record.toolCallCount += 1;
-    if (!this.writer.writeAppend(this.record)) {
-      this.persisted = false;
-      this.log.error('audit writeAppend failed runId=' + this.record.runId);
-    }
+    this.enqueue('append', this.record);
   }
 
   // 终态唯一提交（§4.6）：agent_end 是 finish 与 fail 的唯一入口。
   private onEnd(event: AgentEndEvent): void {
-    if (this.record === null || this.terminalWritten) {
+    if (this.record === null || this.terminalWritten || event.runId !== this.record.runId ||
+      event.agentId !== this.record.agentId) {
       return;
     }
     this.terminalWritten = true;
@@ -105,18 +122,12 @@ export class AuditEventSubscriber {
     if (event.finishReason === 'error') {
       this.record.finishReason = 'error';
       this.record.content = '';
-      if (!this.writer.writeFail(this.record)) {
-        this.persisted = false;
-        this.log.error('audit writeFail failed runId=' + this.record.runId);
-      }
+      this.enqueue('fail', this.record);
       return;
     }
     this.record.finishReason = event.finishReason;
-    this.record.content = event.content;
-    if (!this.writer.writeFinish(this.record)) {
-      this.persisted = false;
-      this.log.error('audit writeFinish failed runId=' + this.record.runId);
-    }
+    this.record.content = auditRedactText(event.content);
+    this.enqueue('finish', this.record);
   }
 
   isPersisted(): boolean {

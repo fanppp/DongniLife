@@ -1,9 +1,8 @@
-import { StartupSyncResult } from '../../utils/StartupSourceSync';
+import { StartupOutcomeSnapshot, StartupSyncOutcomeInput, StartupSyncOutcomePort } from '../../ports/data/DataSyncOutcomePort';
+export { StartupOutcomeSnapshot } from '../../ports/data/DataSyncOutcomePort';
 
-export interface StartupOutcomeSnapshot { failed: boolean; stage: string; message: string; percent: number; }
-
-export class DataSyncStartupOutcomePolicy {
-  project(result: StartupSyncResult, retry: boolean, enabled: boolean): StartupOutcomeSnapshot {
+export class DataSyncStartupOutcomePolicy implements StartupSyncOutcomePort {
+  project(result: StartupSyncOutcomeInput, retry: boolean, enabled: boolean): StartupOutcomeSnapshot {
     let failed = result.failed.length > 0;
     let stage = failed ? '部分来源未完成' : !enabled ? '本次处理已结束' :
       result.updated.length > 0 ? (retry ? '重试完成' : '已自动更新') : '已是最新';

@@ -1,6 +1,8 @@
-import { ChatMessage } from '../../pages/chat/ChatSessionTypes';
-import { CloudModelConfig, CloudModelPort } from '../../utils/CloudModelClient';
+import { ChatMessage } from '../../domain/chat/ChatSessionTypes';
+import { CloudModelPort } from '../../ports/model/CloudModelPort';
+import { CloudModelConfig } from '../../utils/CloudModelClient';
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
+import { AgentConcurrencyPort } from '../../agent-core/runtime/AgentRuntimeTypes';
 
 // Adapter adapter contracts shared by the Agent targets.
 // 铁律：全 App 只有这一套 adapter，主/扩展 Agent 都是实例；会话/记忆/权限相互隔离
@@ -135,26 +137,30 @@ export interface AgentTargetDescriptor {
 }
 
 // Execution target abstraction shared by UI routing and the Runtime adapter.
+export interface AgentParentRun { runId: string; traceId: string; userId: string; }
+
 export interface AgentExecutionTarget {
   getDescriptor(): AgentTargetDescriptor;
   getSessionStore(): AgentSessionStore;
   readonly isBusy: boolean;
-  prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string): Promise<AgentRunResult>;
+  prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string, parent?: AgentParentRun): Promise<AgentRunResult>;
   abort(): void;
+  settleCleanup(): Promise<boolean>;
   subscribe?(listener: AgentEventListener): () => void;
 }
 
 // —— 会话存储端口（§4.3；会话隔离的实现点） ——
 export interface AgentSessionStore {
-  loadHistory(): ChatMessage[];
+  loadHistory(): Promise<ChatMessage[]>;
   sessionExists(): boolean;
   adoptImages(uris: string[]): Promise<string[]>;
-  appendUser(message: ChatMessage): void;
-  appendAssistant(message: ChatMessage): string;
-  updateAssistant(messageId: string, content: string, trace: string[], thinking: string): void;
-  deleteMessage(messageId: string): void;
-  updateSummary?(summary: string, untilMessageId: string, count: number): void;
-  clear?(): void;
+  discardAdoptedImages?(paths: string[]): Promise<void>;
+  appendUser(message: ChatMessage): Promise<void>;
+  appendAssistant(message: ChatMessage): Promise<string>;
+  updateAssistant(messageId: string, content: string, trace: string[], thinking: string): Promise<void>;
+  deleteMessage(messageId: string): Promise<void>;
+  updateSummary?(summary: string, untilMessageId: string, count: number): Promise<void>;
+  clear?(): Promise<void>;
 }
 
 // —— 上下文策略（D6）：主=summary（P2 接线），子=truncate，评测=none ——
@@ -167,6 +173,8 @@ export interface AgentTargetSpec {
 
 // —— 依赖注入（§4.1） ——
 export interface AgentDeps {
+  concurrency?: AgentConcurrencyPort;
+  onCleanupBlocked?: (retry: () => Promise<boolean>) => () => void;
   modelPort: CloudModelPort;
   storage: DataManagerStorage;
   filesDirProvider: () => string;

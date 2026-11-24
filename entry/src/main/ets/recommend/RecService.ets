@@ -46,6 +46,9 @@ export interface RecRunOutcome {
   auditPersisted: boolean;
 }
 
+export type RecServiceFactory = (storage: DataManagerStorage, filesDir: string,
+  deps: (scenarioId: string) => RecScenarioDeps, clock: () => number) => RecService;
+
 export class RecService {
   private storage: DataManagerStorage;
   private store: RecStore;
@@ -85,7 +88,8 @@ export class RecService {
    * 处理一次触发信号。串行化：同幂等键 in-flight 时直接跳过。
    * 返回本次运行结果（用于测试断言与日志）。
    */
-  async onTrigger(trigger: RecTrigger): Promise<RecRunOutcome> {
+  async onTrigger(trigger: RecTrigger, canContinue?: () => boolean): Promise<RecRunOutcome> {
+    if (canContinue !== undefined && !canContinue()) return this.noRun('cancelled');
     let scenario = this.findScenario(trigger);
     if (scenario === null) {
       return this.noRun('no-scenario');
@@ -94,18 +98,18 @@ export class RecService {
     if (matched === null) {
       return this.noRun('not-matched');
     }
-    let nowMs = this.clock();
-    let nowIso = new Date(nowMs).toISOString();
-    let pool = this.store.loadPool(nowMs);
-
     // 装配上下文（先装配才能算幂等键——contextHash 装配阶段预计算，无循环）
     let deps = this.depsProvider(scenario.id);
     let ctx = await scenario.assemble(deps, matched);
+    if (canContinue !== undefined && !canContinue()) return this.noRun('cancelled');
 
     let idempotencyKey = [scenario.id, ctx.timeSlot, ctx.businessDate, ctx.contextHash].join('|');
     if (this.inFlight.indexOf(idempotencyKey) >= 0) {
       return this.noRun('in-flight');
     }
+    let nowMs = this.clock();
+    let nowIso = new Date(nowMs).toISOString();
+    let pool = this.store.loadPool(nowMs);
     // 已生成门槛：池内存在本场景有效推荐且 scenario_hash 未变 → 复用不重算
     let storedHash = this.store.readScenarioHash(pool, scenario.id);
     if (storedHash === ctx.contextHash && this.hasLiveItemsForScenario(pool, scenario.id)) {
@@ -117,7 +121,7 @@ export class RecService {
 
     this.inFlight.push(idempotencyKey);
     try {
-      return await this.runPipeline(scenario, ctx, matched, idempotencyKey, pool, nowMs, nowIso);
+      return await this.runPipeline(scenario, ctx, matched, idempotencyKey, pool, nowMs, nowIso, canContinue);
     } finally {
       let idx = this.inFlight.indexOf(idempotencyKey);
       if (idx >= 0) { this.inFlight.splice(idx, 1); }
@@ -126,7 +130,7 @@ export class RecService {
 
   private async runPipeline(scenario: RecScenario, ctx: RecContext, trigger: RecTrigger,
     idempotencyKey: string, pool: RecPoolDocument,
-    nowMs: number, nowIso: string): Promise<RecRunOutcome> {
+    nowMs: number, nowIso: string, canContinue?: () => boolean): Promise<RecRunOutcome> {
     // 1. 端侧规则候选（原文只在端侧模板用）
     let candidates = scenario.ruleCandidates(ctx);
 
@@ -147,6 +151,7 @@ export class RecService {
     let ranked = recRankAndFilter(rankInputs, fb, nowMs, nowIso,
       (candidate: RecCandidate): string => scenario.expiresAt(ctx, candidate));
     let finalItems = ranked.items.slice(0, MAX_ITEMS_PER_SCENARIO);
+    if (canContinue !== undefined && !canContinue()) return this.noRun('cancelled');
 
     // 4. 写池（替换本场景旧项，保留其他场景项）
     let otherItems: RecPoolItem[] = [];

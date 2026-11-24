@@ -1,4 +1,12 @@
-import { AvatarHomeViewModel } from './avatar/AvatarTypes';
+import { DataManagerModelConfig, DataManagerProgress } from '../domain/data/SyncTypes';
+import { QueryOptions } from '../domain/collection/CollectionModels';
+import { IndexedEvent } from '../domain/data/IndexedEvent';
+export { DataManagerModelConfig, DataManagerProgress, DataManagerProgressCallback } from '../domain/data/SyncTypes';
+export { QueryOptions, CollectionRowViewModel, CollectionImageViewModel, CollectionGalleryDetailViewModel,
+  CollectionEventViewModel, CollectionGroupViewModel, CollectionInsightViewModel, CollectionViewModel } from '../domain/collection/CollectionModels';
+export { HomeDomainViewModel, HomeRecommendationViewModel, HomeProfileViewModel } from '../domain/home/HomeModels';
+export { EntityMention, IndexedEventTodo, ChatEventContext, ChatPersonRef, ChatEventAttribution,
+  CalendarEventMetadata, IndexedEvent } from '../domain/data/IndexedEvent';
 
 export const DATA_MANAGER_STORAGE_ROOT_NAME: string = 'workflows';
 export const DAILY_LOG_DIR_NAME: string = 'daily-log';
@@ -95,39 +103,12 @@ DOMAIN_DESCRIPTIONS['travel'] = '行：交通、出行和旅行移动';
 DOMAIN_DESCRIPTIONS['work'] = '办公：工作、会议、协作和办公事务';
 DOMAIN_DESCRIPTIONS['other'] = '无法归入以上分类的事件';
 
-export interface DataManagerModelConfig {
-  baseUrl: string;
-  apiKey: string;
-  model?: string;
-  enabled: boolean;
-}
-
 export interface DataManagerRefreshOptions {
   modelConfig: DataManagerModelConfig;
   dedupWindow: number;
 }
 
-export interface RefreshSummary {
-  // Current sync only; historical totals belong to the index completion receipt.
-  failedEventCount?: number;
-  dailyEntryCount: number;
-  consolidatedRecordCount: number;
-  eventCount: number;
-  profileClaimCount: number;
-  updatedAt: string;
-  message: string;
-  skipped: boolean;
-}
-
-export interface DataManagerProgress {
-  stage: string;
-  message: string;
-  current: number;
-  total: number;
-  percent: number;
-}
-
-export type DataManagerProgressCallback = (progress: DataManagerProgress) => void;
+export { RefreshSummary } from '../domain/data/SyncTypes';
 
 export function createDataManagerProgress(stage: string, message: string, current: number, total: number, percent: number): DataManagerProgress {
   let progress: DataManagerProgress = {
@@ -205,19 +186,6 @@ export interface ConsolidatedState {
   records: AggregatedRecord[];
 }
 
-export interface EntityMention {
-  type: string;
-  name: string;
-  aliases: string[];
-}
-
-export interface IndexedEventTodo {
-  type: string;
-  deadline: string;
-  text: string;
-  agent_task: string;
-}
-
 export interface ChatCollectionEntry {
   source_ref: string;
   text: string;
@@ -229,65 +197,6 @@ export interface ChatCollectionBatch {
   batch_id: string;
   entries: ChatCollectionEntry[];
   complete: boolean;
-}
-
-export interface ChatEventContext {
-  source_refs?: string[];
-  policy: string;
-  batch_ids: string[];
-  revision?: string;
-  // Read old indexes without forcing a historical content-hash migration.
-  input_hash?: string;
-  complete: boolean;
-}
-
-export interface ChatPersonRef {
-  kind: string;
-  name: string;
-}
-
-export interface ChatEventAttribution {
-  subjects?: ChatPersonRef[];
-  action_owners?: ChatPersonRef[];
-  user_involved: boolean;
-  subject: string;
-  subject_name: string;
-  action_owner: string;
-  action_owner_name: string;
-  status: string;
-  evidence_source_refs: string[];
-}
-
-export interface IndexedEvent {
-  chat_context?: ChatEventContext;
-  chat_attribution?: ChatEventAttribution;
-  calendar?: CalendarEventMetadata;
-  event_id: string;
-  source_state_file: string;
-  record_id: number;
-  event_date: string;
-  last_seen_date: string;
-  summary: string;
-  normalized_fact: string;
-  tags: string[];
-  source_refs: string[];
-  sources: string[];
-  workflow_scene_ids: number[];
-  image_paths: string[];
-  todo: IndexedEventTodo;
-  keywords: string[];
-  domains: string[];
-  entity_mentions: EntityMention[];
-  enrichment_method: string;
-  entities: string[];
-  profile_domains: string[];
-}
-
-export interface CalendarEventMetadata {
-  seriesKey: string;
-  start: number;
-  end: number;
-  profileEnabled: boolean;
 }
 
 export interface EventPartition {
@@ -328,20 +237,6 @@ export interface ProfileState {
   claim_count: number;
 }
 
-export interface QueryOptions {
-  keywords: string[];
-  keywordOperator?: string;
-  includeTodoDeadlineInTimeRange?: boolean;
-  domains: string[];
-  entities: string[];
-  date: string;
-  month: string;
-  startDate: string;
-  endDate: string;
-  workflowSceneIds: number[];
-  limit: number;
-}
-
 export interface QueryResult {
   total_events: number;
   events: IndexedEvent[];
@@ -379,37 +274,6 @@ export interface CollectionGroupAssignment {
   domain: string;
 }
 
-export interface HomeDomainViewModel {
-  domain: string;
-  icon: string;
-  title: string;
-  desc: string;
-  fullDesc: string;
-  claims: string[];
-  color: string;
-  eventCount: number;
-}
-
-export interface HomeRecommendationViewModel {
-  calendarStart?: number;
-  calendarEnd?: number;
-  calendarAllDay?: boolean;
-  calendarLocation?: string;
-  id: string;
-  domain: string;
-  tag: string;
-  title: string;
-  desc: string;
-  meta: string;
-  color: string;
-  imageRefs: CollectionImageViewModel[];
-  thumbnailUri: string;
-  sourceEventIds: string[];
-  detail: string;
-  agentTask: string;
-  completed: boolean;
-}
-
 export interface HomeRecommendationState {
   id: string;
   tag: string;
@@ -443,99 +307,4 @@ export interface HomeRecommendationPlannerEvent {
   image_paths: string[];
 }
 
-export interface HomeProfileViewModel extends AvatarHomeViewModel {
-  calendarEnabled?: boolean;
-  calendarError?: string;
-  mailReminder?: HomeRecommendationViewModel;
-  mailPreview?: string[];
-  updatedLabel: string;
-  completeness: number;
-  totalEvents: number;
-  domains: HomeDomainViewModel[];
-  recommendations: HomeRecommendationViewModel[];
-  empty: boolean;
-}
 
-export interface CollectionRowViewModel {
-  id: string;
-  title: string;
-  source: string;
-  time: string;
-  meta: string;
-  status: string;
-  domain: string;
-}
-
-export interface CollectionImageViewModel {
-  ref: string;
-  uri: string;
-  available: boolean;
-  label: string;
-}
-
-// 图库分析详情用于把 DataManager 事件反查到原始图库结果，便于 UI 展示 OCR、EXIF 和位置证据。
-export interface CollectionGalleryDetailViewModel {
-  id: string;
-  uri: string;
-  title: string;
-  category: string;
-  summary: string;
-  details: string[];
-  tags: string[];
-  ocrText: string;
-  date: string;
-  captureTime: string;
-  captureDevice: string;
-  captureLocation: string;
-  address: string;
-  poiName: string;
-  mapUrl: string;
-}
-
-export interface CollectionEventViewModel {
-  id: string;
-  summary: string;
-  fullText: string;
-  normalizedFact: string;
-  source: string;
-  time: string;
-  firstSeenTime: string;
-  lastSeenTime: string;
-  meta: string;
-  status: string;
-  domain: string;
-  imageRefs: CollectionImageViewModel[];
-  galleryDetails: CollectionGalleryDetailViewModel[];
-  thumbnailUri: string;
-}
-
-export interface CollectionGroupViewModel {
-  id: string;
-  title: string;
-  source: string;
-  time: string;
-  meta: string;
-  status: string;
-  domain: string;
-  eventCount: number;
-  thumbnailUri: string;
-  events: CollectionEventViewModel[];
-}
-
-export interface CollectionInsightViewModel {
-  color: string;
-  name: string;
-  value: string;
-  widthValue: string;
-}
-
-export interface CollectionViewModel {
-  title: string;
-  countLabel: string;
-  lastUpdatedLabel: string;
-  groups: CollectionGroupViewModel[];
-  rows: CollectionRowViewModel[];
-  insights: CollectionInsightViewModel[];
-  insightSummary: string;
-  empty: boolean;
-}

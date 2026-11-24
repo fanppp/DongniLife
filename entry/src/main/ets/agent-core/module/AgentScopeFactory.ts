@@ -6,11 +6,13 @@ export interface AgentScopeFactoryInput {
   sessionId: string;
   runId: string;
   parentRunId?: string;
+  traceId?: string;
+  namespaceUserId?: string;
 }
 
 export class AgentScopeFactory {
   create(input: AgentScopeFactoryInput): AgentScope {
-    let prefix = input.agentId + '/' + input.userId + '/' + input.sessionId;
+    let prefix = input.agentId + '/' + (input.namespaceUserId ?? input.userId) + '/' + input.sessionId;
     let config: AgentScopeConfig = {
       agentId: input.agentId,
       userId: input.userId,
@@ -19,6 +21,7 @@ export class AgentScopeFactory {
       auditNamespace: prefix + '/audit',
       runId: input.runId,
       parentRunId: input.parentRunId,
+      traceId: input.traceId,
       permissionScope: prefix + '/permissions'
     };
     return new AgentScope(config);

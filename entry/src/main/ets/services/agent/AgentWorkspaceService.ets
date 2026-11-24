@@ -2,12 +2,13 @@ import { AgentDirectory } from './AgentDirectory';
 import { AgentAuditRecord, AgentAuditSummary, AgentChatTurn, AgentDetail, AgentOverview } from './AgentTypes';
 import { AgentMemoryEntry } from './AgentMemory';
 import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
-import { AgentImageAttachments } from '../../adapters/agent/AgentAdapterTypes';
+import { AgentExecutionTarget, AgentImageAttachments, AgentRunResult } from '../../adapters/agent/AgentAdapterTypes';
 import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
 import { buildAgentRoutingPromptBlock, createAskAgentTool } from '../../agents/AgentHostTool';
-import { CHAT_MESSAGE_KIND_CHAT } from '../../pages/chat/ChatSessionTypes';
-import { GalleryPhotoPicker } from '../../utils/gallery/GalleryPhotoPicker';
+import { CHAT_MESSAGE_KIND_CHAT } from '../../domain/chat/ChatSessionTypes';
+import { PhotoPickerPort } from '../../ports/platform/PhotoPickerPort';
 import { AppLogger } from '../../utils/AppLogger';
+import { AgentWorkspacePort } from '../../ports/agent/AgentWorkspacePort';
 
 export interface AgentWorkspaceConfig {
   filesDir: string;
@@ -15,15 +16,24 @@ export interface AgentWorkspaceConfig {
 }
 
 /** Application service for extensible Agent pages. ArkUI pages only bind its DTOs and commands. */
-export class AgentWorkspaceService {
+export class AgentWorkspaceService extends AgentWorkspacePort {
   private directory: AgentDirectory;
   private targets: AgentTargetRegistry;
   private config: AgentWorkspaceConfig;
+  private photoPicker: PhotoPickerPort;
+  private disposed: boolean = false;
+  private ownedTargets: AgentExecutionTarget[] = [];
+  private cleanupTargets: AgentExecutionTarget[] = [];
+  private pendingSends: Promise<void>[] = [];
+  private pendingByTarget: Map<AgentExecutionTarget, Promise<void>> = new Map<AgentExecutionTarget, Promise<void>>();
 
-  constructor(directory: AgentDirectory, targets: AgentTargetRegistry, config: AgentWorkspaceConfig) {
+  constructor(directory: AgentDirectory, targets: AgentTargetRegistry, config: AgentWorkspaceConfig,
+    photoPicker: PhotoPickerPort) {
+    super();
     this.directory = directory;
     this.targets = targets;
     this.config = config;
+    this.photoPicker = photoPicker;
   }
 
   overviews(): AgentOverview[] { return this.directory.overviews(this.config.filesDir); }
@@ -56,11 +66,13 @@ export class AgentWorkspaceService {
       memoryEntries: this.directory.readMemory(agentId, this.config.filesDir), audits: audits };
   }
 
-  history(agentId: string): AgentChatTurn[] {
+  async history(agentId: string): Promise<AgentChatTurn[]> {
     let target = this.targets.get(agentId);
     if (target === null) return [];
+    let pending = this.pendingByTarget.get(target);
+    if (pending !== undefined) await pending;
     let result: AgentChatTurn[] = [];
-    let messages = target.getSessionStore().loadHistory();
+    let messages = await target.getSessionStore().loadHistory();
     for (let i = 0; i < messages.length; i++) {
       let message = messages[i];
       if (message.kind !== CHAT_MESSAGE_KIND_CHAT || message.content.trim().length === 0) continue;
@@ -74,23 +86,61 @@ export class AgentWorkspaceService {
     return result;
   }
 
-  clear(agentId: string): void {
+  async clear(agentId: string): Promise<void> {
     let target = this.targets.get(agentId);
-    if (target !== null && target.getSessionStore().clear !== undefined) target.getSessionStore().clear!();
+    if (target !== null && target.isBusy) throw new Error('该智能体正在处理其他任务，请稍候。');
+    if (target !== null && target.getSessionStore().clear !== undefined) await target.getSessionStore().clear!();
   }
 
   async send(agentId: string, text: string, imageUris: string[]): Promise<string> {
+    if (this.disposed) throw new Error('Agent workspace is disposed.');
     let target = this.targets.get(agentId);
     if (target === null) throw new Error('智能体未注册：' + agentId);
+    if (target.isBusy) throw new Error('该智能体正在处理其他任务，请稍候。');
     if (this.config.filesDir.length === 0) throw new Error('存储目录未就绪。');
     if (!this.config.cloudReady()) throw new Error('请先在设置中配置模型服务。');
     let images: AgentImageAttachments | undefined = imageUris.length === 0 ? undefined : { uris: imageUris };
-    let result = images === undefined ? await target.prompt(text) : await target.prompt(text, images);
-    return result.content;
+    this.ownedTargets.push(target);
+    if (this.cleanupTargets.indexOf(target) < 0) this.cleanupTargets.push(target);
+    let work: Promise<AgentRunResult>;
+    try { work = images === undefined ? target.prompt(text) : target.prompt(text, images); }
+    catch (error) {
+      this.ownedTargets = this.ownedTargets.filter((item: AgentExecutionTarget): boolean => item !== target);
+      throw error as Error;
+    }
+    let tracked = work.then((): void => {}, (_error: Error): void => {});
+    this.pendingSends.push(tracked);
+    this.pendingByTarget.set(target, tracked);
+    try { return (await work).content; }
+    finally {
+      this.ownedTargets = this.ownedTargets.filter((item: AgentExecutionTarget): boolean => item !== target);
+      this.pendingSends = this.pendingSends.filter((item: Promise<void>): boolean => item !== tracked);
+      if (this.pendingByTarget.get(target) === tracked) this.pendingByTarget.delete(target);
+    }
+  }
+
+  cancelActive(): void {
+    let targets = this.ownedTargets.slice();
+    for (let i = 0; i < targets.length; i++) {
+      try { targets[i].abort(); } catch (error) { AppLogger.warnCause('Agent.Workspace', 'cancel failed', error as Error); }
+    }
+  }
+
+  dispose(): void { this.disposed = true; this.cancelActive(); }
+
+  async settleCleanup(): Promise<boolean> {
+    await Promise.all(this.pendingSends.slice());
+    let targets = this.cleanupTargets.slice();
+    for (let i = 0; i < targets.length; i++) {
+      let clean = false;
+      try { clean = await targets[i].settleCleanup(); } catch (_error) {}
+      if (clean) this.cleanupTargets = this.cleanupTargets.filter((item: AgentExecutionTarget): boolean => item !== targets[i]);
+    }
+    return this.pendingSends.length === 0 && this.cleanupTargets.length === 0;
   }
 
   async pickImages(maxCount: number): Promise<string[]> {
-    try { return await new GalleryPhotoPicker().selectImageUris(maxCount); }
+    try { return await this.photoPicker.selectImageUris(maxCount); }
     catch (error) {
       AppLogger.warnCause('Agent.Attachment', 'pick image failed', error as Error);
       return [];

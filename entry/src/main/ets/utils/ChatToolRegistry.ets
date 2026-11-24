@@ -3,6 +3,7 @@ import {
   CloudToolCall
 } from './CloudModelClient';
 import { parseJsonCompat, stringifyJsonCompat } from './JsonCompat';
+import { CancellationToken } from '../agent-core/runtime/CancellationToken';
 
 export interface ChatToolExecutionContext {
   filesDir: string;
@@ -10,6 +11,10 @@ export interface ChatToolExecutionContext {
   userMessage: string;
   // 本轮用户消息附带的图片（jpeg data URL，已压缩编码），供需要多模态的工具（如 ask_sub_agent）透传。
   imageDataUrls?: string[];
+  cancellation?: CancellationToken;
+  runId?: string;
+  traceId?: string;
+  userId?: string;
 }
 
 export interface ChatTool {

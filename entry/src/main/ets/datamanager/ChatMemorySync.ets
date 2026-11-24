@@ -6,6 +6,7 @@ import { DataManagerPaths } from './DataManagerPaths';
 import { DataManagerStorage } from './DataManagerStorage';
 import { MemoryChangeJournal, MemorySourceChange } from './MemoryChangeJournal';
 import { DataPipelineModelClient } from './DataPipelineModelClient';
+import { SyncCancelledError } from '../domain/data/SyncCancelledError';
 import { dataManagerWarn } from './DataManagerLog';
 import {
   DataManagerModelConfig, DataManagerProgressCallback, JsonMap, createDataManagerProgress, createJsonMap
@@ -124,7 +125,8 @@ export class ChatMemorySync {
   }
 
   async sync(config: DataManagerModelConfig, progress?: DataManagerProgressCallback,
-    now: number = Date.now(), fullCheck: boolean = false): Promise<ChatMemorySyncSummary> {
+    now: number = Date.now(), fullCheck: boolean = false, canContinue?: () => boolean): Promise<ChatMemorySyncSummary> {
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
     let journal = new MemoryChangeJournal(this.paths.filesDir, this.storage);
     journal.pending('chat', fullCheck);
     if (fullCheck) { journal.mark('chat', '*'); }
@@ -150,6 +152,7 @@ export class ChatMemorySync {
     let batches = chatMemoryBatches(pending);
     let splitBatch = false;
     while (batches.length > 0) {
+      if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
       let batch = batches[0];
       let percent = 3 + 2 * processedParts / pending.length;
       if (progress) {
@@ -159,6 +162,7 @@ export class ChatMemorySync {
       }
       let results: ChatMemoryResult[];
       try {
+        if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
         results = await this.modelClient.extractChatMemory(batch, config, (attempt: number, total: number): void => {
           if (progress) {
             progress(createDataManagerProgress('聊天同步',
@@ -166,7 +170,9 @@ export class ChatMemorySync {
               processedParts, pending.length, percent));
           }
         });
+        if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
       } catch (e) {
+        if (e instanceof SyncCancelledError) throw e;
         let err = e as Error;
         // Only invalid output can benefit from smaller batches. Never amplify network/access failures.
         if (!(err instanceof ChatMemoryResponseError) || batch.length === 1) {
@@ -193,6 +199,7 @@ export class ChatMemorySync {
         batchFactCount += result.facts.length;
       }
       // Facts and processing receipts commit together. Empty facts are successful checks too.
+      if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
       let nextState: ChatMemoryState = { version: state.version, receipts: state.receipts.concat(receipts) };
       this.storage.writeJsonAtomic(ChatMemorySync.statePath(this.paths.dailyLogRoot, this.storage), nextState as Object);
       state = nextState;
@@ -208,6 +215,7 @@ export class ChatMemorySync {
           processedParts, pending.length, 3 + 2 * processedParts / pending.length));
       }
     }
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
     this.exportLogs(state, exportPaths);
     journal.setReady('chat');
     journal.acknowledge(changes);

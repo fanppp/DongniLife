@@ -1,3 +1,5 @@
+import { CancellationToken } from '../runtime/CancellationToken';
+
 export interface RetryPolicy {
   maxAttempts: number;
   initialDelayMs: number;
@@ -30,21 +32,42 @@ export class DefaultRetryPolicy implements RetryPolicy {
   }
 }
 
-export async function withRetry<T>(operation: () => Promise<T>, policy: RetryPolicy): Promise<T> {
+export async function withRetry<T>(operation: () => Promise<T>, policy: RetryPolicy,
+  cancellation?: CancellationToken): Promise<T> {
+  if (!Number.isSafeInteger(policy.maxAttempts) || policy.maxAttempts < 1) throw new Error('invalid retry attempts');
   let attempt = 0;
   while (true) {
+    if (cancellation !== undefined) cancellation.throwIfCancelled();
     try {
-      return await operation();
+      let result = await operation();
+      if (cancellation !== undefined) cancellation.throwIfCancelled();
+      return result;
     } catch (error) {
       attempt += 1;
       let err = error as Error;
-      if (!policy.shouldRetry(err, attempt)) {
+      if (cancellation !== undefined) cancellation.throwIfCancelled();
+      if (attempt >= policy.maxAttempts || !policy.shouldRetry(err, attempt)) {
         throw err;
       }
       let delay = policy instanceof DefaultRetryPolicy ? policy.delayMs(attempt - 1) : 0;
       if (delay > 0) {
-        await new Promise<void>((resolve): void => { setTimeout(resolve, delay); });
+        await retryDelay(delay, cancellation);
       }
     }
   }
+}
+
+function retryDelay(delay: number, cancellation?: CancellationToken): Promise<void> {
+  if (cancellation !== undefined && cancellation.isCancelled) return Promise.reject(new Error('Agent run cancelled.'));
+  return new Promise<void>((resolve, reject): void => {
+    let unsubscribe: () => void = (): void => {};
+    let timer = setTimeout((): void => { unsubscribe(); resolve(); }, delay);
+    if (cancellation !== undefined) {
+      unsubscribe = cancellation.onCancel((): void => {
+        clearTimeout(timer);
+        unsubscribe();
+        reject(new Error('Agent run cancelled.'));
+      });
+    }
+  });
 }

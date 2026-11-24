@@ -2,13 +2,32 @@ import { DataManagerModelConfig, DataManagerProgress, DataManagerProgressCallbac
 import { AppLogger } from '../AppLogger';
 import { MailAnalysis, MailDecision, MailFailureInfo, mailAnalysisFailure } from './MailAnalysis';
 import { MailCredentialStore, MAIL_CREDENTIAL_MISSING_MESSAGE } from './MailCredentialStore';
-import { MailImapClient } from './MailImapClient';
+import { MAIL_SOCKET_CLOSE_FAILED, MailImapClient } from './MailImapClient';
 import { MailStore } from './MailStore';
 import { MailItem, MailSettings, MailSnapshot, emptyMailSnapshot, mailDay, MAIL_RETENTION_DAYS, validateMailSettings } from './MailTypes';
+import { CloudModelPort } from '../../ports/model/CloudModelPort';
+import { ManagedCancellationToken } from '../../agent-core/runtime/OperationLifecycle';
 
 export class MailService {
   private static busy: boolean = false;
+  private static unresolvedConnection: MailImapClient | null = null;
+  private static unresolvedOnRecovered: (() => void) | null = null;
   static isBusy(): boolean { return MailService.busy; }
+
+  static async recoverConnection(): Promise<void> {
+    if (MailService.busy) throw new Error('邮箱正在同步，请稍候');
+    if (MailService.unresolvedConnection === null) return;
+    MailService.busy = true;
+    try {
+      await MailService.unresolvedConnection.retryClose();
+      MailService.unresolvedConnection = null;
+      let onRecovered = MailService.unresolvedOnRecovered;
+      MailService.unresolvedOnRecovered = null;
+      if (onRecovered !== null) { try { onRecovered(); } catch (_error) {} }
+    } catch (_error) {
+      throw new Error('邮箱连接尚未关闭，请稍后重试');
+    } finally { MailService.busy = false; }
+  }
 
   private static checkpoint(store: MailStore, saved: MailSnapshot, settings: MailSettings): void {
     // Recheck after every awaited request, before writing or scheduling more work.
@@ -39,7 +58,8 @@ export class MailService {
 
   private static async analyzePending(store: MailStore, saved: MailSnapshot, pending: MailItem[],
     settings: MailSettings, config: DataManagerModelConfig, model: string, startedAt: number,
-    report: DataManagerProgressCallback): Promise<void> {
+    report: DataManagerProgressCallback, createClient: () => CloudModelPort,
+    cancellation?: ManagedCancellationToken): Promise<void> {
     let retry: MailItem[] = [];
     let lastFailure: MailFailureInfo | null = null;
     const deadline = startedAt + 300000;
@@ -49,6 +69,7 @@ export class MailService {
     saved.error = MailService.incompleteMessage(saved, null);
     MailService.checkpoint(store, saved, settings);
     let analyze = async (batch: MailItem[], retrying: boolean): Promise<boolean> => {
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('邮箱读取已取消');
       if (Date.now() >= deadline) {
         lastFailure = { code: 'timeout', message: '邮件筛选超时，已完成结果已保存。' };
         return false;
@@ -62,9 +83,16 @@ export class MailService {
       let decisions: MailDecision[] = [];
       let failure: MailFailureInfo | null = null;
       let batchStarted = Date.now();
+      let client = createClient();
+      let unsubscribe = cancellation === undefined ? (): void => {} :
+        cancellation.subscribe((): void => { client.cancelActiveRequests(); });
       try {
-        decisions = await MailAnalysis.analyze(batch, settings, config, Math.max(1, Math.min(90000, deadline - Date.now())));
+        if (cancellation !== undefined && cancellation.cancelled) throw new Error('邮箱读取已取消');
+        decisions = await MailAnalysis.analyze(batch, settings, config, client,
+          Math.max(1, Math.min(90000, deadline - Date.now())));
       } catch (e) { failure = mailAnalysisFailure(e as Error); }
+      finally { unsubscribe(); }
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('邮箱读取已取消');
       decisions.forEach((decision: MailDecision): void => {
         let item = batch.find((value: MailItem): boolean => value.id === decision.id);
         if (item === undefined) { return; }
@@ -119,9 +147,15 @@ export class MailService {
     } catch (e) { return false; }
   }
 
-  static async refresh(filesDir: string, config: DataManagerModelConfig,
-    progress: (message: string) => void = (_message: string): void => {}, workProgress?: DataManagerProgressCallback): Promise<void> {
+  static async refresh(filesDir: string, config: DataManagerModelConfig, createClient: () => CloudModelPort,
+    progress: (message: string) => void = (_message: string): void => {}, workProgress?: DataManagerProgressCallback,
+    cancellation?: ManagedCancellationToken, onConnectionRecovered?: () => void): Promise<void> {
+    if (cancellation !== undefined && cancellation.cancelled) throw new Error('邮箱读取已取消');
     if (MailService.busy) { throw new Error('邮箱正在同步，请稍候'); }
+    if (MailService.unresolvedConnection !== null) {
+      await MailService.recoverConnection();
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('邮箱读取已取消');
+    }
     let store = new MailStore(filesDir);
     let settings = store.settings();
     if (!settings.enabled) { return; }
@@ -129,6 +163,7 @@ export class MailService {
     let accountKey = store.accountKey(settings);
     let old = store.current(startedAt);
     let saved: MailSnapshot = emptyMailSnapshot();
+    let imap: MailImapClient | null = null;
     MailService.busy = true;
     let report: DataManagerProgressCallback = (value: DataManagerProgress): void => {
       progress(value.message);
@@ -137,8 +172,12 @@ export class MailService {
     try {
       report({ stage: '连接邮箱', message: '正在连接邮箱，读取近三天邮件', current: 0, total: 0, percent: 2 });
       let secret = await MailCredentialStore.load(accountKey);
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('邮箱读取已取消');
       if (!secret) { throw new Error(MAIL_CREDENTIAL_MISSING_MESSAGE); }
-      let result = await new MailImapClient().readToday(settings, secret, accountKey, old, startedAt, MAIL_RETENTION_DAYS, report);
+      imap = new MailImapClient();
+      let result = await imap.readToday(settings, secret, accountKey, old, startedAt, MAIL_RETENTION_DAYS,
+        report, cancellation);
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('邮箱读取已取消');
       AppLogger.info('Mail', 'MAIL_READ_DONE count=' + result.items.length + ' elapsedMs=' + (Date.now() - startedAt));
       saved = { day: mailDay(startedAt), accountKey: accountKey, uidValidity: result.uidValidity,
         syncedAt: new Date().toISOString(), items: result.items, partial: result.partial, error: '', notice: '', stale: false };
@@ -149,12 +188,14 @@ export class MailService {
         item.analysisKey = ''; item.analysisError = ''; item.relevant = false; item.summary = ''; item.reason = '';
       });
       if (settings.aiAllowed) {
-        await MailService.analyzePending(store, saved, pending, settings, config, model, startedAt, report);
+        await MailService.analyzePending(store, saved, pending, settings, config, model, startedAt, report, createClient,
+          cancellation);
       } else { saved.notice = '未开启AI筛选，近三天邮件仅在本机展示。'; }
       let longAnalysis = saved.items.some((item: MailItem): boolean => item.body.length > 12000);
       if (saved.partial || longAnalysis) {
         saved.notice += ' 本次有读取上限、长正文截取或无法解析的邮件，详情中已标明，请结合邮箱核对。';
       }
+      if (cancellation !== undefined && cancellation.cancelled) throw new Error('邮箱读取已取消');
       MailService.checkpoint(store, saved, settings);
       progress(saved.error || '已读取近三天' + saved.items.length + '封邮件');
       if (saved.error) { throw new Error(saved.error); }
@@ -164,7 +205,12 @@ export class MailService {
       report(completed);
     } catch (e) {
       let message = (e as Error).message;
-      if (saved.syncedAt.length === 0 && store.settings().enabled && store.accountKey() === accountKey) {
+      if (message === MAIL_SOCKET_CLOSE_FAILED && imap !== null) {
+        MailService.unresolvedConnection = imap;
+        MailService.unresolvedOnRecovered = onConnectionRecovered === undefined ? null : onConnectionRecovered;
+      }
+      if ((cancellation === undefined || !cancellation.cancelled) && saved.syncedAt.length === 0 &&
+        store.settings().enabled && store.accountKey() === accountKey) {
         old.day = mailDay(startedAt); old.accountKey = accountKey;
         old.error = message;
         old.stale = true;

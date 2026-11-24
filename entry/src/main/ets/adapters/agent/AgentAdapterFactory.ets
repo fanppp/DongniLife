@@ -168,6 +168,8 @@ function createModuleAdapter(subSpec: ModuleAdapterDefinition, moduleTools: Runt
       }
     }),
     checkpointStore: new SandboxCheckpointStore(sandbox),
+    concurrency: depsBase.concurrency,
+    onCleanupBlocked: depsBase.onCleanupBlocked,
     mcpCatalog: configuredMcp,
     eventSinks: runtimeObservability.sinks(),
     emit: (event): void => {

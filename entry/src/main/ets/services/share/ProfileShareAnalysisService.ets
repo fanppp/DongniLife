@@ -1,19 +1,30 @@
-import { CloudChatCompletionOptions, CloudChatMessage, CloudModelClient } from '../../utils/CloudModelClient';
+import { CloudChatCompletionOptions, CloudChatMessage } from '../../ports/model/CloudModelPort';
+import { MainCloudGateway } from '../../ports/model/MainCloudGateway';
+import { ModelOperationRunnerPort } from '../../ports/model/ModelOperationRunnerPort';
+import { ProfileShareAnalysisConfig, ProfileShareAnalysisPort } from '../../ports/share/ProfileShareAnalysisPort';
+export { ProfileShareAnalysisConfig } from '../../ports/share/ProfileShareAnalysisPort';
 
-export interface ProfileShareAnalysisConfig {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}
-
-export class ProfileShareAnalysisService {
-  private readonly client: CloudModelClient;
-  constructor(client?: CloudModelClient) { this.client = client === undefined ? new CloudModelClient() : client; }
-  cancel(): void { this.client.cancelActiveRequests(); }
+export class ProfileShareAnalysisService extends ProfileShareAnalysisPort {
+  private readonly client: MainCloudGateway;
+  private readonly runner: ModelOperationRunnerPort;
+  constructor(client: MainCloudGateway, runner: ModelOperationRunnerPort) {
+    super();
+    this.client = client;
+    this.runner = runner;
+  }
+  cancel(): void { this.runner.cancelAll(); }
+  settleCleanup(): Promise<boolean> { return this.runner.settleCleanup(); }
 
   async analyze(localProfile: string, remoteProfile: string, config: ProfileShareAnalysisConfig,
     onContentDelta: (delta: string) => void): Promise<string> {
+    return this.runner.run<string>((operationId: string, acceptsEvents: () => boolean): Promise<string> =>
+      this.request(localProfile, remoteProfile, config, onContentDelta, operationId, acceptsEvents));
+  }
+
+  private async request(localProfile: string, remoteProfile: string, config: ProfileShareAnalysisConfig,
+    onContentDelta: (delta: string) => void, operationId: string, acceptsEvents: () => boolean): Promise<string> {
     let options: CloudChatCompletionOptions = {
+      operationId: operationId,
       baseUrl: config.baseUrl,
       apiKey: config.apiKey,
       messages: this.messages(localProfile, remoteProfile),
@@ -23,7 +34,9 @@ export class ProfileShareAnalysisService {
       readTimeout: 120000,
       chatTemplateKwargs: { enable_thinking: false }
     };
-    let result = await this.client.chatCompletionStream(options, { onContentDelta: onContentDelta });
+    let result = await this.client.chatCompletionStream(options, { onContentDelta: (delta: string): void => {
+      if (acceptsEvents()) onContentDelta(delta);
+    } });
     return result.content;
   }
 

@@ -15,7 +15,6 @@ import {
   PersonalMemoryAgentService,
   PersonalMemoryChatContext
 } from './PersonalMemoryAgentService';
-import { DataManagerFacade } from '../../datamanager/DataManagerFacade';
 import { QueryOptions, QueryResult } from '../../datamanager/DataManagerTypes';
 import { readChatCloudConfig } from '../../utils/ChatCloudConfig';
 import { cloudPlannerApiKey } from '../../utils/CloudModelClient';
@@ -24,6 +23,7 @@ import { HuaweiAccountSession, HUAWEI_ACCOUNT_CHECK_FAILED_MESSAGE } from '../..
 import { PrivacyConsent } from '../../utils/PrivacyConsent';
 import { stringifyJsonCompat } from '../../utils/JsonCompat';
 import { AppLogger } from '../../utils/AppLogger';
+import { MainCompositionRoot } from '../../composition/MainCompositionRoot';
 
 interface AuthorizationReply {
   status: string;
@@ -187,7 +187,7 @@ export default class PersonalMemoryAgentAbility extends AgentExtensionAbility {
     if (config.plannerBaseUrl.trim().length === 0 || cloudPlannerApiKey(config).length === 0) {
       return { text: '请先在 ClawMate 中配置云端 Planner 模型服务，再使用小艺查询记忆。', count: 0 };
     }
-    let facade = new DataManagerFacade(this.context.filesDir);
+    let facade = MainCompositionRoot.createDataManagerFacade(this.context.filesDir);
     let context: PersonalMemoryChatContext = {
       filesDir: this.context.filesDir,
       hasBuiltIndexes: (): boolean => facade.hasBuiltIndexes(),
@@ -202,7 +202,7 @@ export default class PersonalMemoryAgentAbility extends AgentExtensionAbility {
         return true;
       }
     };
-    let agent = new PersonalMemoryAgentService();
+    let agent = MainCompositionRoot.createPersonalMemoryAgent();
     let active: ActiveMemoryQuery = { proxy: proxy, agent: agent };
     this.activeQueries.push(active);
     AppLogger.info('XiaoyiA2A', 'memory agent started');

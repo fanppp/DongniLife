@@ -86,8 +86,7 @@ export function personalMemoryAnswer(result: QueryResult): PersonalMemoryAnswer 
   };
 }
 
-export function queryPersonalMemory(filesDir: string, question: string): PersonalMemoryAnswer {
-  let facade = new DataManagerFacade(filesDir);
+export function queryPersonalMemory(facade: DataManagerFacade, question: string): PersonalMemoryAnswer {
   if (!facade.hasBuiltIndexes()) {
     return { text: '尚未建立记忆索引，请先在 ClawMate 中同步。', count: 0 };
   }

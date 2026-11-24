@@ -1,15 +1,8 @@
 import { DataManagerProgress } from '../../datamanager/DataManagerTypes';
+import { DataSyncProgressPort, DataSyncProgressSnapshot } from '../../ports/data/DataSyncProgressPort';
+export { DataSyncProgressSnapshot } from '../../ports/data/DataSyncProgressPort';
 
-export interface DataSyncProgressSnapshot {
-  operationId: string;
-  stage: string;
-  message: string;
-  percent: number;
-  current: number;
-  total: number;
-}
-
-export class DataSyncProgressProjector {
+export class DataSyncProgressProjector implements DataSyncProgressPort {
   project(progress: DataManagerProgress, start: number = 0, span: number = 100,
     operationId: string = ''): DataSyncProgressSnapshot {
     let local = Math.max(0, Math.min(100, progress.percent));

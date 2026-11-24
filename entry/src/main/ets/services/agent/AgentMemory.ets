@@ -1,15 +1,10 @@
 import { AgentSandbox } from './AgentSandbox';
+import { AgentMemoryEntry } from '../../domain/agent/AgentMemoryEntry';
+export { AgentMemoryEntry } from '../../domain/agent/AgentMemoryEntry';
 
 // 单 agent 记忆（设计稿 §6）：每 agent 一个进程内串行写队列；
 // add/remove 的 Promise resolve 即代表持久化完成；
 // list() 为实例级 read-your-writes，不承诺跨实例/崩溃可见。
-
-export interface AgentMemoryEntry {
-  id: string;
-  text: string;
-  createdAt: string;
-  source: string; // 'tool' | 'main'
-}
 
 export interface AgentMemoryFile {
   entries: AgentMemoryEntry[];

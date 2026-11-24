@@ -1,19 +1,8 @@
 import { speechRecognizer } from '@kit.CoreSpeechKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { AppLogger } from '../AppLogger';
-
-export interface AsrRecognitionCallbacks {
-  onStart?: (sessionId: string) => void;
-  onPartialTranscript?: (transcript: string) => void;
-  onFinalTranscript?: (transcript: string, isLast: boolean) => void;
-  onComplete?: (transcript: string) => void;
-  onError?: (message: string) => void;
-}
-
-export interface HarmonyAsrStartOptions {
-  language: string;
-  sessionId: string;
-}
+import { AsrRecognitionCallbacks, HarmonyAsrStartOptions, VoiceRecognitionPort } from '../../ports/voice/VoiceRecognitionPort';
+export { AsrRecognitionCallbacks, HarmonyAsrStartOptions } from '../../ports/voice/VoiceRecognitionPort';
 
 // 参考官方 VoiceToTextForChatDemo：聊天语音输入使用 long 模式，让识别服务按停顿输出更自然的分句结果。
 export function buildHarmonyAsrCreateEngineParams(language: string): speechRecognizer.CreateEngineParams {
@@ -110,38 +99,66 @@ export function buildHarmonyAsrStartParams(sessionId: string): speechRecognizer.
   };
 }
 
-export class HarmonySpeechRecognizerAsrProvider {
+export class HarmonySpeechRecognizerAsrProvider implements VoiceRecognitionPort {
   private engine: speechRecognizer.SpeechRecognitionEngine | null = null;
   private sessionId: string = '';
   private latestTranscript: string = '';
   private finalTranscript: string = '';
   private lastFinalCallbackTranscript: string = '';
   private lastFinalCallbackIsLast: boolean = false;
+  private generation: number = 0;
+  private creating: boolean = false;
+  private cleanupFailed: boolean = false;
+  private creationDone: Promise<void> | null = null;
 
   private shouldAcceptCallback(sessionId: string, activeSessionId: string): boolean {
     return sessionId.length > 0 && sessionId === activeSessionId && this.sessionId === activeSessionId;
   }
 
   private async ensureEngine(language: string): Promise<speechRecognizer.SpeechRecognitionEngine> {
+    if (this.cleanupFailed) throw new Error('语音识别资源尚未释放');
     if (this.engine !== null) {
       return this.engine;
     }
+    if (this.creating) throw new Error('语音识别引擎正在创建');
+    this.creating = true;
+    let generation = this.generation;
     let initParamsInfo = buildHarmonyAsrCreateEngineParams(language);
+    let complete: () => void = (): void => {};
+    this.creationDone = new Promise<void>((resolve: () => void): void => { complete = resolve; });
     return new Promise<speechRecognizer.SpeechRecognitionEngine>((resolve, reject) => {
-      speechRecognizer.createEngine(initParamsInfo, (err: BusinessError,
+      try { speechRecognizer.createEngine(initParamsInfo, (err: BusinessError,
         speechRecognitionEngine: speechRecognizer.SpeechRecognitionEngine) => {
+        this.creating = false;
         if (!err) {
+          if (generation !== this.generation) {
+            try { speechRecognitionEngine.shutdown(); }
+            catch (_error) { this.engine = speechRecognitionEngine; this.cleanupFailed = true; }
+            complete();
+            reject(new Error('语音识别已取消'));
+            return;
+          }
           this.engine = speechRecognitionEngine;
+          complete();
           resolve(speechRecognitionEngine);
           return;
         }
+        complete();
         reject(new Error('创建语音识别引擎失败：' + err.message));
-      });
+      }); } catch (error) { this.creating = false; complete(); reject(error as Error); }
     });
   }
 
+  async settleCleanup(): Promise<boolean> {
+    let pending = this.creationDone;
+    if (pending !== null) await pending;
+    return !this.creating && !this.cleanupFailed && this.engine === null;
+  }
+
   async start(callbacks: AsrRecognitionCallbacks, options: HarmonyAsrStartOptions): Promise<void> {
+    let generation = this.generation;
     let engine = await this.ensureEngine(options.language);
+    if (generation !== this.generation) throw new Error('语音识别已取消');
     this.sessionId = options.sessionId;
     this.latestTranscript = '';
     this.finalTranscript = '';
@@ -226,19 +243,25 @@ export class HarmonySpeechRecognizerAsrProvider {
   }
 
   shutdown(): void {
+    this.generation++;
+    let sessionId = this.sessionId;
+    this.sessionId = '';
     if (this.engine === null) {
       return;
     }
+    if (sessionId.length > 0) {
+      try { this.engine.cancel(sessionId); }
+      catch (e) { AppLogger.warnCause('Voice.ASR', 'cancel failed', e as Error); }
+    }
     try {
-      if (this.sessionId.length > 0) {
-        this.engine.cancel(this.sessionId);
-      }
       this.engine.shutdown();
     } catch (e) {
+      this.cleanupFailed = true;
       AppLogger.warnCause('Voice.ASR', 'shutdown failed', e as Error);
+      throw new Error('voice_asr_cleanup_failed');
     }
     this.engine = null;
-    this.sessionId = '';
+    this.cleanupFailed = false;
     this.latestTranscript = '';
     this.finalTranscript = '';
     this.lastFinalCallbackTranscript = '';

@@ -8,12 +8,16 @@ import { AppLogger } from './AppLogger';
 import { decodeUtf8Compat, encodeUtf8Compat } from './TextEncodingCompat';
 import { parseJsonCompat, stringifyJsonCompat } from './JsonCompat';
 import { WorkflowStorage } from './WorkflowStorage';
+import { ProfileShareEnvelope } from '../domain/share/ProfileShareTypes';
+import { ProfileShareReceivedEvent } from '../ports/share/ProfileKnockSharePort';
 import {
   AI_GENERATED_CONTENT_PROPERTY,
   AI_GENERATED_SERVICE_PROVIDER,
   AI_GENERATED_TEXT_NOTICE,
   AiGeneratedContentMetadata
 } from './AiGeneratedContent';
+export { ProfileShareEnvelope } from '../domain/share/ProfileShareTypes';
+export { ProfileShareReceivedEvent } from '../ports/share/ProfileKnockSharePort';
 
 export const PROFILE_KNOCK_SHARE_UTD: string = 'com.mobiinfra.profile-json';
 export const PROFILE_KNOCK_SHARE_FILE_EXTENSION: string = '.mobi-profile';
@@ -35,28 +39,6 @@ const PROFILE_FILE_OPEN_FALLBACK_MIME_TYPES: string[] = [
 ];
 
 type ShareWantListener = (event: ProfileShareLaunchEvent) => void;
-
-export interface ProfileShareEnvelope {
-  schemaVersion: number;
-  typeId: string;
-  appId: string;
-  appName: string;
-  generatedAt: string;
-  profileText: string;
-  profile: Object;
-  aiGenerated: boolean;
-  aiContentMetadata: AiGeneratedContentMetadata;
-}
-
-export interface ProfileShareReceivedEvent {
-  profileText: string;
-  rawText: string;
-  title: string;
-  sourceUri: string;
-  source: string;
-  generatedAt: string;
-  receivedAt: string;
-}
 
 export interface ProfileKnockShareOptions {
   filesDir: string;
@@ -197,20 +179,59 @@ export class ProfileKnockShareService {
   private dataReceiveCallback: ((target: harmonyShare.ReceivableTarget) => void) | null = null;
   private wantListener: ShareWantListener | null = null;
   private consumedProfileSignatures: string[] = [];
+  private generation: number = 0;
+  private pendingWork: Promise<void>[] = [];
+  private scanTimers: number[] = [];
+
+  private track(start: () => Promise<void>): void {
+    let finish: () => void = (): void => {};
+    let tracked = new Promise<void>((resolve: () => void): void => { finish = resolve; });
+    this.pendingWork.push(tracked);
+    tracked.then((): void => {
+      this.pendingWork = this.pendingWork.filter((item: Promise<void>): boolean => item !== tracked);
+    });
+    try { start().then((): void => finish(), (_error: Error): void => finish()); }
+    catch (_error) { finish(); }
+  }
+
+  async settleCleanup(): Promise<boolean> {
+    await Promise.all(this.pendingWork.slice());
+    let registrationsReleased = this.options !== null || this.releaseRegistrations();
+    return registrationsReleased && this.pendingWork.length === 0 && this.scanTimers.length === 0;
+  }
 
   configure(options: ProfileKnockShareOptions): void {
     this.dispose();
+    if (this.sendCapability !== null || this.recvCapability !== null || this.wantListener !== null) {
+      throw new Error('分享能力尚未注销，请稍后重试');
+    }
     this.options = options;
-    this.registerKnockShare(options);
-    this.registerDataReceive(options);
-    this.registerLaunchWantConsumer();
-    this.consumePendingLaunchWants();
+    try {
+      this.registerKnockShare(options);
+      this.registerDataReceive(options);
+      this.registerLaunchWantConsumer();
+      this.consumePendingLaunchWants();
+    } catch (error) {
+      this.dispose();
+      throw error as Error;
+    }
   }
 
   dispose(): void {
+    this.generation++;
+    for (let i = 0; i < this.scanTimers.length; i++) clearTimeout(this.scanTimers[i]);
+    this.scanTimers = [];
+    this.options = null;
+    this.consumedProfileSignatures = [];
+    this.releaseRegistrations();
+  }
+
+  private releaseRegistrations(): boolean {
     if (this.sendCapability !== null && this.knockShareCallback !== null) {
       try {
         harmonyShare.off('knockShare', this.sendCapability, this.knockShareCallback);
+        this.sendCapability = null;
+        this.knockShareCallback = null;
       } catch (e) {
         AppLogger.warnCause('ProfileKnockShare', 'unregister knockShare failed', e as Error);
       }
@@ -218,37 +239,38 @@ export class ProfileKnockShareService {
     if (this.recvCapability !== null && this.dataReceiveCallback !== null) {
       try {
         harmonyShare.off('dataReceive', this.recvCapability, this.dataReceiveCallback);
+        this.recvCapability = null;
+        this.dataReceiveCallback = null;
       } catch (e) {
         AppLogger.warnCause('ProfileKnockShare', 'unregister dataReceive failed', e as Error);
       }
     }
     if (this.wantListener !== null) {
-      ProfileShareLaunchBridge.removeListener(this.wantListener);
+      try { ProfileShareLaunchBridge.removeListener(this.wantListener); this.wantListener = null; }
+      catch (e) { AppLogger.warnCause('ProfileKnockShare', 'unregister launch listener failed', e as Error); }
     }
-    this.sendCapability = null;
-    this.recvCapability = null;
-    this.knockShareCallback = null;
-    this.dataReceiveCallback = null;
-    this.wantListener = null;
-    this.options = null;
-    this.consumedProfileSignatures = [];
+    return this.sendCapability === null && this.recvCapability === null && this.wantListener === null;
   }
 
   private registerKnockShare(options: ProfileKnockShareOptions): void {
+    let generation = this.generation;
     this.sendCapability = {
       windowId: options.windowId
     };
     this.knockShareCallback = (target: harmonyShare.SharableTarget): void => {
-      this.shareLocalProfile(target).catch((e: Error) => {
+      if (generation !== this.generation) return;
+      this.track((): Promise<void> => this.shareLocalProfile(target, generation).catch((e: Error) => {
+        if (generation !== this.generation) return;
         AppLogger.errorCause('ProfileKnockShare', 'share local profile failed', e);
         this.log('一碰分享发送失败：' + e.message);
-      });
+      }));
     };
     harmonyShare.on('knockShare', this.sendCapability, this.knockShareCallback);
     this.log('已注册一碰发送能力，windowId=' + String(options.windowId));
   }
 
   private registerDataReceive(options: ProfileKnockShareOptions): void {
+    let generation = this.generation;
     this.recvCapability = {
       windowId: options.windowId,
       capabilities: [
@@ -259,10 +281,12 @@ export class ProfileKnockShareService {
       ]
     };
     this.dataReceiveCallback = (target: harmonyShare.ReceivableTarget): void => {
-      this.receiveProfileData(target).catch((e: Error) => {
+      if (generation !== this.generation) return;
+      this.track((): Promise<void> => this.receiveProfileData(target, generation).catch((e: Error) => {
+        if (generation !== this.generation) return;
         AppLogger.errorCause('ProfileKnockShare', 'receive profile data failed', e);
         this.log('一碰分享接收失败：' + e.message);
-      });
+      }));
     };
     harmonyShare.on('dataReceive', this.recvCapability, this.dataReceiveCallback);
     this.log('已注册一碰沙箱接收能力，UTD=' + PROFILE_KNOCK_SHARE_UTD +
@@ -270,29 +294,35 @@ export class ProfileKnockShareService {
   }
 
   private registerLaunchWantConsumer(): void {
+    let generation = this.generation;
     this.wantListener = (event: ProfileShareLaunchEvent): void => {
-      this.handleShareWant(event).catch((e: Error) => {
+      if (generation !== this.generation) return;
+      this.track((): Promise<void> => this.handleShareWant(event, generation).catch((e: Error) => {
+        if (generation !== this.generation) return;
         AppLogger.warnCause('ProfileKnockShare', 'handle launch want failed', e);
-      });
+      }));
     };
     ProfileShareLaunchBridge.addListener(this.wantListener);
   }
 
   private consumePendingLaunchWants(): void {
+    let generation = this.generation;
     let pending = ProfileShareLaunchBridge.drainWants();
     for (let i = 0; i < pending.length; i++) {
-      this.handleShareWant(pending[i]).catch((e: Error) => {
+      let event = pending[i];
+      this.track((): Promise<void> => this.handleShareWant(event, generation).catch((e: Error) => {
+        if (generation !== this.generation) return;
         AppLogger.warnCause('ProfileKnockShare', 'handle pending launch want failed', e);
-      });
+      }));
     }
   }
 
-  private async shareLocalProfile(target: harmonyShare.SharableTarget): Promise<void> {
+  private async shareLocalProfile(target: harmonyShare.SharableTarget, generation: number): Promise<void> {
     let options = this.requireOptions();
     try {
       let data = this.createSharedData(options);
       await target.share(data);
-      this.log('已通过一碰分享发送画像文件');
+      if (generation === this.generation) this.log('已通过一碰分享发送画像文件');
     } catch (e) {
       let err = e as Error;
       try {
@@ -328,30 +358,37 @@ export class ProfileKnockShareService {
     });
   }
 
-  private async receiveProfileData(target: harmonyShare.ReceivableTarget): Promise<void> {
+  private async receiveProfileData(target: harmonyShare.ReceivableTarget, generation: number): Promise<void> {
     let options = this.requireOptions();
     let inboxDir = this.inboxDir(options.filesDir);
     let receiveUri = this.inboxDirUri(options.filesDir);
     try {
       await target.receive(receiveUri, {
         onDataReceived: (data: systemShare.SharedData): void => {
-          this.handleSharedData(data, 'dataReceive').then((consumed: boolean) => {
-            if (!consumed) {
+          if (generation !== this.generation) return;
+          this.track((): Promise<void> => this.handleSharedData(data, 'dataReceive').then((consumed: boolean) => {
+            if (!consumed && generation === this.generation) {
               return this.scanInboxForProfile(inboxDir, 'dataReceiveInbox');
             }
             return false;
           }).catch((e: Error) => {
+            if (generation !== this.generation) return;
             AppLogger.errorCause('ProfileKnockShare', 'process received SharedData failed', e);
             this.log('解析一碰分享数据失败：' + e.message);
-          });
+          }).then((): void => {}));
         },
         onResult: (code: harmonyShare.ShareResultCode): void => {
+          if (generation !== this.generation) return;
           this.log('一碰分享接收结果：' + String(code));
-          setTimeout(() => {
-            this.scanInboxForProfile(inboxDir, 'receiveResultInbox').catch((e: Error) => {
+          let timer = setTimeout(() => {
+            this.scanTimers = this.scanTimers.filter((item: number): boolean => item !== timer);
+            if (generation !== this.generation) return;
+            this.track((): Promise<void> => this.scanInboxForProfile(inboxDir, 'receiveResultInbox').then((): void => {}).catch((e: Error) => {
+              if (generation !== this.generation) return;
               AppLogger.warnCause('ProfileKnockShare', 'scan inbox after receive result failed', e);
-            });
+            }));
           }, 300);
+          this.scanTimers.push(timer);
         }
       });
     } catch (e) {
@@ -365,18 +402,20 @@ export class ProfileKnockShareService {
     }
   }
 
-  private async handleShareWant(event: ProfileShareLaunchEvent): Promise<void> {
+  private async handleShareWant(event: ProfileShareLaunchEvent, generation: number): Promise<void> {
     let want = event.want;
     if (event.isShareLaunch) {
       this.log('检测到系统分享/文件打开拉起，开始解析画像 Want：' + this.wantBrief(want));
     }
     try {
       let data = await systemShare.getSharedData(want);
+      if (generation !== this.generation) return;
       let consumed = await this.handleSharedData(data, 'want');
-      if (!consumed) {
+      if (!consumed && generation === this.generation) {
         await this.handleDirectFileWant(want, 'directWant');
       }
     } catch (e) {
+      if (generation !== this.generation) return;
       let directConsumed = await this.handleDirectFileWant(want, 'directWant');
       if (directConsumed) {
         return;

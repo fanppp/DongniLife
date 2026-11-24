@@ -2,6 +2,8 @@ import { DataManagerPaths } from './DataManagerPaths';
 import { DataManagerStorage } from './DataManagerStorage';
 import { MemoryChangeJournal, MemorySourceChange } from './MemoryChangeJournal';
 import { DataPipelineModelClient } from './DataPipelineModelClient';
+import { SyncCancelledError } from '../domain/data/SyncCancelledError';
+import { ManagedResourceAlertPort, ManagedResourceCloseReport } from '../agent-core/runtime/OperationLifecycle';
 import { ModelStreamActivity } from './ModelStreamActivity';
 import { ConsolidationService, sourceEntryProcessingHash } from './ConsolidationService';
 import { IndexService, IndexSourceSelection } from './IndexService';
@@ -11,6 +13,7 @@ import { dataManagerInfo } from './DataManagerLog';
 import { SyncMetrics } from './SyncMetrics';
 import { DataManagerImageResolver } from './DataManagerImageResolver';
 import { AvatarService } from './avatar/AvatarService';
+import { ManagedCancellationToken, ManagedResourceRegistry } from '../agent-core/runtime/OperationLifecycle';
 import { GalleryMemorySync } from '../utils/gallery/GalleryMemorySync';
 import { ChatMemorySync } from './ChatMemorySync';
 import { latestSuccessfulSyncTime, shouldOfferSyncReminder, syncSnapshotTimeMs } from './DataManagerSyncReminder';
@@ -19,8 +22,7 @@ import {
   AvatarGenerateRequest,
   AvatarHomeViewModel,
   AvatarProviderConfig,
-  AvatarVersionViewModel,
-  createEmptyAvatarHomeViewModel
+  AvatarVersionViewModel
 } from './avatar/AvatarTypes';
 import {
   CollectionEventViewModel,
@@ -71,6 +73,10 @@ import {
 import { CalendarMemoryStore } from '../utils/calendar/CalendarMemoryStore';
 import { MailStore } from '../utils/mail/MailStore';
 import { mailOverview, visibleMail, todayMail } from '../utils/mail/MailReminderPolicy';
+import { createEmptyHomeProfileViewModel, defaultHomeDomains } from '../domain/home/HomeInitialState';
+import { defaultCollectionInsights } from '../domain/collection/CollectionInitialState';
+export { createEmptyHomeProfileViewModel } from '../domain/home/HomeInitialState';
+export { createEmptyCollectionViewModels, collectionViewModelByTabIndex } from '../domain/collection/CollectionInitialState';
 
 interface DailyLogSnapshotFile {
   path: string;
@@ -101,77 +107,6 @@ interface DailyLogSnapshot {
 }
 
 const DAILY_LOG_SNAPSHOT_FILE_NAME: string = 'daily-log-snapshot.json';
-
-function createHomeProfileAvatarDefaults(): AvatarHomeViewModel {
-  let avatar = createEmptyAvatarHomeViewModel();
-  return {
-    avatarUri: avatar.avatarUri,
-    avatarForegroundUri: avatar.avatarForegroundUri,
-    avatarMessageForegroundUri: avatar.avatarMessageForegroundUri,
-    avatarReferencePhotoUri: avatar.avatarReferencePhotoUri,
-    avatarStatus: avatar.avatarStatus,
-    avatarUpdatedLabel: avatar.avatarUpdatedLabel,
-    avatarActionLabel: avatar.avatarActionLabel,
-    avatarVersionId: avatar.avatarVersionId
-  };
-}
-
-export function createEmptyHomeProfileViewModel(): HomeProfileViewModel {
-  let avatar = createHomeProfileAvatarDefaults();
-  return {
-    avatarUri: avatar.avatarUri,
-    avatarForegroundUri: avatar.avatarForegroundUri,
-    avatarMessageForegroundUri: avatar.avatarMessageForegroundUri,
-    avatarReferencePhotoUri: avatar.avatarReferencePhotoUri,
-    avatarStatus: avatar.avatarStatus,
-    avatarUpdatedLabel: avatar.avatarUpdatedLabel,
-    avatarActionLabel: avatar.avatarActionLabel,
-    avatarVersionId: avatar.avatarVersionId,
-    updatedLabel: '暂无画像',
-    completeness: 0,
-    totalEvents: 0,
-    domains: defaultHomeDomains(),
-    recommendations: defaultRecommendations(),
-    empty: true
-  };
-}
-
-export function createEmptyCollectionViewModels(): CollectionViewModel[] {
-  return collectionTabSpecs().map((spec) => emptyCollectionViewModel(spec.tabIndex));
-}
-
-// 汇总页的 tabIndex 是稳定 sceneId，不保证从 0 连续递增；这里统一把 sceneId 映射到 viewModels 数组位置。
-export function collectionViewModelByTabIndex(viewModels: CollectionViewModel[], tabIndex: number): CollectionViewModel {
-  let specs = collectionTabSpecs();
-  let targetSpec = collectionTabSpecByIndex(tabIndex);
-  let targetIndex = 0;
-  for (let index = 0; index < specs.length; index++) {
-    if (specs[index].tabIndex === targetSpec.tabIndex) {
-      targetIndex = index;
-      break;
-    }
-  }
-  if (targetIndex < viewModels.length) {
-    return viewModels[targetIndex];
-  }
-  let emptyViews = createEmptyCollectionViewModels();
-  if (targetIndex < emptyViews.length) {
-    return emptyViews[targetIndex];
-  }
-  return emptyViews[0];
-}
-
-function defaultHomeDomains(): HomeDomainViewModel[] {
-  let eat: HomeDomainViewModel = { domain: 'eat', icon: 'Eat', title: '吃', desc: '暂无数据', fullDesc: '暂无数据', claims: [], color: '#39C2A2', eventCount: 0 };
-  let wear: HomeDomainViewModel = { domain: 'wear', icon: 'Wear', title: '穿', desc: '暂无数据', fullDesc: '暂无数据', claims: [], color: '#7669FF', eventCount: 0 };
-  let live: HomeDomainViewModel = { domain: 'live', icon: 'Live', title: '住', desc: '暂无数据', fullDesc: '暂无数据', claims: [], color: '#FF963D', eventCount: 0 };
-  let travel: HomeDomainViewModel = { domain: 'travel', icon: 'Go', title: '行', desc: '暂无数据', fullDesc: '暂无数据', claims: [], color: '#4B9BFF', eventCount: 0 };
-  return [eat, wear, live, travel];
-}
-
-function defaultRecommendations(): HomeRecommendationViewModel[] {
-  return [];
-}
 
 export function shouldShowHomeRecommendationInView(sourceEventIds: string[], eventMap: Record<string, IndexedEvent>, today: string): boolean {
   if (!isIsoDate(today)) {
@@ -256,29 +191,8 @@ export function homeProfileCompleteness(domains: HomeDomainViewModel[]): number 
   return Math.round(count * 100 / total);
 }
 
-function emptyCollectionViewModel(index: number): CollectionViewModel {
-  let title = collectionTabSpecByIndex(index).title || '采集记录';
-  return {
-    title: title,
-    countLabel: '0 条',
-    lastUpdatedLabel: '暂无同步',
-    groups: [],
-    rows: [],
-    insights: defaultInsights(),
-    insightSummary: '同步后，这里会展示采集数据和聊天中提取的相关信息。',
-    empty: true
-  };
-}
-
-function defaultInsights(): CollectionInsightViewModel[] {
-  let eat: CollectionInsightViewModel = { color: '#8066FF', name: '吃', value: '0%', widthValue: '0%' };
-  let travel: CollectionInsightViewModel = { color: '#5B8DFF', name: '行', value: '0%', widthValue: '0%' };
-  let live: CollectionInsightViewModel = { color: '#FFB14B', name: '住', value: '0%', widthValue: '0%' };
-  let work: CollectionInsightViewModel = { color: '#42C995', name: '办公', value: '0%', widthValue: '0%' };
-  return [eat, travel, live, work];
-}
-
 export class DataManagerFacade {
+  private static nextSyncId: number = 0;
   readonly storage: DataManagerStorage;
   readonly paths: DataManagerPaths;
   private modelClient: DataPipelineModelClient;
@@ -289,16 +203,19 @@ export class DataManagerFacade {
   private imageResolver: DataManagerImageResolver;
   private avatarService: AvatarService;
   private syncRunning: boolean = false;
+  private syncOperationId: string = '';
+  private readonly resourceAlerts: ManagedResourceAlertPort | null;
   private capturedDailyChanges: MemorySourceChange[] = [];
   private changedDailyPaths: string[] = [];
   private fullSourceCheck: boolean = true;
 
   modelActivities(since: number = 0): ModelStreamActivity[] { return this.modelClient.modelActivities(since); }
 
-  constructor(filesDir: string) {
+  constructor(filesDir: string, modelClient: DataPipelineModelClient, resourceAlerts: ManagedResourceAlertPort | null = null) {
     this.storage = new DataManagerStorage();
     this.paths = new DataManagerPaths(filesDir, this.storage);
-    this.modelClient = new DataPipelineModelClient();
+    this.modelClient = modelClient;
+    this.resourceAlerts = resourceAlerts;
     this.consolidationService = new ConsolidationService(this.paths, this.storage, this.modelClient);
     this.indexService = new IndexService(this.paths, this.storage, this.modelClient);
     this.collectionGroupingService = new CollectionGroupingService(this.paths, this.storage, this.modelClient, this.indexService);
@@ -382,39 +299,53 @@ export class DataManagerFacade {
   }
 
   async refresh(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback, groupingModelConfig?: DataManagerModelConfig,
-    fullCheck: boolean = false): Promise<RefreshSummary> {
+    fullCheck: boolean = false, canContinue?: () => boolean): Promise<RefreshSummary> {
+    this.ensureSyncActive(canContinue);
     if (this.syncRunning) { throw new Error('个人记忆正在同步，请稍候'); }
-    this.syncRunning = true;
     let metrics = new SyncMetrics(); let success = false;
-    this.storage.beginReadSession(this.paths.indexesRoot); this.indexService.beginSyncRead();
-    this.modelClient.resetSyncMetrics();
+    let readStarted = false; let indexStarted = false;
+    let modelStarted = false;
+    let result: RefreshSummary | null = null;
+    this.syncRunning = true;
+    this.syncOperationId = 'memory-sync-' + (++DataManagerFacade.nextSyncId).toString();
     try {
-      let result = await this.refreshInternal(modelConfig, (value: DataManagerProgress): void => {
+      readStarted = true; this.storage.beginReadSession(this.paths.indexesRoot);
+      indexStarted = true; this.indexService.beginSyncRead();
+      this.modelClient.resetSyncMetrics();
+      this.modelClient.startSyncScope(this.syncOperationId); modelStarted = true;
+      result = await this.refreshInternal(modelConfig, (value: DataManagerProgress): void => {
         metrics.mark(value.stage);
         if (progress) { progress(value); }
-      }, groupingModelConfig, fullCheck);
-      this.recordSuccessfulMemoryCheck();
-      success = true; return result;
+      }, groupingModelConfig, fullCheck, canContinue);
+      this.ensureSyncActive(canContinue);
+      success = true;
     } finally {
-      this.indexService.endSyncRead();
-      let hits = this.storage.endReadSession();
-      dataManagerInfo('SYNC_READ_CACHE hits=' + hits);
-      this.modelClient.reportSyncMetrics(); metrics.finish(success); this.syncRunning = false;
+      this.finishSyncRead(readStarted, indexStarted, modelStarted, metrics, success);
     }
+    this.ensureSyncActive(canContinue);
+    this.recordSuccessfulMemoryCheck();
+    if (result === null) throw new Error('同步结果缺失');
+    return result;
   }
 
   async refreshSourceMemory(modelConfig: DataManagerModelConfig, chat: boolean, calendar: boolean,
-    progress?: DataManagerProgressCallback): Promise<void> {
+    progress?: DataManagerProgressCallback, canContinue?: () => boolean): Promise<void> {
+    this.ensureSyncActive(canContinue);
     if (this.syncRunning) { throw new Error('个人记忆正在同步，请稍候'); }
-    this.syncRunning = true;
-    this.storage.beginReadSession(this.paths.indexesRoot); this.indexService.beginSyncRead();
-    this.modelClient.resetSyncMetrics();
     let metrics = new SyncMetrics(); let success = false;
+    let readStarted = false; let indexStarted = false;
+    let modelStarted = false;
     let report: DataManagerProgressCallback = (value: DataManagerProgress): void => {
       metrics.mark(value.stage);
       if (progress) { progress(value); }
     };
+    this.syncRunning = true;
+    this.syncOperationId = 'memory-sync-' + (++DataManagerFacade.nextSyncId).toString();
     try {
+      readStarted = true; this.storage.beginReadSession(this.paths.indexesRoot);
+      indexStarted = true; this.indexService.beginSyncRead();
+      this.modelClient.resetSyncMetrics();
+      this.modelClient.startSyncScope(this.syncOperationId); modelStarted = true;
       this.ensureReady();
       let statePaths: string[] = [];
       let processChat = chat;
@@ -424,34 +355,87 @@ export class DataManagerFacade {
           journal.pending('daily').some((item: MemorySourceChange): boolean =>
             /^app-chat__(local|cloud)__\d+\.md$/.test(this.storage.basename(item.path)) || item.path === '*');
         this.emitProgress(report, '检查新增聊天', '正在检查尚未处理的聊天内容', 0, 0, 2);
-        await new ChatMemorySync(this.paths, this.storage, this.modelClient).sync(modelConfig, report);
-        if (needsChatFiles) { statePaths = await this.consolidationService.consolidateChat(modelConfig, report); }
+        await new ChatMemorySync(this.paths, this.storage, this.modelClient).sync(modelConfig, report, Date.now(), false, canContinue);
+        this.ensureSyncActive(canContinue);
+        if (needsChatFiles) { statePaths = await this.consolidationService.consolidateChat(modelConfig, report, canContinue); }
         else { processChat = false; }
       }
+      this.ensureSyncActive(canContinue);
       this.emitProgress(report, '检查记忆变化', '正在检查聊天和日历是否需要更新索引', 0, 0, 60);
       let selection: IndexSourceSelection = { chat: processChat, calendar: calendar, statePaths: statePaths };
       if (this.indexService.selectedSourcesNeedRefresh(selection, modelConfig)) {
-        await this.indexService.build(modelConfig, report, selection);
+        await this.indexService.build(modelConfig, report, selection, canContinue);
       }
-      if (chat || calendar) { this.recordSuccessfulMemoryCheck(); }
-      this.emitProgress(report, '个人记忆已更新', '已完成本次聊天和日历检查', 1, 1, 100);
+      this.ensureSyncActive(canContinue);
       success = true;
       // No gallery export, full daily-log scan, collection grouping, suggestion
       // generation or full-sync snapshot: these remain full-sync actions.
     } finally {
-      this.indexService.endSyncRead(); this.storage.endReadSession();
-      this.modelClient.reportSyncMetrics(); metrics.finish(success); this.syncRunning = false;
+      this.finishSyncRead(readStarted, indexStarted, modelStarted, metrics, success);
     }
+    this.ensureSyncActive(canContinue);
+    if (chat || calendar) { this.recordSuccessfulMemoryCheck(); }
+    this.emitProgress(report, '个人记忆已更新', '已完成本次聊天和日历检查', 1, 1, 100);
+  }
+
+  cancelSync(): void {
+    if (this.syncOperationId.length > 0) this.modelClient.cancelSyncScope(this.syncOperationId);
+  }
+
+  private finishSyncRead(readStarted: boolean, indexStarted: boolean, modelStarted: boolean,
+    metrics: SyncMetrics, success: boolean): void {
+    let cleanupError: Error | null = null;
+    let report: ManagedResourceCloseReport = { closed: 0, failures: 0, failureDetails: [] };
+    if (modelStarted) {
+      try {
+        if (!this.modelClient.finishSyncScope(this.syncOperationId)) throw new Error('request group remains active');
+        report.closed++;
+      } catch (error) {
+        cleanupError = error as Error; report.failures++;
+        report.failureDetails.push({ leaseId: 3, kind: 'network', errorName: 'Error' });
+      }
+    }
+    if (indexStarted) {
+      try { this.indexService.endSyncRead(); report.closed++; }
+      catch (error) {
+        cleanupError = error as Error; report.failures++;
+        report.failureDetails.push({ leaseId: 1, kind: 'file', errorName: 'Error' });
+      }
+    }
+    if (readStarted) {
+      try {
+        let hits = this.storage.endReadSession();
+        report.closed++;
+        try { dataManagerInfo('SYNC_READ_CACHE hits=' + hits); } catch (_error) {}
+      }
+      catch (error) {
+        if (cleanupError === null) cleanupError = error as Error;
+        report.failures++; report.failureDetails.push({ leaseId: 2, kind: 'file', errorName: 'Error' });
+      }
+    }
+    try { this.modelClient.reportSyncMetrics(); } catch (_error) {}
+    try { metrics.finish(success && cleanupError === null); } catch (_error) {}
+    if (cleanupError !== null) {
+      if (this.resourceAlerts !== null && this.resourceAlerts !== undefined) {
+        try { this.resourceAlerts.resourceLeak(this.syncOperationId, this.syncOperationId, report.failures, report); }
+        catch (_error) {}
+      }
+      throw new Error('同步资源清理失败，请重启应用后重试');
+    }
+    this.syncRunning = false;
+    this.syncOperationId = '';
   }
 
   private async refreshInternal(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback,
-    groupingModelConfig?: DataManagerModelConfig, fullCheck: boolean = false): Promise<RefreshSummary> {
+    groupingModelConfig?: DataManagerModelConfig, fullCheck: boolean = false, canContinue?: () => boolean): Promise<RefreshSummary> {
+    this.ensureSyncActive(canContinue);
     this.ensureReady();
     let groupingConfig = groupingModelConfig ? groupingModelConfig : modelConfig;
     this.emitProgress(progress, '准备', '正在准备数据目录', 0, 100, 2);
     dataManagerInfo(`DataManagerFacade refresh start: modelEnabled=${modelConfig.enabled}, groupingModelEnabled=${groupingConfig.enabled}, dailyRoot=${this.paths.dailyLogRoot}`);
     GalleryMemorySync.sync(this.paths.filesDir, fullCheck);
-    let chatSummary = await new ChatMemorySync(this.paths, this.storage, this.modelClient).sync(modelConfig, progress, Date.now(), fullCheck);
+    let chatSummary = await new ChatMemorySync(this.paths, this.storage, this.modelClient).sync(modelConfig, progress, Date.now(), fullCheck, canContinue);
+    this.ensureSyncActive(canContinue);
     let chatMessage = chatSummary.processedParts > 0 ?
       `已检查近 7 天未处理聊天，提取 ${chatSummary.factCount} 条相关信息` : '';
     let currentSnapshot = this.buildDailyLogSnapshot(fullCheck);
@@ -474,13 +458,15 @@ export class DataManagerFacade {
       let cachedGroups = !this.fullSourceCheck && receipt &&
         (adoptPublishedMemory || receipt.revision === previousSnapshot.index_revision) ?
         this.collectionGroupingService.cachedBuildResult(previousSnapshot.group_count, previousSnapshot.group_event_count) : null;
-      let groups = cachedGroups || await this.collectionGroupingService.buildAll(groupingConfig, progress);
+      let groups = cachedGroups || await this.collectionGroupingService.buildAll(groupingConfig, progress, false, canContinue);
+      this.ensureSyncActive(canContinue);
       currentSnapshot.group_count = groups.groupCount; currentSnapshot.group_event_count = groups.eventCount;
       let cachedRecommendations = !this.fullSourceCheck && receipt &&
         (adoptPublishedMemory || receipt.revision === previousSnapshot.index_revision) ?
         this.homeRecommendationService.cachedBuildResult(previousSnapshot.recommendations_day) : null;
       currentSnapshot.recommendations_day = nowIsoLocal().substring(0, 10);
-      let recommendations = cachedRecommendations || await this.homeRecommendationService.build(groupingConfig, progress, true);
+      let recommendations = cachedRecommendations || await this.homeRecommendationService.build(groupingConfig, progress, true, canContinue);
+      this.ensureSyncActive(canContinue);
       this.writeDailyLogSnapshot(currentSnapshot);
       let skipped = this.skippedRefreshSummary(currentSnapshot);
       if (chatMessage.length > 0) {
@@ -512,14 +498,17 @@ export class DataManagerFacade {
         this.indexService.changedSourceSelection(modelConfig, []) : undefined;
       this.emitProgress(progress, '索引', selection ? '正在更新日历与画像，保留历史任务索引' :
         '已整理日志存在，正在检查索引完整性', 0, 100, 60);
-      let index = await this.indexService.build(modelConfig, progress, selection);
+      let index = await this.indexService.build(modelConfig, progress, selection, canContinue);
+      this.ensureSyncActive(canContinue);
       dataManagerInfo(`DataManagerFacade index recovery done: sourceFiles=${index.sourceFiles}, eventCount=${index.eventCount}, profileClaimCount=${index.profileClaimCount}`);
       this.emitProgress(progress, '索引', '正在生成采集分组', 96, 100, 96);
-      let collectionGroups = await this.collectionGroupingService.buildAll(groupingConfig, progress);
+      let collectionGroups = await this.collectionGroupingService.buildAll(groupingConfig, progress, false, canContinue);
+      this.ensureSyncActive(canContinue);
       currentSnapshot.group_count = collectionGroups.groupCount; currentSnapshot.group_event_count = collectionGroups.eventCount;
       dataManagerInfo(`DataManagerFacade recovery collection groups done: tabs=${collectionGroups.tabCount}, groups=${collectionGroups.groupCount}, events=${collectionGroups.eventCount}, reused=${collectionGroups.reusedGroupDocs}, updated=${collectionGroups.updatedGroupDocs}`);
       currentSnapshot.recommendations_day = nowIsoLocal().substring(0, 10);
-      let recommendations: HomeRecommendationBuildResult = await this.homeRecommendationService.build(groupingConfig, progress);
+      let recommendations: HomeRecommendationBuildResult = await this.homeRecommendationService.build(groupingConfig, progress, false, canContinue);
+      this.ensureSyncActive(canContinue);
       dataManagerInfo(`DataManagerFacade recovery home recommendations done: events=${recommendations.totalEvents}, recommendations=${recommendations.recommendationCount}, reused=${recommendations.reused}`);
       this.writeDailyLogSnapshot(currentSnapshot);
       this.emitProgress(progress, '完成', `重建 ${index.eventCount} 条索引事件`, 100, 100, 100);
@@ -538,8 +527,9 @@ export class DataManagerFacade {
     }
     let consolidation = !this.fullSourceCheck && this.changedDailyPaths.length > 0 ?
       await this.consolidationService.consolidateChanged(modelConfig, this.changedDailyPaths,
-        currentSnapshot.files.map((file: DailyLogSnapshotFile): string => file.path), progress) :
-      await this.consolidationService.consolidateAll(modelConfig, 5, progress);
+        currentSnapshot.files.map((file: DailyLogSnapshotFile): string => file.path), progress, canContinue) :
+      await this.consolidationService.consolidateAll(modelConfig, 5, progress, canContinue);
+    this.ensureSyncActive(canContinue);
     currentSnapshot.consolidated_record_count = consolidation.totalRecords;
     this.emitProgress(progress, '索引', '开始构建索引', 0, 100, 60);
     dataManagerInfo(`DataManagerFacade consolidation done: sourceEntries=${consolidation.sourceEntries}, outputFiles=${consolidation.outputFiles}, totalRecords=${consolidation.totalRecords}`);
@@ -548,14 +538,17 @@ export class DataManagerFacade {
     let selection = !this.fullSourceCheck ?
       this.indexService.changedSourceSelection(modelConfig, stableUnique(this.changedDailyPaths.map((path: string): string =>
         path.substring(0, 7) + '/' + this.storage.basename(path) + '.state.json')), this.changedDailyPaths) : undefined;
-    let index = await this.indexService.build(modelConfig, progress, selection);
+    let index = await this.indexService.build(modelConfig, progress, selection, canContinue);
+    this.ensureSyncActive(canContinue);
     dataManagerInfo(`DataManagerFacade index done: sourceFiles=${index.sourceFiles}, eventCount=${index.eventCount}, profileClaimCount=${index.profileClaimCount}`);
     this.emitProgress(progress, '索引', '正在生成采集分组', 96, 100, 96);
-    let collectionGroups = await this.collectionGroupingService.buildAll(groupingConfig, progress);
+    let collectionGroups = await this.collectionGroupingService.buildAll(groupingConfig, progress, false, canContinue);
+    this.ensureSyncActive(canContinue);
     currentSnapshot.group_count = collectionGroups.groupCount; currentSnapshot.group_event_count = collectionGroups.eventCount;
     dataManagerInfo(`DataManagerFacade collection groups done: tabs=${collectionGroups.tabCount}, groups=${collectionGroups.groupCount}, events=${collectionGroups.eventCount}, reused=${collectionGroups.reusedGroupDocs}, updated=${collectionGroups.updatedGroupDocs}`);
     currentSnapshot.recommendations_day = nowIsoLocal().substring(0, 10);
-    let recommendations: HomeRecommendationBuildResult = await this.homeRecommendationService.build(groupingConfig, progress);
+    let recommendations: HomeRecommendationBuildResult = await this.homeRecommendationService.build(groupingConfig, progress, false, canContinue);
+    this.ensureSyncActive(canContinue);
     dataManagerInfo(`DataManagerFacade home recommendations done: events=${recommendations.totalEvents}, recommendations=${recommendations.recommendationCount}, reused=${recommendations.reused}`);
     this.writeDailyLogSnapshot(currentSnapshot);
     this.emitProgress(progress, '完成', `生成 ${index.eventCount} 条索引事件`, 100, 100, 100);
@@ -573,14 +566,22 @@ export class DataManagerFacade {
     };
   }
 
+  private ensureSyncActive(canContinue?: () => boolean): void {
+    if (canContinue !== undefined && !canContinue()) throw new SyncCancelledError();
+  }
+
   async regroup(modelConfig: DataManagerModelConfig, progress?: DataManagerProgressCallback): Promise<string> {
-    this.ensureReady();
-    this.emitProgress(progress, '索引', '正在清空采集分组', 0, 100, 94);
-    this.collectionGroupingService.clearPersistedGroups();
-    this.emitProgress(progress, '索引', '正在重新生成采集分组', 0, 100, 96);
-    let result: CollectionGroupingBuildResult = await this.collectionGroupingService.buildAll(modelConfig, progress, true);
-    this.emitProgress(progress, '完成', '采集分组已重建', 100, 100, 100);
-    return `重建 ${result.groupCount} 个采集分组，覆盖 ${result.eventCount} 条记录`;
+    if (this.syncRunning) throw new Error('个人记忆正在同步，请稍候');
+    this.syncRunning = true;
+    try {
+      this.ensureReady();
+      this.emitProgress(progress, '索引', '正在清空采集分组', 0, 100, 94);
+      this.collectionGroupingService.clearPersistedGroups();
+      this.emitProgress(progress, '索引', '正在重新生成采集分组', 0, 100, 96);
+      let result: CollectionGroupingBuildResult = await this.collectionGroupingService.buildAll(modelConfig, progress, true);
+      this.emitProgress(progress, '完成', '采集分组已重建', 100, 100, 100);
+      return `重建 ${result.groupCount} 个采集分组，覆盖 ${result.eventCount} 条记录`;
+    } finally { this.syncRunning = false; }
   }
 
   private emitProgress(progress: DataManagerProgressCallback | undefined, stage: string, message: string, current: number, total: number, percent: number): void {
@@ -1035,12 +1036,15 @@ export class DataManagerFacade {
     return this.avatarService.isCurrentProfileSnapshotUnchanged(profile, this.profileCompleteness(profile));
   }
 
-  async generateAvatar(config: AvatarProviderConfig, request: AvatarGenerateRequest): Promise<AvatarHomeViewModel> {
-    return this.avatarService.generate(config, request);
+  recoverCancelledAvatarGeneration(): boolean { return this.avatarService.recoverCancelledGeneration(); }
+
+  async generateAvatar(config: AvatarProviderConfig, request: AvatarGenerateRequest,
+    cancellation?: ManagedCancellationToken, resources?: ManagedResourceRegistry): Promise<AvatarHomeViewModel> {
+    return this.avatarService.generate(config, request, cancellation, resources);
   }
 
-  async saveAvatarReferencePhoto(sourceUri: string): Promise<AvatarHomeViewModel> {
-    return await this.avatarService.saveReferencePhoto(sourceUri);
+  async saveAvatarReferencePhoto(sourceUri: string, canCommit?: () => boolean): Promise<AvatarHomeViewModel> {
+    return await this.avatarService.saveReferencePhoto(sourceUri, canCommit);
   }
 
   async ensureCurrentAvatarForeground(): Promise<AvatarHomeViewModel> {
@@ -1255,7 +1259,7 @@ export class DataManagerFacade {
 
   private collectionInsights(events: IndexedEvent[]): CollectionInsightViewModel[] {
     if (events.length === 0) {
-      return defaultInsights();
+      return defaultCollectionInsights();
     }
     let colors: StringMap = createStringMap();
     colors['eat'] = '#8066FF';

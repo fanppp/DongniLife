@@ -1,5 +1,6 @@
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
 import { AppTheme } from '../../utils/AppTheme';
 import { AppHeader } from '../../components/AppHeader';
 import { FrostedPage } from '../../components/FrostedPage';
@@ -14,7 +15,6 @@ import { CloudModelClient, CloudModelConfig } from '../../utils/CloudModelClient
 import { configuredEndpointSecretOrDefault } from '../../config/DefaultEndpointConfig';
 import { GalleryAnalyzer } from '../../utils/gallery/GalleryAnalyzer';
 import { GalleryImageStore } from '../../utils/gallery/GalleryImageStore';
-import { GalleryStorage } from '../../utils/gallery/GalleryStorage';
 import {
   DEFAULT_GALLERY_AMAP_WEB_KEY,
   DEFAULT_GALLERY_API_BASE_URL,
@@ -32,7 +32,8 @@ import {
   DEFAULT_GALLERY_SKIP_OCR,
   registerGallerySettingsDefaults
 } from '../../utils/gallery/GallerySettingsDefaults';
-import { GalleryAnalysisResult, GalleryAnalyzerConfig, GalleryProgress } from '../../utils/gallery/GalleryTypes';
+import { GalleryAnalysisResult, GalleryAnalyzerConfig, GalleryPhotoInput,
+  GalleryProgress } from '../../utils/gallery/GalleryTypes';
 import {
   SHARE_MEMORY_SAVE_REQUEST_KEY,
   ShareImageBridge
@@ -45,6 +46,7 @@ import {
 } from '../../utils/ShareInsightService';
 import { ShareMemoryWriter } from '../../utils/ShareMemoryWriter';
 import { ShareIntentProposal, ShareIntentRouter } from '../../utils/ShareIntentRouter';
+import { MainCompositionRoot } from '../../composition/MainCompositionRoot';
 
 const PAGE_BACKGROUND_COLOR: string = '#F7FAFE';
 
@@ -62,11 +64,13 @@ interface ShareResultItem {
 @Component
 struct ShareResultPage {
   private pageScroller: Scroller = new Scroller();
-  private cloudClient: CloudModelClient = new CloudModelClient();
+  private cloudClient: CloudModelClient = MainCompositionRoot.createGalleryCloudClient();
   private filesDir: string = '';
   private uris: string[] = [];
   private token: string = '';
+  private requestRaw: string = '';
   private dismissed: boolean = false;
+  private analyzer: GalleryAnalyzer | null = null;
 
   @State analyzing: boolean = true;
   @State progressText: string = '正在分析…';
@@ -99,6 +103,10 @@ struct ShareResultPage {
 
   onPageShow(): void {
     applyPageStatusBar(this.getUIContext(), PAGE_BACKGROUND_COLOR);
+  }
+
+  aboutToDisappear(): void {
+    this.dismissWithoutSaving();
   }
 
   // 系统返回键等同于“仅本次查看”。
@@ -136,6 +144,7 @@ struct ShareResultPage {
       }
     }
     this.token = typeof params['token'] === 'string' ? params['token'] as string : '';
+    this.requestRaw = typeof params['requestRaw'] === 'string' ? params['requestRaw'] as string : '';
   }
 
   private buildAnalyzerConfig(): GalleryAnalyzerConfig {
@@ -191,16 +200,23 @@ struct ShareResultPage {
     this.analyzing = true;
     this.errorText = '';
     this.items = [];
+    let visibleResults: GalleryAnalysisResult[] = [];
     try {
       let analyzer = new GalleryAnalyzer(this.filesDir, this.cloudClient);
+      this.analyzer = analyzer;
       this.progressText = '正在识别图片内容…';
-      let finalResults = await analyzer.analyzeUris(this.uris, this.buildAnalyzerConfig(),
+      let inputs: GalleryPhotoInput[] = this.uris.map((uri: string): GalleryPhotoInput =>
+        ({ uri: uri, id: 'share_' + util.generateRandomUUID(true) }));
+      await analyzer.analyzeInputs(inputs, this.buildAnalyzerConfig(),
         (next: GalleryProgress) => {
+          if (this.dismissed) return;
           this.progressText = next.current.length > 0 ? next.current :
             ('分析中 ' + next.processed.toString() + '/' + next.selected.toString());
-        });
-      let valid = finalResults.filter((item: GalleryAnalysisResult): boolean => item.error.length === 0);
-      let failed = finalResults.length - valid.length;
+        }, (result: GalleryAnalysisResult): void => { visibleResults.push(result); },
+        { shouldPause: (): boolean => this.dismissed, persistResults: false });
+      if (this.dismissed) return;
+      let valid = visibleResults.filter((item: GalleryAnalysisResult): boolean => item.error.length === 0);
+      let failed = visibleResults.length - valid.length;
       if (valid.length === 0) {
         this.errorText = failed > 0 ? '图片分析失败，请检查云端模型配置后重试' : '没有可展示的分析结果';
         this.analyzing = false;
@@ -211,9 +227,11 @@ struct ShareResultPage {
       let insightConfig = this.insightModelConfig();
       let collected: ShareResultItem[] = [];
       for (let i = 0; i < valid.length; i++) {
+        if (this.dismissed) return;
         let insight: ShareInsight = createEmptyShareInsight();
         if (insightConfig.plannerBaseUrl.length > 0) {
-          insight = await ShareInsightService.analyze(valid[i], insightConfig);
+          insight = await ShareInsightService.analyze(valid[i], insightConfig, this.cloudClient);
+          if (this.dismissed) return;
         } else {
           insight = fallbackShareInsight(valid[i]);
         }
@@ -228,12 +246,14 @@ struct ShareResultPage {
       this.executedUids = [];
       this.dismissedUids = [];
       this.analyzing = false;
-      // 用户在分析期间离开：按“仅本次查看”清理刚落盘的结果。
-      if (this.dismissed) { this.discardResults(); }
     } catch (e) {
+      if (this.dismissed) return;
       AppLogger.errorCause('Share', 'Share image analysis failed', e as Error);
       this.errorText = '分析失败：' + (e as Error).message;
       this.analyzing = false;
+    } finally {
+      this.analyzer = null;
+      if (this.dismissed) this.discardResults();
     }
   }
 
@@ -243,22 +263,22 @@ struct ShareResultPage {
   }
 
   private discardResults(): void {
-    for (let i = 0; i < this.items.length; i++) {
-      try { GalleryStorage.deleteResult(this.filesDir, this.items[i].result); } catch (e) {
-        AppLogger.warnCause('Share', 'Discard share result failed', e as Error);
-      }
-    }
     this.items = [];
   }
 
   private close(): void {
     if (this.dismissed) { return; }
-    this.dismissed = true;
-    // “仅本次查看”：分析器已把结果按图库缓存落盘，这里删除结果与缩略图，
-    // 保证不保存的内容不会在后续同步中进入长期记忆。
-    if (!this.analyzing) { this.discardResults(); }
-    ShareImageBridge.clearRequest();
+    this.dismissWithoutSaving();
     router.back();
+  }
+
+  private dismissWithoutSaving(): void {
+    if (this.dismissed) return;
+    this.dismissed = true;
+    if (this.analyzer !== null) this.analyzer.cancelLocationRequests();
+    this.cloudClient.cancelActiveRequests();
+    if (!this.analyzing) { this.discardResults(); }
+    ShareImageBridge.clearRequestIfMatches(this.requestRaw);
   }
 
   private saveAll(asTodo: boolean): void {
@@ -306,7 +326,7 @@ struct ShareResultPage {
     }
     // 通知 Index 触发采集同步：daily-log 新条目由索引管线提取事实/待办并更新推荐。
     AppStorage.setOrCreate(SHARE_MEMORY_SAVE_REQUEST_KEY, this.token.length > 0 ? this.token : String(Date.now()));
-    ShareImageBridge.clearRequest();
+    ShareImageBridge.clearRequestIfMatches(this.requestRaw);
     showToastSafely(asTodo ? '已创建待办，正在同步个人记忆' : '已保存 ' + savedCount.toString() + ' 条记录，正在同步个人记忆', 2000);
     router.back();
   }

@@ -4,6 +4,7 @@ import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { dataManagerInfo, dataManagerWarn } from '../datamanager/DataManagerLog';
 import { UserProfileStore, UserProfileValue, userProfileValueHasCoordinate } from './UserProfileStore';
 import { GalleryReverseGeocoder } from './gallery/GalleryReverseGeocoder';
+import { ManagedCancellationToken, ManagedResource, ManagedResourceLease, ManagedResourceRegistry } from '../agent-core/runtime/OperationLifecycle';
 import {
   RecFenceTransition,
   RecGeoPoint,
@@ -27,6 +28,26 @@ const LOCATE_TIMEOUT_MS: number = 8000;
 const STATE_FILE = 'recommend/location-state.json';
 const APPROX_PERMISSION: Permissions = 'ohos.permission.APPROXIMATELY_LOCATION';
 
+class RecLocationProviderResource implements ManagedResource {
+  private pending: boolean = true;
+  settled(): void { this.pending = false; }
+  async close(): Promise<void> {
+    if (this.pending) throw new Error('location provider remains active');
+  }
+}
+
+async function recTrackProvider<T>(start: () => Promise<T>, resources?: ManagedResourceRegistry): Promise<T> {
+  if (resources === undefined) return await start();
+  let resource = new RecLocationProviderResource();
+  let lease: ManagedResourceLease = resources.register('provider', resource);
+  try {
+    return await start();
+  } finally {
+    resource.settled();
+    resources.confirmClosed(lease);
+  }
+}
+
 export interface RecProbeResult {
   ok: boolean;          // 定位是否成功
   throttled: boolean;   // 本次被节流跳过（消费方区分「失败」与「没探测」）
@@ -43,6 +64,9 @@ export interface RecProbeOptions {
   amapKey: string;
   hasActiveTripSignal: boolean; // 有未过期且未到达的 trip 信号才做城市反查（省配额）
   nowMs: number;
+  canContinue?: () => boolean;
+  cancellation?: ManagedCancellationToken;
+  resources?: ManagedResourceRegistry;
 }
 
 export class RecLocationService {
@@ -84,6 +108,7 @@ export class RecLocationService {
   static async probe(opts: RecProbeOptions): Promise<RecProbeResult> {
     let myGeneration = RecLocationCache.generation();
     try {
+      if (opts.canContinue !== undefined && !opts.canContinue()) return RecLocationService.failed();
       // 1. 节流：距上次成功定位 <10 分钟 → 用缓存
       if (opts.nowMs - RecLocationCache.lastSuccessProbeAt() < PROBE_THROTTLE_MS &&
         RecLocationCache.lastSuccessProbeAt() > 0) {
@@ -108,12 +133,13 @@ export class RecLocationService {
       // 3. 权限（probe 不弹窗；弹窗只发生在设置页开开关时）
       let granted = false;
       try {
-        granted = await abilityAccessCtrl.createAtManager().checkAccessToken(
-          opts.context.applicationInfo.accessTokenId, APPROX_PERMISSION) ===
+        granted = await recTrackProvider<number>((): Promise<number> => abilityAccessCtrl.createAtManager().checkAccessToken(
+          opts.context.applicationInfo.accessTokenId, APPROX_PERMISSION), opts.resources) ===
           abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
       } catch (e) {
         granted = false;
       }
+      if (opts.canContinue !== undefined && !opts.canContinue()) return RecLocationService.failed();
       if (!granted) {
         return RecLocationService.failed();
       }
@@ -124,7 +150,9 @@ export class RecLocationService {
         timeoutMs: LOCATE_TIMEOUT_MS,
         maxAccuracy: 0
       };
-      let location = await geoLocationManager.getCurrentLocation(request);
+      let location = await recTrackProvider<geoLocationManager.Location>(
+        (): Promise<geoLocationManager.Location> => geoLocationManager.getCurrentLocation(request), opts.resources);
+      if (opts.canContinue !== undefined && !opts.canContinue()) return RecLocationService.failed();
       let point: RecGeoPoint = { latitude: location.latitude, longitude: location.longitude };
       // 5. 家/公司坐标 → 围栏标签（recFenceLabel 首次接活）
       let profile = UserProfileStore.load(opts.context);
@@ -150,14 +178,20 @@ export class RecLocationService {
       if (opts.hasActiveTripSignal && label !== REC_LOC_HOME && label !== REC_LOC_WORK &&
         opts.amapKey.length > 0) {
         try {
-          let record = await new GalleryReverseGeocoder().reverse(point.latitude, point.longitude, opts.amapKey);
+          let record = await new GalleryReverseGeocoder(opts.cancellation, opts.resources)
+            .reverse(point.latitude, point.longitude, opts.amapKey);
+          if (!RecLocationCache.isCurrent(myGeneration) ||
+            (opts.canContinue !== undefined && !opts.canContinue())) return RecLocationService.failed();
           city = record.city.length > 0 ? record.city : record.province; // 直辖市 city 为空回退 province
           amapPoint = { latitude: record.amapLatitude, longitude: record.amapLongitude };
         } catch (e) {
+          if (opts.cancellation !== undefined && opts.cancellation.cancelled) return RecLocationService.failed();
           dataManagerWarn(MODULE + ' regeocode failed: ' + (e as Error).message);
           city = '';
         }
       }
+      if (!RecLocationCache.isCurrent(myGeneration) ||
+        (opts.canContinue !== undefined && !opts.canContinue())) return RecLocationService.failed();
       dataManagerInfo(MODULE + ' probe ok label=' + (label.length > 0 ? label : '(none)') +
         ' transition=' + (step.transition !== null) + ' city=' + (city.length > 0 ? 'yes' : 'no'));
       return {

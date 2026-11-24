@@ -6,13 +6,13 @@ import {
   CloudTextPart,
   CloudImageUrl,
   CloudChatToolDefinition,
-  CloudModelConfig,
   CloudModelPort,
   CloudToolCall
-} from '../../utils/CloudModelClient';
+} from '../../ports/model/CloudModelPort';
+import { CloudModelConfig } from '../../utils/CloudModelClient';
 import { ChatTool, ChatToolExecutionContext } from '../../utils/ChatToolRegistry';
 import { AgentSessionStore } from './AgentAdapterTypes';
-import { ChatMessage, CHAT_MESSAGE_KIND_CHAT, createChatMessage } from '../../pages/chat/ChatSessionTypes';
+import { ChatMessage, CHAT_MESSAGE_KIND_CHAT, createChatMessage } from '../../domain/chat/ChatSessionTypes';
 import { ModelPort, ModelRequest, ModelResponse, ModelStreamListener, ModelToolDefinition, ModelToolCall } from '../../agent-core/ports/AgentPorts';
 import { RuntimeMessage, RuntimeSessionPort, RuntimeTool, RuntimeToolContext, RuntimeToolResult } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { CancellationToken } from '../../agent-core/runtime/CancellationToken';
@@ -20,10 +20,41 @@ import { CancellationToken } from '../../agent-core/runtime/CancellationToken';
 export class CloudModelPortAdapter implements ModelPort {
   private port: CloudModelPort;
   private configProvider: () => CloudModelConfig;
+  private operationId: string;
+  private readonly fixedOperationId: string;
 
-  constructor(port: CloudModelPort, configProvider: () => CloudModelConfig) {
+  constructor(port: CloudModelPort, configProvider: () => CloudModelConfig, operationId: string = '') {
     this.port = port;
     this.configProvider = configProvider;
+    this.operationId = operationId;
+    this.fixedOperationId = operationId;
+  }
+
+  beginRun(operationId: string): void {
+    if (operationId.length === 0) throw new Error('model operation ID is required');
+    if (this.fixedOperationId.length > 0 && this.fixedOperationId !== operationId) {
+      throw new Error('model operation ID mismatch');
+    }
+    this.operationId = operationId;
+  }
+
+  async drain(): Promise<void> {
+    if (this.operationId.length === 0) return;
+    let operationId = this.operationId;
+    if (this.fixedOperationId.length > 0) {
+      if (this.port.onOperationDrained === undefined) throw new Error('model request group drain is unavailable');
+      await new Promise<void>((resolve: () => void): void => {
+        this.port.onOperationDrained!(operationId, (): void => { resolve(); });
+      });
+      return;
+    }
+    if (this.port.finishOperation === undefined) return;
+    if (this.port.finishOperation(operationId)) return;
+    if (this.port.onOperationDrained === undefined) throw new Error('model request group remains active');
+    await new Promise<void>((resolve: () => void): void => {
+      this.port.onOperationDrained!(operationId, (): void => { resolve(); });
+    });
+    if (!this.port.finishOperation(operationId)) throw new Error('model request group remains active');
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
@@ -39,7 +70,8 @@ export class CloudModelPortAdapter implements ModelPort {
   }
 
   cancel(): void {
-    this.port.cancelActiveRequests();
+    if (this.operationId.length > 0) this.port.cancelOperation(this.operationId);
+    else this.port.cancelActiveRequests();
   }
 
   private toOptions(request: ModelRequest): CloudChatCompletionOptions {
@@ -82,6 +114,7 @@ export class CloudModelPortAdapter implements ModelPort {
       return multipartMessage;
     });
     let options: CloudChatCompletionOptions = {
+      operationId: this.operationId,
       baseUrl: config.plannerBaseUrl,
       apiKey: config.plannerApiKey === undefined ? '' : config.plannerApiKey,
       model: request.model === 'configured-planner' ? config.plannerModel : request.model,
@@ -133,12 +166,17 @@ export class ChatToolRuntimeAdapter implements RuntimeTool {
       filesDir: context.filesDir,
       sessionId: context.sessionId,
       userMessage: context.userMessage,
-      imageDataUrls: context.imageDataUrls
+      imageDataUrls: context.imageDataUrls, runId: context.runId, traceId: context.traceId, userId: context.userId
     };
   }
 
-  async execute(_callId: string, argumentsText: string, _token: CancellationToken): Promise<RuntimeToolResult> {
-    let content = await this.tool.execute(argumentsText, this.context);
+  async execute(_callId: string, argumentsText: string, token: CancellationToken): Promise<RuntimeToolResult> {
+    token.throwIfCancelled();
+    let context: ChatToolExecutionContext = { filesDir: this.context.filesDir, sessionId: this.context.sessionId,
+      userMessage: this.context.userMessage, imageDataUrls: this.context.imageDataUrls, cancellation: token,
+      runId: this.context.runId, traceId: this.context.traceId, userId: this.context.userId };
+    let content = await this.tool.execute(argumentsText, context);
+    token.throwIfCancelled();
     let terminal = this.tool.terminalResultMessage !== undefined &&
       this.tool.terminalResultMessage(content) !== null;
     return { content: content, success: true, terminal: terminal };
@@ -153,7 +191,8 @@ export class AgentSessionRuntimeAdapter implements RuntimeSessionPort {
   }
 
   async load(): Promise<RuntimeMessage[]> {
-    return this.store.loadHistory().map((message: ChatMessage): RuntimeMessage => {
+    let history = await this.store.loadHistory();
+    return history.map((message: ChatMessage): RuntimeMessage => {
       return { role: message.role, content: message.content,
         imagePaths: message.imagePaths === undefined ? [] : message.imagePaths.slice() };
     });
@@ -167,14 +206,14 @@ export class AgentSessionRuntimeAdapter implements RuntimeSessionPort {
       chatMessage.imagePaths = message.imagePaths.slice();
     }
     if (message.role === 'assistant') {
-      this.store.appendAssistant(chatMessage);
+      await this.store.appendAssistant(chatMessage);
     } else {
-      this.store.appendUser(chatMessage);
+      await this.store.appendUser(chatMessage);
     }
   }
 
   async replace(messages: RuntimeMessage[]): Promise<void> {
-    this.store.clear?.();
+    if (this.store.clear !== undefined) await this.store.clear();
     for (let i = 0; i < messages.length; i++) {
       await this.append(messages[i]);
     }

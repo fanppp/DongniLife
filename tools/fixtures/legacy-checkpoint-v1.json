@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "checkpointId": "run:1-iteration-2",
+  "agentId": "main",
+  "scopeNamespace": "main/user/session/session",
+  "runId": "run:1",
+  "iteration": 2,
+  "messages": [{ "role": "user", "content": "hello" }],
+  "toolCallCount": 0,
+  "finishReason": "paused",
+  "createdAt": 1000,
+  "unknownFutureField": "preserve"
+}

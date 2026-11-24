@@ -1,12 +1,6 @@
 import { chatPageBackgroundColor } from '../chat/ChatPageTypes';
-
-export enum MainTabIndex {
-  Home = 0,
-  Summary = 1,
-  Chat = 2,
-  Agents = 3,
-  Mine = 4
-}
+import { MainTabIndex } from '../../domain/home/MainTabIndex';
+export { MainTabIndex } from '../../domain/home/MainTabIndex';
 
 export interface MainTabItem {
   index: MainTabIndex;

@@ -869,7 +869,10 @@ EventGate 负责生成唯一 `eventId/seq`、绑定 operation/parent trace、拒
 ```text
 node tools/index_boundary_scan.mjs
 node tools/run_contract_tests.mjs
+node tools/check_local_test_results.mjs
 ```
+
+`check_local_test_results.mjs` 校验 Hypium 原始结果中的两个必需测试套件、逐项状态及汇总；CI 应在执行 Local Test 后运行，并传入本次测试开始时间（Unix 毫秒）作为第二个参数，以拒绝旧报告。第一个参数为报告路径；默认路径为 `entry/.test/default/intermediates/test/coverage_data/test_result.txt`。`hvigorw test` 的退出码不能替代该检查。
 
 固定 feature flag 元数据：
 

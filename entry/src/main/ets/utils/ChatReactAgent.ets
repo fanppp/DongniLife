@@ -3,10 +3,9 @@ import {
   CloudChatCompletionResult,
   CloudChatMessage,
   CloudChatToolDefinition,
-  CloudModelConfig,
-  CloudModelPort,
-  cloudPlannerApiKey
-} from './CloudModelClient';
+  CloudModelPort
+} from '../ports/model/CloudModelPort';
+import { CloudModelConfig, cloudPlannerApiKey } from './CloudModelClient';
 import {
   ChatToolExecutionContext,
   ChatToolRegistry,
