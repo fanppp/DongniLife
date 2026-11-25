@@ -2,6 +2,7 @@ import { AppTheme } from '../utils/AppTheme';
 import { ChatSessionActions } from '../services/chat/ChatSessionActions';
 import { ChatVoiceActions } from '../services/chat/ChatVoiceActions';
 import { ChatAttachmentActions } from '../services/chat/ChatAttachmentActions';
+import { ChatConversationActions } from '../services/chat/ChatConversationActions';
 import { PageBootstrapPort } from '../ports/home/PageBootstrapPort';
 import { SYNC_REMINDER_SUPPRESSED_KEY, SYNC_REMINDER_FIRST_OPENED_AT_KEY } from '../ports/platform/MainPageStorageKeys';
 import { ModelStreamActivity } from '../domain/data/ModelStreamActivity';
@@ -1185,18 +1186,13 @@ struct Index {
     this.plannerTest.cancel((busy: boolean): void => { this.cloudThinking = this.chatDisplay.setPlannerBusy(busy); });
   }
 
-  // A result synchronized after a restart also becomes visible to the next
-  // Agent turn. Do not automatically rerun the original user instruction.
-  cancelCurrentCloudChat(): void {
-    if (!this.mainChat.cancel()) {
-      return;
-    }
-    this.appendCloudLog('ReAct 云端聊天取消：已中断当前 HTTP 请求。');
-  }
-
-  async runCloudPlannerOnce(voiceMetadata?: ChatVoiceMetadata) {
-    await this.mainChat.sendWithPreflight((): string => this.cloudUserInput, this.cloudPendingChatImageUris,
-      (): boolean => this.chatDeepThinkingEnabled, {
+  private chatConversationActions(voiceMetadata?: ChatVoiceMetadata): ChatConversationActions {
+    return new ChatConversationActions(this.mainChat, {
+      input: (): string => this.cloudUserInput,
+      images: (): string[] => this.cloudPendingChatImageUris,
+      thinking: (): boolean => this.chatDeepThinkingEnabled,
+      voice: voiceMetadata,
+      callbacks: {
       publishSession: (state: ChatSessionViewState): void => this.applyChatSessionViewState(state),
       onAccepted: (): void => {
         this.cloudUserInput = chatInputAfterAcceptedSend(this.cloudUserInput, true);
@@ -1207,7 +1203,18 @@ struct Index {
       },
       onError: (error: Error): void => showToastSafely(error.message, 2000),
       log: (message: string): void => this.appendCloudLog(message)
-    }, voiceMetadata);
+      },
+      onCancel: (_cancelled: boolean): void => {},
+      log: (message: string): void => this.appendCloudLog(message)
+    });
+  }
+
+  private async runCloudPlannerOnce(voiceMetadata?: ChatVoiceMetadata): Promise<void> {
+    await this.chatConversationActions(voiceMetadata).send();
+  }
+
+  private cancelCurrentCloudChat(): void {
+    this.chatConversationActions().cancel();
   }
 
   private async refreshHomeTaskSuggestions(showFailureToast: boolean): Promise<void> {

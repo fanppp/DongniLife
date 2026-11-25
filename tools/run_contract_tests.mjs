@@ -160,6 +160,9 @@ const { ChatVoiceActions } = await import(`data:text/javascript;base64,${Buffer.
 let chatAttachmentActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatAttachmentActions.ets', import.meta.url), 'utf8');
 chatAttachmentActionsSource = chatAttachmentActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatAttachmentActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatAttachmentActionsSource, { mode: 'strip' })).toString('base64')}`);
+let chatConversationActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatConversationActions.ets', import.meta.url), 'utf8');
+chatConversationActionsSource = chatConversationActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { ChatConversationActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatConversationActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1417,6 +1420,20 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['CHAT-CONVERSATION-ACTIONS-01 sends through the injected chat workflow', async () => {
+    const events = [], chat = { sendWithPreflight: async (input, images, thinking, callbacks, voice) => {
+      events.push([input(), images, thinking(), voice]); callbacks.onAccepted(); } , cancel: () => true };
+    const actions = new ChatConversationActions(chat, { input: () => 'hello', images: () => ['a'], thinking: () => true,
+      voice: { source: 'voice' }, callbacks: { onAccepted: () => events.push('accepted') }, onCancel: () => {}, log: message => events.push(message) });
+    await actions.send();
+    assert.deepEqual(events, [['hello', ['a'], true, { source: 'voice' }], 'accepted']);
+  }],
+  ['CHAT-CONVERSATION-ACTIONS-02 cancellation is projected once', async () => {
+    const events = [], actions = new ChatConversationActions({ sendWithPreflight: async () => {}, cancel: () => true },
+      { input: () => '', images: () => [], thinking: () => false, callbacks: {}, onCancel: value => events.push(value), log: value => events.push(value) });
+    actions.cancel();
+    assert.deepEqual(events, [true, 'ReAct 云端聊天取消：已中断当前 HTTP 请求。']);
   }],
   ['CHAT-ATTACHMENT-ACTIONS-01 publishes current photo selection and enforces limits', async () => {
     const events = [], vm = { remaining: () => 1, limit: () => 3, takePhoto: async () => ({ generation: 1, revision: 1,
