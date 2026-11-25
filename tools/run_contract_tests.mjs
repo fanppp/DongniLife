@@ -190,6 +190,9 @@ const { SettingsPageActions } = await import(`data:text/javascript;base64,${Buff
 let homePageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/home/HomePageActions.ets', import.meta.url), 'utf8');
 homePageActionsSource = homePageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { HomePageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(homePageActionsSource, { mode: 'strip' })).toString('base64')}`);
+let avatarPageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/avatar/AvatarPageActions.ets', import.meta.url), 'utf8');
+avatarPageActionsSource = avatarPageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { AvatarPageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(avatarPageActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1441,6 +1444,15 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['AVATAR-PAGE-ACTIONS-01 delegates generation and reports failure state', async () => {
+    const events = [], avatar = { async runGeneration() { return { status: 'failed', error: new Error('broken') }; },
+      async saveReferencePhoto() { return { avatarReferencePhotoUri: 'uri' }; }, invalidate() {} };
+    const actions = new AvatarPageActions(avatar, { filesDir: () => '/files', ready: () => true, unchanged: () => true,
+      confirmUnchanged: async () => true, config: () => ({}), operation() {}, generated: value => events.push(value),
+      failure: message => events.push(message) });
+    await assert.rejects(actions.generate('portrait', 'source'), /broken/);
+    assert.deepEqual(events, ['broken']);
   }],
   ['HOME-PAGE-ACTIONS-01 delegates recommendation completion projection', async () => {
     const events = [], home = { setRecommendationCompleted: (id, completed) => events.push([id, completed]) || {}, homeProjection: () => null };
