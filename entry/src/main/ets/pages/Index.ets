@@ -206,7 +206,7 @@ struct Index {
   private readonly plannerTest: PlannerTestViewModel = this.pageBundle.plannerTest;
   private readonly dataBundle: MainDataBundle = this.pageBundle.data;
   private readonly mainDataManagerService: MainDataLifecyclePort = this.dataBundle.dataManager;
-  private readonly dataManagerActions: DataManagerPageActions = new DataManagerPageActions(this.mainDataManagerService);
+  private readonly dataManagerActions: DataManagerPageActions = MainCompositionRoot.createDataManagerPageActions(this.mainDataManagerService);
   private readonly syncProgressActions: SyncProgressActions = new SyncProgressActions(this.syncProgressTimer,
     this.mainDataManagerService, { publishElapsed: (seconds: number): void => { this.memoryElapsedSeconds = seconds; },
       publishActivities: (activities: ModelStreamActivity[]): void => { this.memoryModelActivities = activities; } });
@@ -240,7 +240,7 @@ struct Index {
   private readonly aiAccess: AiAccessPort = this.pageBundle.aiAccess;
   private readonly collectionReminder: CollectionReminderPort = this.pageBundle.collectionReminder;
   private readonly mainAgentViewModel: MainAgentViewModel = this.pageBundle.agent;
-  private readonly agentPageActions: AgentPageActions = new AgentPageActions(this.mainAgentViewModel);
+  private readonly agentPageActions: AgentPageActions = MainCompositionRoot.createAgentPageActions(this.mainAgentViewModel);
   private readonly agentRoute: AgentRouteViewModel = this.pageBundle.agentRoute;
   // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
   // 模块注册表是新接入入口；旧 adapter registry 暂时保留为执行兼容层。
