@@ -149,7 +149,7 @@ struct Index {
   @State syncReminderState: SyncReminderViewSnapshot = { visible: false, dontRemindAgain: false };
   @State @Watch('onCurrentTabChanged') currentTab: number = 0;
   private readonly floatingMainTabsEnabled: boolean = supportsFloatingMainTabs();
-  private readonly tabPresentation: MainTabPresentationActions = new MainTabPresentationActions(this.floatingMainTabsEnabled);
+  private readonly tabPresentation: MainTabPresentationActions = MainCompositionRoot.createTabPresentation(this.floatingMainTabsEnabled);
   @State private pageLifecycleState: MainPageLifecycleSnapshot = { visible: false };
   @StorageProp(DEBUG_ENABLED_STORAGE_KEY) @Watch('onDebugEnabledChanged') private debugEnabled: boolean = false;
   @StorageProp(PENDING_SHARE_IMAGE_REQUEST_KEY) @Watch('onPendingShareImageChanged')

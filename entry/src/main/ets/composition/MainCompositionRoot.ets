@@ -1,4 +1,5 @@
 import { HomeDataQueryAdapter } from '../adapters/data/HomeDataQueryAdapter';
+import { MainTabPresentationActions } from '../services/home/MainTabPresentationActions';
 import { AiAccessAdapter, AiAuthorizationAdapter } from '../adapters/platform/AiAccessAdapter';
 import { VoiceTtsAssetAdapter } from '../adapters/voice/VoiceTtsAssetAdapter';
 import { MicrophonePermissionAdapter } from '../adapters/voice/MicrophonePermissionAdapter';
@@ -557,6 +558,9 @@ export class MainPageBundle {
 }
 
 export class MainCompositionRoot {
+  static createTabPresentation(floating: boolean): MainTabPresentationActions {
+    return new MainTabPresentationActions(floating);
+  }
   private static readonly modelConcurrency: ManagedConcurrencyLimiter = new ManagedConcurrencyLimiter(
     { global: 4, user: 2, agent: 1, maxPending: 32 });
   private static readonly agentRecovery: AgentRecoveryRegistry = new AgentRecoveryRegistry();
