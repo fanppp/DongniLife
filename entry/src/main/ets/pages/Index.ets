@@ -1,6 +1,7 @@
 import { AppTheme } from '../utils/AppTheme';
 import { ChatSessionActions } from '../services/chat/ChatSessionActions';
 import { ChatVoiceActions } from '../services/chat/ChatVoiceActions';
+import { ChatAttachmentActions } from '../services/chat/ChatAttachmentActions';
 import { PageBootstrapPort } from '../ports/home/PageBootstrapPort';
 import { SYNC_REMINDER_SUPPRESSED_KEY, SYNC_REMINDER_FIRST_OPENED_AT_KEY } from '../ports/platform/MainPageStorageKeys';
 import { ModelStreamActivity } from '../domain/data/ModelStreamActivity';
@@ -79,7 +80,7 @@ import { PlannerTestViewModel } from '../services/chat/PlannerTestViewModel';
 import { MainChatViewModel } from '../services/chat/MainChatViewModel';
 import { PageDialogService } from '../utils/PageDialogService';
 import { MainAvatarViewModel } from '../services/avatar/MainAvatarViewModel';
-import { ChatAttachmentAddResult, ChatAttachmentViewModel } from '../services/chat/ChatAttachmentViewModel';
+import { ChatAttachmentViewModel } from '../services/chat/ChatAttachmentViewModel';
 import { MainDataLifecyclePort } from '../ports/data/MainDataLifecyclePort';
 import { SourceSyncPort } from '../ports/data/SourceSyncPort';
 import { DataSyncOperationKind } from '../ports/data/DataSyncCommandPort';
@@ -438,58 +439,13 @@ struct Index {
     this.cloudPendingChatImageUris = this.chatAttachments.clear();
   }
 
-  private activeChatImageAttachmentLimit(): number {
-    return this.chatAttachments.limit();
-  }
-
-  private remainingChatImageAttachmentCount(): number {
-    return this.chatAttachments.remaining();
-  }
-
-  private publishPickedChatImageAttachments(result: ChatAttachmentAddResult, sourceLabel: string): void {
-    if (!this.chatAttachments.isCurrentResult(result)) return;
-    if (result.pickedCount === 0) {
-      return;
-    }
-    if (result.addedCount <= 0) {
-      showToastSafely('最多支持 ' + String(result.limit) + ' 张图片附件', 1600);
-      return;
-    }
-    this.cloudPendingChatImageUris = result.uris;
-    let limitHint = result.addedCount < result.pickedCount ? '，已达到最多 ' + String(result.limit) + ' 张' : '';
-    showToastSafely('已添加' + String(result.addedCount) + '张' + sourceLabel + '图片，将随下一条消息发送' + limitHint, 1800);
-  }
-
-  // 图片附件只绑定到当前聊天模式的下一条消息，避免切换云端/本地后误发到另一条链路。
-  private async takeChatImageAttachment(): Promise<void> {
-    if (this.remainingChatImageAttachmentCount() <= 0) {
-      showToastSafely('最多支持 ' + String(this.activeChatImageAttachmentLimit()) + ' 张图片附件', 1600);
-      return;
-    }
-    try {
-      let result = await this.chatAttachments.takePhoto(this.filesDir);
-      if (result !== null) this.publishPickedChatImageAttachments(result, '拍照');
-    } catch (e) {
-      let err = e as Error;
-      AppLogger.warnCause('Chat.Attachment', 'take image attachment failed', err);
-      showToastSafely('拍照失败：' + err.message, 1800);
-    }
-  }
-
-  private async pickChatAlbumImageAttachment(): Promise<void> {
-    try {
-      let remainingCount = this.remainingChatImageAttachmentCount();
-      if (remainingCount <= 0) {
-        showToastSafely('最多支持 ' + String(this.activeChatImageAttachmentLimit()) + ' 张图片附件', 1600);
-        return;
-      }
-      let result = await this.chatAttachments.pickPhotos();
-      if (result !== null) this.publishPickedChatImageAttachments(result, '相册');
-    } catch (e) {
-      let err = e as Error;
-      AppLogger.warnCause('Chat.Attachment', 'pick image attachment failed', err);
-      showToastSafely('选择图片失败：' + err.message, 1800);
-    }
+  private chatAttachmentActions(): ChatAttachmentActions {
+    return new ChatAttachmentActions(this.chatAttachments, {
+      filesDir: (): string => this.filesDir,
+      publish: (uris: string[]): void => { this.cloudPendingChatImageUris = uris; },
+      notify: (message: string, duration: number): void => showToastSafely(message, duration),
+      report: (message: string, error: Error): void => AppLogger.warnCause('Chat.Attachment', message, error)
+    });
   }
 
   private async saveHomeAvatarReferencePhoto(sourceImage: string): Promise<string> {
@@ -1451,8 +1407,8 @@ struct Index {
         onRunCloudPlanner: async () => { await this.runCloudPlannerOnce(); },
         onCancelCloudChat: () => { this.cancelCurrentCloudChat(); },
         onSubmitCloudTask: async () => { await this.runCloudPlannerOnce(); },
-        onTakePhotoAttachment: async () => { await this.takeChatImageAttachment(); },
-        onPickImageAttachment: async () => { await this.pickChatAlbumImageAttachment(); },
+        onTakePhotoAttachment: async () => { await this.chatAttachmentActions().takePhoto(); },
+        onPickImageAttachment: async () => { await this.chatAttachmentActions().pickPhotos(); },
         onClearImageAttachment: () => { this.clearActivePendingChatImageUris(); },
         onClearCloudDebugImage: () => { this.clearCloudDebugImage(); },
         onToggleVoiceInput: async () => { await this.chatVoiceActions().toggle(); },

@@ -157,6 +157,9 @@ const indexConsentSource = await fs.readFile(new URL('../entry/src/main/ets/page
 let chatVoiceActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatVoiceActions.ets', import.meta.url), 'utf8');
 chatVoiceActionsSource = chatVoiceActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatVoiceActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatVoiceActionsSource, { mode: 'strip' })).toString('base64')}`);
+let chatAttachmentActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatAttachmentActions.ets', import.meta.url), 'utf8');
+chatAttachmentActionsSource = chatAttachmentActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { ChatAttachmentActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatAttachmentActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1414,6 +1417,21 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['CHAT-ATTACHMENT-ACTIONS-01 publishes current photo selection and enforces limits', async () => {
+    const events = [], vm = { remaining: () => 1, limit: () => 3, takePhoto: async () => ({ generation: 1, revision: 1,
+      addedCount: 1, pickedCount: 1, limit: 3, uris: ['a'] }), isCurrentResult: () => true };
+    const actions = new ChatAttachmentActions(vm, { filesDir: () => '/files', publish: uris => events.push(uris),
+      notify: message => events.push(message), report() {} });
+    await actions.takePhoto();
+    assert.deepEqual(events, [['a'], '已添加1张拍照图片，将随下一条消息发送']);
+  }],
+  ['CHAT-ATTACHMENT-ACTIONS-02 reports picker failures without rejecting UI commands', async () => {
+    const events = [], vm = { remaining: () => 1, limit: () => 3, pickPhotos: async () => { throw new Error('failed'); } };
+    const actions = new ChatAttachmentActions(vm, { filesDir: () => '/files', publish() {},
+      notify: message => events.push(message), report: message => events.push(message) });
+    await actions.pickPhotos();
+    assert.deepEqual(events, ['相册 image attachment failed', '相册失败：failed']);
   }],
   ['CHAT-VOICE-ACTIONS-01 login gates input and delegates playback', async () => {
     const events = [], voice = { async toggleInput() { events.push('toggle'); }, async stopInput() { events.push('stop'); },
