@@ -52,8 +52,8 @@ import {
 } from './home/HomeTaskSuggestion';
 import { HomeComfortChatMessage, HomeComfortConcern } from './home/HomeEmotionalSupport';
 import { HomeComfortChatStore } from './home/HomeComfortChatStore';
-import { mainTabBackgroundColor, mainTabIcon, mainTabLabel, MainTabIndex } from './main/MainTabConfig';
-import { FLOATING_MAIN_TABS_INSET, FloatingMainTabs, supportsFloatingMainTabs } from './main/FloatingMainTabs';
+import { mainTabBackgroundColor, MainTabIndex } from './main/MainTabConfig';
+import { FloatingMainTabs, supportsFloatingMainTabs } from './main/FloatingMainTabs';
 import { PageWindowViewModel } from '../services/home/PageWindowViewModel';
 import { FirstLaunchOnboarding } from './onboarding/FirstLaunchOnboarding';
 import {
@@ -87,6 +87,7 @@ import { AvatarForegroundViewModel } from '../services/avatar/AvatarForegroundVi
 import { HomeAiSnapshot, MainHomeViewModel } from '../services/home/MainHomeViewModel';
 import { HomePageActions } from '../services/home/HomePageActions';
 import { HomeDataPageActions, HomeDataInitializerPort } from '../services/home/HomeDataPageActions';
+import { MainTabPresentationActions } from '../services/home/MainTabPresentationActions';
 import { MainChatBundle, MainCompositionRoot, MainDataBundle, MainModelBundle, MainPageBundle, MainPageDependencies } from '../composition/MainCompositionRoot';
 import { SyncProgressTimer } from '../services/data/SyncProgressTimer';
 import { SyncProgressActions } from '../services/data/SyncProgressActions';
@@ -148,6 +149,7 @@ struct Index {
   @State syncReminderState: SyncReminderViewSnapshot = { visible: false, dontRemindAgain: false };
   @State @Watch('onCurrentTabChanged') currentTab: number = 0;
   private readonly floatingMainTabsEnabled: boolean = supportsFloatingMainTabs();
+  private readonly tabPresentation: MainTabPresentationActions = new MainTabPresentationActions(this.floatingMainTabsEnabled);
   @State private pageLifecycleState: MainPageLifecycleSnapshot = { visible: false };
   @StorageProp(DEBUG_ENABLED_STORAGE_KEY) @Watch('onDebugEnabledChanged') private debugEnabled: boolean = false;
   @StorageProp(PENDING_SHARE_IMAGE_REQUEST_KEY) @Watch('onPendingShareImageChanged')
@@ -1185,45 +1187,6 @@ struct Index {
   }
 
   // 将 ASCII tab 资源名映射到静态 $r 引用，避免直接引用中文资源文件名。
-  private tabIconResource(icon: string): Resource {
-    if (icon === 'tab_home') {
-      return $r('app.media.tab_home');
-    }
-    if (icon === 'tab_summary') {
-      return $r('app.media.tab_summary');
-    }
-    if (icon === 'tab_chat') {
-      return $r('app.media.tab_chat');
-    }
-    if (icon === 'tab_task') {
-      return $r('app.media.tab_task');
-    }
-    if (icon === 'tab_agents') {
-      return $r('app.media.tab_agents');
-    }
-    if (icon === 'tab_mine') {
-      return $r('app.media.tab_mine');
-    }
-    return $r('app.media.tab_home');
-  }
-
-  private mainTabBottomInset(): number {
-    return this.floatingMainTabsEnabled ? FLOATING_MAIN_TABS_INSET : 0;
-  }
-
-  private tabBarStyle(index: MainTabIndex): BottomTabBarStyle {
-    return BottomTabBarStyle.of(this.tabIconResource(mainTabIcon(index)), mainTabLabel(index))
-      .layoutMode(LayoutMode.VERTICAL)
-      .labelStyle({
-        font: { size: 12, weight: FontWeight.Medium },
-        selectedColor: AppTheme.text('#5B5CE2'),
-        unselectedColor: AppTheme.text('#747B87'),
-        maxLines: 1
-      })
-      .iconStyle({ selectedColor: AppTheme.text('#5B5CE2'), unselectedColor: AppTheme.text('#747B87') })
-      .padding({ left: 2, right: 2, top: 6, bottom: 6 });
-  }
-
   @Builder MainTabContents() {
     TabContent() {
       HomePage({
@@ -1234,7 +1197,7 @@ struct Index {
         onOpenCalendarSettings: (): void => {
           this.openSettingsFromTab(SettingsSectionId.CalendarAnalysis, MainTabIndex.Home);
         },
-        navigationBottomInset: this.mainTabBottomInset(),
+        navigationBottomInset: this.tabPresentation.inset(),
         comfortChatStore: this.homeComfortChatStore,
         profile: this.homeData.home,
         taskSuggestions: this.homeAi.suggestions,
@@ -1272,7 +1235,7 @@ struct Index {
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
-    .tabBar(this.tabBarStyle(MainTabIndex.Home))
+    .tabBar(this.tabPresentation.tabBar(MainTabIndex.Home))
     TabContent() {
       CollectionPage({
         collectionModule: $collectionModule,
@@ -1296,10 +1259,10 @@ struct Index {
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
-    .tabBar(this.tabBarStyle(MainTabIndex.Summary))
+    .tabBar(this.tabPresentation.tabBar(MainTabIndex.Summary))
     TabContent() {
       ChatPage({
-        navigationBottomInset: this.mainTabBottomInset(),
+        navigationBottomInset: this.tabPresentation.inset(),
         chatMode: this.chatSessionState.mode,
         cloudUserInput: this.cloudUserInput,
         onInputChange: (value: string): void => { this.cloudUserInput = value; },
@@ -1345,13 +1308,13 @@ struct Index {
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
-    .tabBar(this.tabBarStyle(MainTabIndex.Chat))
+    .tabBar(this.tabPresentation.tabBar(MainTabIndex.Chat))
     TabContent() {
       AgentsPage({
         overviews: this.agentOverviews,
         isActive: this.pageLifecycleState.visible && this.currentTab === MainTabIndex.Agents,
         initialAgentId: this.agentRouteTargetId,
-        navigationBottomInset: this.mainTabBottomInset(),
+        navigationBottomInset: this.tabPresentation.inset(),
         loadDetail: (agentId: string): AgentDetail => {
           return this.agentPageActions.detail(agentId);
         },
@@ -1367,7 +1330,7 @@ struct Index {
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
-    .tabBar(this.tabBarStyle(MainTabIndex.Agents))
+    .tabBar(this.tabPresentation.tabBar(MainTabIndex.Agents))
     TabContent() {
       SettingsCenterPage({
         calendarSourceSyncReady: this.dataSyncState.calendarReady,
@@ -1394,7 +1357,7 @@ struct Index {
         onTestCloudPlanner: async () => { await this.testCloudPlanner(); }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
-    .tabBar(this.tabBarStyle(MainTabIndex.Mine))
+    .tabBar(this.tabPresentation.tabBar(MainTabIndex.Mine))
   }
 
   build() {
@@ -1432,3 +1395,4 @@ struct Index {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
   }
 }
+
