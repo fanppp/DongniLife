@@ -211,7 +211,7 @@ struct Index {
     this.mainDataManagerService, { publishElapsed: (seconds: number): void => { this.memoryElapsedSeconds = seconds; },
       publishActivities: (activities: ModelStreamActivity[]): void => { this.memoryModelActivities = activities; } });
   private readonly mainHomeViewModel: MainHomeViewModel = this.dataBundle.home;
-  private readonly homeActions: HomePageActions = new HomePageActions(this.mainHomeViewModel, {
+  private readonly homeActions: HomePageActions = MainCompositionRoot.createHomePageActions(this.mainHomeViewModel, {
     filesDir: (): string => this.filesDir,
     domains: (): HomeDomainViewModel[] => this.homeData.home.domains,
     showFailureToast: (message: string, duration: number): void => showToastSafely(message, duration),

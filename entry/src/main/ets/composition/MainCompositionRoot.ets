@@ -4,6 +4,7 @@ import { SettingsPageActions } from '../services/settings/SettingsPageActions';
 import { RecommendationPageActions } from '../services/recommend/RecommendationPageActions';
 import { AgentPageActions } from '../services/agent/AgentPageActions';
 import { DataManagerPageActions } from '../services/data/DataManagerPageActions';
+import { HomePageActions, HomePageActionBindings } from '../services/home/HomePageActions';
 import { AiAccessAdapter, AiAuthorizationAdapter } from '../adapters/platform/AiAccessAdapter';
 import { VoiceTtsAssetAdapter } from '../adapters/voice/VoiceTtsAssetAdapter';
 import { MicrophonePermissionAdapter } from '../adapters/voice/MicrophonePermissionAdapter';
@@ -571,6 +572,9 @@ export class MainCompositionRoot {
   static createAgentPageActions(agent: MainAgentViewModel): AgentPageActions { return new AgentPageActions(agent); }
   static createDataManagerPageActions(data: MainDataLifecyclePort): DataManagerPageActions {
     return new DataManagerPageActions(data);
+  }
+  static createHomePageActions(home: MainHomeViewModel, bindings: HomePageActionBindings): HomePageActions {
+    return new HomePageActions(home, bindings);
   }
   static createTabPresentation(floating: boolean): MainTabPresentationActions {
     return new MainTabPresentationActions(floating);
