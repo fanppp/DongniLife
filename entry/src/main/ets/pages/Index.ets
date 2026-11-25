@@ -69,6 +69,7 @@ import { AiAccessPort, AI_LOGIN_REQUIRED_MESSAGE, HUAWEI_ACCOUNT_SESSION_KEY } f
 import { createEmptyCollectionViewModels } from '../domain/collection/CollectionInitialState';
 import { createEmptyHomeProfileViewModel } from '../domain/home/HomeInitialState';
 import { HomeDataProjection } from '../ports/data/HomeDataQueryPort';
+import { HomeDomainViewModel } from '../domain/home/HomeModels';
 import { DataManagerModelConfig, DataManagerProgress } from '../domain/data/SyncTypes';
 import { MainAgentViewModel } from '../services/agent/MainAgentViewModel';
 import { PlannerTestViewModel } from '../services/chat/PlannerTestViewModel';
@@ -202,6 +203,7 @@ struct Index {
   private readonly mainHomeViewModel: MainHomeViewModel = this.dataBundle.home;
   private readonly homeActions: HomePageActions = new HomePageActions(this.mainHomeViewModel, {
     filesDir: (): string => this.filesDir,
+    domains: (): HomeDomainViewModel[] => this.homeData.home.domains,
     showFailureToast: (message: string, duration: number): void => showToastSafely(message, duration),
     logError: (scope: string, error: Error): void => AppLogger.errorCause(scope, 'home action failed', error),
     publishAi: (snapshot: HomeAiSnapshot): void => { this.homeAi = snapshot; },

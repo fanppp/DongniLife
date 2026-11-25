@@ -3,9 +3,11 @@ import { HomeComfortConcern, HomeComfortChatMessage, HomeComfortReadError } from
 import { HomeComfortChatResult } from '../../usecases/home/HomeComfortChatUseCase';
 import { HomeTaskSuggestion } from '../../domain/home/HomeTaskSuggestion';
 import { HomeDataProjection } from '../../ports/data/HomeDataQueryPort';
+import { HomeDomainViewModel } from '../../domain/home/HomeModels';
 
 export interface HomePageActionBindings {
   filesDir: () => string;
+  domains: () => HomeDomainViewModel[];
   showFailureToast: (message: string, duration: number) => void;
   logError: (scope: string, error: Error) => void;
   publishAi: (snapshot: HomeAiSnapshot) => void;
@@ -25,7 +27,7 @@ export class HomePageActions {
     let callbacks: HomeSuggestionCommandCallbacks = { snapshot: this.bindings.publishAi,
       completed: (items: HomeTaskSuggestion[]): void => this.bindings.log('generated suggestions count=' + items.length.toString()),
       failed: (error: Error): void => { this.bindings.logError('HomeSuggestion', error); if (showFailureToast) this.bindings.showFailureToast('建议生成失败', 2000); } };
-    await this.home.executeSuggestionRefresh(this.home.homeProjection()?.home.domains ?? [], callbacks, showFailureToast);
+    await this.home.executeSuggestionRefresh(this.bindings.domains(), callbacks, showFailureToast);
   }
   async refreshComfort(showFailureToast: boolean): Promise<void> {
     let callbacks: HomeComfortCommandCallbacks = { snapshot: this.bindings.publishAi,

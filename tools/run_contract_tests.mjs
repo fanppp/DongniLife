@@ -1440,7 +1440,7 @@ const tests = [
   }],
   ['HOME-PAGE-ACTIONS-01 delegates recommendation completion projection', async () => {
     const events = [], home = { setRecommendationCompleted: (id, completed) => events.push([id, completed]) || {}, homeProjection: () => null };
-    const actions = new HomePageActions(home, { filesDir: () => '/files', showFailureToast() {}, logError() {}, publishAi() {}, log() {}, publishProfile: () => events.push('profile') });
+    const actions = new HomePageActions(home, { filesDir: () => '/files', domains: () => [], showFailureToast() {}, logError() {}, publishAi() {}, log() {}, publishProfile: () => events.push('profile') });
     actions.completeRecommendation('task-1', true);
     assert.deepEqual(events, [['task-1', true], 'profile']);
   }],
