@@ -1187,7 +1187,7 @@ struct Index {
   }
 
   // 将 ASCII tab 资源名映射到静态 $r 引用，避免直接引用中文资源文件名。
-  @Builder MainTabContents() {
+  @Builder HomeTabContent() {
     TabContent() {
       HomePage({
         onOpenMailSettings: (): void => {
@@ -1236,6 +1236,9 @@ struct Index {
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
     .tabBar(this.tabPresentation.tabBar(MainTabIndex.Home))
+  }
+
+  @Builder CollectionTabContent() {
     TabContent() {
       CollectionPage({
         collectionModule: $collectionModule,
@@ -1260,6 +1263,9 @@ struct Index {
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
     .tabBar(this.tabPresentation.tabBar(MainTabIndex.Summary))
+  }
+
+  @Builder ChatTabContent() {
     TabContent() {
       ChatPage({
         navigationBottomInset: this.tabPresentation.inset(),
@@ -1309,6 +1315,9 @@ struct Index {
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
     .tabBar(this.tabPresentation.tabBar(MainTabIndex.Chat))
+  }
+
+  @Builder AgentsTabContent() {
     TabContent() {
       AgentsPage({
         overviews: this.agentOverviews,
@@ -1331,6 +1340,9 @@ struct Index {
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
     .tabBar(this.tabPresentation.tabBar(MainTabIndex.Agents))
+  }
+
+  @Builder SettingsTabContent() {
     TabContent() {
       SettingsCenterPage({
         calendarSourceSyncReady: this.dataSyncState.calendarReady,
@@ -1358,6 +1370,14 @@ struct Index {
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
     .tabBar(this.tabPresentation.tabBar(MainTabIndex.Mine))
+  }
+
+  @Builder MainTabContents() {
+    this.HomeTabContent();
+    this.CollectionTabContent();
+    this.ChatTabContent();
+    this.AgentsTabContent();
+    this.SettingsTabContent();
   }
 
   build() {
