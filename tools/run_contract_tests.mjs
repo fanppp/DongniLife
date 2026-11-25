@@ -154,6 +154,9 @@ let startupConsentBindingsSource = await fs.readFile(new URL('../entry/src/main/
 startupConsentBindingsSource = startupConsentBindingsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { StartupConsentBindings } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(startupConsentBindingsSource, { mode: 'strip' })).toString('base64')}`);
 const indexConsentSource = await fs.readFile(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
+chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
 const calendarConsentStart = indexConsentSource.indexOf('  private async offerCalendarConsent(');
 const calendarConsentEnd = indexConsentSource.indexOf('  private openCollectionReminderTask(', calendarConsentStart);
 assert.ok(calendarConsentStart >= 0 && calendarConsentEnd > calendarConsentStart);
@@ -1408,6 +1411,31 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['CHAT-SESSION-ACTIONS-01 commands publish results and preserve busy and failure feedback', async () => {
+    const events = [], state = { activeSessionId: 'one' };
+    const sessions = { createChecked: () => ({ state, status: 'created' }),
+      selectChecked: () => ({ state, status: 'busy' }), switchModeChecked: () => ({ state, status: 'unchanged' }),
+      renameChecked: () => ({ state, status: 'empty' }), togglePinnedChecked: () => ({ state, status: 'unpinned' }) };
+    const actions = new ChatSessionActions(sessions, { isBusy: () => false, isCurrent: () => true,
+      publish: value => events.push(['publish', value]), closeDrawer: () => events.push('close'),
+      notify: message => events.push(message), confirmDelete: async () => true });
+    actions.create('cloud'); actions.select('one'); actions.switchMode('cloud');
+    assert.equal(actions.rename('one', ' '), false);
+    actions.togglePinned('one');
+    assert.deepEqual(events, [['publish', state], 'close', '当前会话正在处理，暂不能切换会话。请等待任务结束后再试。',
+      ['publish', state], '名称不能为空', ['publish', state], '已取消置顶']);
+  }],
+  ['CHAT-SESSION-ACTIONS-02 deletion cannot publish after page replacement', async () => {
+    let current = true, release;
+    const events = [], sessions = { deleteWithConfirmation: () => new Promise(resolve => { release = resolve; }) };
+    const actions = new ChatSessionActions(sessions, { isBusy: () => false, isCurrent: () => current,
+      publish: () => events.push('publish'), closeDrawer() {}, notify: message => events.push(message),
+      confirmDelete: async () => true });
+    const work = actions.delete('one');
+    current = false; release({ state: {}, status: 'deleted' });
+    await work;
+    assert.deepEqual(events, []);
   }],
   ['SYNC-SINGLE-ENTRY-01 owns recovery and lifecycle for calendar and mail', async () => {
     const events = [], vm = new MainDataSyncViewModel();

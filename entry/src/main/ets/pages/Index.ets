@@ -1,8 +1,9 @@
 import { AppTheme } from '../utils/AppTheme';
+import { ChatSessionActions } from '../services/chat/ChatSessionActions';
 import { PageBootstrapPort } from '../ports/home/PageBootstrapPort';
 import { SYNC_REMINDER_SUPPRESSED_KEY, SYNC_REMINDER_FIRST_OPENED_AT_KEY } from '../ports/platform/MainPageStorageKeys';
 import { ModelStreamActivity } from '../domain/data/ModelStreamActivity';
-import { ModelStreamActivityPanel } from '../components/ModelStreamActivityPanel';
+import { DataManagerProgressOverlay, SyncReminderOverlay } from '../components/SyncOverlays';
 import { SyncCancelledError } from '../domain/data/SyncCancelledError';
 import { StartupSyncProgress,
   STARTUP_SOURCE_SYNC_ENABLED_KEY } from '../ports/data/StartupSyncPort';
@@ -271,11 +272,6 @@ struct Index {
     this.chatSessionState = state;
   }
 
-  private showChatSessionBusy(action: string): void {
-    let message = '当前会话正在处理，暂不能' + action + '。请等待任务结束后再试。';
-    showToastSafely(message, 1800);
-  }
-
   private chatSessionIsBusy(): boolean {
     return chatSessionMutationIsBusy(this.cloudThinking, this.isThinking, this.restoringLocalSession);
   }
@@ -375,83 +371,18 @@ struct Index {
     }
   }
 
-  private createChatSession(mode: string): void {
-    let result = this.chatBundle.sessions.createChecked(mode, (): boolean => this.chatSessionIsBusy());
-    if (result.status === 'busy') { this.showChatSessionBusy('新建会话'); return; }
-    this.applyChatSessionViewState(result.state);
-    if (result.status !== 'created') { showToastSafely('新建会话失败', 1500); return; }
-    this.chatSessionDrawerOpen = false;
-  }
-
-  private async selectChatSession(sessionId: string): Promise<void> {
-    let result = this.chatBundle.sessions.selectChecked(sessionId, (): boolean => this.chatSessionIsBusy());
-    if (result.status === 'busy') { this.showChatSessionBusy('切换会话'); return; }
-    this.applyChatSessionViewState(result.state);
-    if (result.status !== 'selected') {
-      showToastSafely('会话文件不存在，已从列表移除', 1500);
-      return;
-    }
-    this.chatSessionDrawerOpen = false;
-  }
-
-  private async switchChatMode(mode: string): Promise<void> {
-    let result = this.chatBundle.sessions.switchModeChecked(mode, (): boolean => this.chatSessionIsBusy());
-    if (result.status === 'busy') { this.showChatSessionBusy('切换模式'); return; }
-    if (result.status === 'unchanged') return;
-    this.applyChatSessionViewState(result.state);
-    if (result.status !== 'switched') { showToastSafely('切换模式失败', 1500); return; }
-    this.chatSessionDrawerOpen = false;
-  }
-
-  private async confirmDeleteChatSession(session: ChatSessionSummary): Promise<boolean> {
-    return PageDialogService.confirmDelete(session.title);
-  }
-
-  private async deleteChatSession(sessionId: string): Promise<void> {
+  private chatSessionActions(): ChatSessionActions {
     let pageInstance = this.pageLifecycle.instance;
     let sessionModel = this.chatBundle.sessions;
-    let result = await sessionModel.deleteWithConfirmation(sessionId,
-      (session: ChatSessionSummary): Promise<boolean> => this.confirmDeleteChatSession(session),
-      (): boolean => !this.pageLifecycle.disposed && pageInstance === this.pageLifecycle.instance &&
+    return new ChatSessionActions(sessionModel, {
+      isBusy: (): boolean => this.chatSessionIsBusy(),
+      isCurrent: (): boolean => !this.pageLifecycle.disposed && pageInstance === this.pageLifecycle.instance &&
         sessionModel === this.chatBundle.sessions,
-      (): boolean => this.chatSessionIsBusy());
-    if (this.pageLifecycle.disposed || pageInstance !== this.pageLifecycle.instance ||
-      sessionModel !== this.chatBundle.sessions) return;
-    if (result.status === 'cancelled') return;
-    if (result.status === 'busy') { this.showChatSessionBusy('删除会话'); return; }
-    this.applyChatSessionViewState(result.state);
-    if (result.status !== 'deleted') {
-      showToastSafely('删除会话失败', 1500);
-      return;
-    }
-    showToastSafely('会话已删除', 1500);
-  }
-
-  private async renameChatSession(sessionId: string, title: string): Promise<boolean> {
-    let result = this.chatBundle.sessions.renameChecked(sessionId, title, (): boolean => this.chatSessionIsBusy());
-    if (result.status === 'busy') { this.showChatSessionBusy('重命名会话'); return false; }
-    this.applyChatSessionViewState(result.state);
-    if (result.status === 'empty') {
-      showToastSafely('名称不能为空', 1400);
-      return false;
-    }
-    if (result.status !== 'renamed') {
-      showToastSafely('重命名会话失败', 1500);
-      return false;
-    }
-    showToastSafely('会话已重命名', 1500);
-    return true;
-  }
-
-  private async toggleChatSessionPinned(sessionId: string): Promise<void> {
-    let result = this.chatBundle.sessions.togglePinnedChecked(sessionId, (): boolean => this.chatSessionIsBusy());
-    if (result.status === 'busy') { this.showChatSessionBusy('置顶会话'); return; }
-    this.applyChatSessionViewState(result.state);
-    if (result.status !== 'pinned' && result.status !== 'unpinned') {
-      showToastSafely('会话置顶状态更新失败', 1500);
-      return;
-    }
-    showToastSafely(result.status === 'unpinned' ? '已取消置顶' : '已置顶', 1500);
+      publish: (state: ChatSessionViewState): void => this.applyChatSessionViewState(state),
+      closeDrawer: (): void => { this.chatSessionDrawerOpen = false; },
+      notify: (message: string, duration: number): void => showToastSafely(message, duration),
+      confirmDelete: (session: ChatSessionSummary): Promise<boolean> => PageDialogService.confirmDelete(session.title)
+    });
   }
 
   private toggleActiveTaskTrace(messageId: string): void {
@@ -1430,188 +1361,6 @@ struct Index {
       .padding({ left: 2, right: 2, top: 6, bottom: 6 });
   }
 
-  @Builder DataManagerProgressOverlay() {
-    if (this.dataSyncState.running || this.dataSyncState.failed) {
-      Stack({ alignContent: Alignment.Center }) {
-        Column() {
-          Text(this.dataSyncState.progress.stage)
-            .fontSize(18)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AppTheme.text('#151A28'))
-            .maxLines(1)
-          Progress({ value: this.dataSyncState.progress.percent, total: 100, type: ProgressType.Linear })
-            .width('100%')
-            .height(8)
-            .color(AppTheme.text(this.dataSyncState.failed ? '#D94F4F' : '#4F68FF'))
-            .backgroundColor(AppTheme.background('#E7EBF5'))
-            .margin({ top: 18 })
-          Row() {
-            if (this.dataSyncState.startupRunning) {
-              LoadingProgress().width(18).height(18).color(AppTheme.text('#4F68FF')).margin({ right: 8 })
-            }
-            Text(this.dataSyncState.failed ? '等待重试' : this.dataSyncState.startupRunning ? '阶段进度 ' + Math.round(this.dataSyncState.progress.percent) + '%' :
-              (this.dataSyncState.progress.total > 0 ?
-                `${this.dataSyncState.progress.current}/${this.dataSyncState.progress.total}` : '正在处理…'))
-              .fontSize(13)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(AppTheme.text('#4F68FF'))
-          }
-          .width('100%')
-          .margin({ top: 10 })
-          if (this.dataSyncState.startupRunning) {
-            Text('已处理 ' + this.dataSyncState.startupCompleted + '/' + this.dataSyncState.startupTotal + ' 项 · 已用时 ' + this.memoryElapsedSeconds + ' 秒')
-              .fontSize(12).fontColor(AppTheme.text('#657086')).width('100%').margin({ top: 8 })
-            if (this.dataSyncState.progress.total > 0) {
-              Text('当前步骤 ' + this.dataSyncState.progress.current + '/' + this.dataSyncState.progress.total)
-                .fontSize(12).fontColor(AppTheme.text('#657086')).width('100%').margin({ top: 6 })
-            }
-          } else {
-            Text('已用时 ' + this.memoryElapsedSeconds + ' 秒').fontSize(12)
-              .fontColor(AppTheme.text('#657086')).width('100%').margin({ top: 8 })
-          }
-          if (this.dataSyncState.progress.message.length > 0) {
-            Text(this.dataSyncState.progress.message)
-              .fontSize(14)
-              .fontColor(AppTheme.text(this.dataSyncState.failed ? '#B63E3E' : '#657086'))
-              .maxLines(8)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-              .margin({ top: 12 })
-          }
-          if (this.memoryModelActivities.length > 0) {
-            ModelStreamActivityPanel({ activities: this.memoryModelActivities, debugEnabled: this.debugEnabled })
-              .margin({ top: 12 })
-          }
-          if (this.dataSyncState.startupRunning && this.dataSyncState.kind === 'startup') {
-            Button(this.startupSourceSyncEnabled ? '关闭每日自动更新' : '已关闭，当前项完成后停止')
-              .fontSize(14).width('100%').height(42).margin({ top: 18 })
-              .backgroundColor(AppTheme.background('#E7EBF5')).fontColor(AppTheme.text('#414D65'))
-              .enabled(this.startupSourceSyncEnabled).onClick(() => { this.disableDailyStartupSync(); })
-            Text('可在“我的 → 数据采集”中调整；关闭不影响手动同步。')
-              .fontSize(12).fontColor(AppTheme.text('#657086')).width('100%').margin({ top: 8 })
-          }
-          if (this.dataSyncState.failed && !this.dataSyncState.running) {
-            Text('已保存的处理结果会保留，可重新同步继续整理。')
-              .fontSize(12)
-              .fontColor(AppTheme.text('#657086'))
-              .width('100%')
-              .margin({ top: 10 })
-            Row() {
-              Button('关闭')
-                .layoutWeight(1)
-                .backgroundColor(AppTheme.background('#E7EBF5'))
-                .fontColor(AppTheme.text('#414D65'))
-                .onClick(() => {
-                  this.dataSyncState = this.mainDataSyncViewModel.setFailed(false);
-                })
-              Button('重新同步')
-                .layoutWeight(1)
-                .margin({ left: 12 })
-                .backgroundColor(AppTheme.filledBackground('#4F68FF'))
-                .fontColor(AppTheme.text(Color.White))
-                .onClick(() => {
-                  this.dataSyncState = this.mainDataSyncViewModel.setFailed(false);
-                  this.retryMemoryOperation().catch((e: Error) => {
-                    dataManagerError('retry refreshDataManager failed: ' + e.message);
-                  });
-                })
-            }
-            .width('100%')
-            .margin({ top: 18 })
-          }
-        }
-        .width('78%')
-        .padding({ left: 22, right: 22, top: 24, bottom: 22 })
-        .backgroundColor(AppTheme.background('#FFFFFFFF'))
-        .borderRadius(18)
-        .shadow({ radius: 22, color: AppTheme.shadow('#33000000'), offsetX: 0, offsetY: 8 })
-      }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(AppTheme.background('#66000000'))
-      .zIndex(99)
-      .onClick(() => {})
-    }
-  }
-
-  @Builder SyncReminderOverlay() {
-    if (this.syncReminderState.visible) {
-      Stack({ alignContent: Alignment.Center }) {
-        Column() {
-          Text('有新记录待同步')
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AppTheme.text('#20263A'))
-            .width('100%')
-          Text('发现了尚未整理的新记录。现在同步，更新汇总和聊天记忆吗？')
-            .fontSize(14)
-            .lineHeight(22)
-            .fontColor(AppTheme.text('#555D70'))
-            .width('100%')
-            .maxLines(4)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .margin({ top: 12 })
-          Row({ space: 10 }) {
-            Button('暂时不用')
-              .layoutWeight(1)
-              .height(42)
-              .fontSize(14)
-              .fontColor(AppTheme.text('#4F68FF'))
-              .backgroundColor(AppTheme.background('#EEF1FF'))
-              .borderRadius(13)
-              .onClick(() => { this.dismissSyncReminder(false); })
-            Button('立即同步')
-              .layoutWeight(1)
-              .height(42)
-              .fontSize(14)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(AppTheme.text(Color.White))
-              .backgroundColor(AppTheme.filledBackground('#4F68FF'))
-              .borderRadius(13)
-              .onClick(() => { this.dismissSyncReminder(true); })
-          }
-          .width('100%')
-          .margin({ top: 20 })
-          Row() {
-            Blank().layoutWeight(1)
-            Row({ space: 7 }) {
-              Stack({ alignContent: Alignment.Center }) {
-                if (this.syncReminderState.dontRemindAgain) {
-                  Row()
-                    .width(9)
-                    .height(9)
-                    .backgroundColor(AppTheme.background('#4F68FF'))
-                    .borderRadius(5)
-                }
-              }
-              .width(19)
-              .height(19)
-              .borderRadius(10)
-              .border({ width: 2, color: AppTheme.border(this.syncReminderState.dontRemindAgain ? '#4F68FF' : '#A7AEBC') })
-              Text('不再提醒')
-                .fontSize(12)
-                .fontColor(AppTheme.text('#687083'))
-            }
-            .padding({ left: 6, right: 2, top: 6, bottom: 2 })
-            .onClick(() => { this.toggleSyncReminderSuppressed(); })
-          }
-          .width('100%')
-          .margin({ top: 10 })
-        }
-        .width('86%')
-        .padding({ left: 22, right: 22, top: 24, bottom: 18 })
-        .backgroundColor(AppTheme.background(Color.White))
-        .borderRadius(22)
-        .shadow({ radius: 24, color: AppTheme.shadow('#33000000'), offsetX: 0, offsetY: 8 })
-      }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(AppTheme.background('#73000000'))
-      .zIndex(130)
-      .onClick(() => {})
-    }
-  }
-
   @Builder MainTabContents() {
     TabContent() {
       HomePage({
@@ -1704,16 +1453,16 @@ struct Index {
         voiceStatus: this.voiceSnapshot.status,
         voicePartialTranscript: this.voiceSnapshot.transcript,
         voiceActiveMessageId: this.voiceSnapshot.activeMessageId,
-        onSwitchMode: async (mode: string) => { await this.switchChatMode(mode); },
+        onSwitchMode: async (mode: string) => { this.chatSessionActions().switchMode(mode); },
         onOpenSessionDrawer: () => { this.chatSessionDrawerOpen = true; },
         onCloseSessionDrawer: () => { this.chatSessionDrawerOpen = false; },
-        onCreateSession: (mode: string) => { this.createChatSession(mode); },
-        onSelectSession: async (id: string) => { await this.selectChatSession(id); },
-        onDeleteSession: async (id: string) => { await this.deleteChatSession(id); },
+        onCreateSession: (mode: string) => { this.chatSessionActions().create(mode); },
+        onSelectSession: async (id: string) => { this.chatSessionActions().select(id); },
+        onDeleteSession: async (id: string) => { await this.chatSessionActions().delete(id); },
         onRenameSession: async (id: string, title: string) => {
-          return await this.renameChatSession(id, title);
+          return this.chatSessionActions().rename(id, title);
         },
-        onToggleSessionPinned: async (id: string) => { await this.toggleChatSessionPinned(id); },
+        onToggleSessionPinned: async (id: string) => { this.chatSessionActions().togglePinned(id); },
         onToggleTaskTrace: (id: string) => { this.toggleActiveTaskTrace(id); },
         onToggleThinking: (id: string) => { this.toggleActiveThinking(id); },
         onRunCloudPlanner: async () => { await this.runCloudPlannerOnce(); },
@@ -1801,8 +1550,17 @@ struct Index {
           contentBuilder: () => { this.MainTabContents(); }
         })
 
-        this.DataManagerProgressOverlay()
-        this.SyncReminderOverlay()
+        DataManagerProgressOverlay({ dataSyncState: this.dataSyncState, memoryElapsedSeconds: this.memoryElapsedSeconds,
+          memoryModelActivities: this.memoryModelActivities, debugEnabled: this.debugEnabled,
+          startupSourceSyncEnabled: this.startupSourceSyncEnabled, onDisableStartup: (): void => this.disableDailyStartupSync(),
+          onDismiss: (): void => { this.dataSyncState = this.mainDataSyncViewModel.setFailed(false); },
+          onRetry: (): void => {
+            this.dataSyncState = this.mainDataSyncViewModel.setFailed(false);
+            this.retryMemoryOperation().catch((e: Error) => { dataManagerError('retry refreshDataManager failed: ' + e.message); });
+          } })
+        SyncReminderOverlay({ syncReminderState: this.syncReminderState,
+          onDismiss: (startSync: boolean): void => this.dismissSyncReminder(startSync),
+          onToggleSuppressed: (): void => this.toggleSyncReminderSuppressed() })
       }
     }
     .width('100%')
