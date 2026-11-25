@@ -1,0 +1,40 @@
+import { MainHomeViewModel, HomeAiSnapshot, HomeComfortRefreshResult, HomeSuggestionCommandCallbacks, HomeComfortCommandCallbacks } from './MainHomeViewModel';
+import { HomeComfortConcern, HomeComfortChatMessage, HomeComfortReadError } from '../../usecases/home/HomeEmotionalSupport';
+import { HomeComfortChatResult } from '../../usecases/home/HomeComfortChatUseCase';
+import { HomeTaskSuggestion } from '../../domain/home/HomeTaskSuggestion';
+
+export interface HomePageActionBindings {
+  filesDir: () => string;
+  showFailureToast: (message: string, duration: number) => void;
+  logError: (scope: string, error: Error) => void;
+  publishAi: (snapshot: HomeAiSnapshot) => void;
+  log: (message: string) => void;
+  publishProfile: () => void;
+}
+
+export class HomePageActions {
+  private readonly home: MainHomeViewModel;
+  private readonly bindings: HomePageActionBindings;
+  constructor(home: MainHomeViewModel, bindings: HomePageActionBindings) { this.home = home; this.bindings = bindings; }
+  async refreshSuggestions(showFailureToast: boolean): Promise<void> {
+    let callbacks: HomeSuggestionCommandCallbacks = { snapshot: this.bindings.publishAi,
+      completed: (items: HomeTaskSuggestion[]): void => this.bindings.log('generated suggestions count=' + items.length.toString()),
+      failed: (error: Error): void => { this.bindings.logError('HomeSuggestion', error); if (showFailureToast) this.bindings.showFailureToast('建议生成失败', 2000); } };
+    await this.home.executeSuggestionRefresh(this.home.homeProjection()?.home.domains ?? [], callbacks, showFailureToast);
+  }
+  async refreshComfort(showFailureToast: boolean): Promise<void> {
+    let callbacks: HomeComfortCommandCallbacks = { snapshot: this.bindings.publishAi,
+      completed: (result: HomeComfortRefreshResult): void => this.bindings.log('concerns source=' + result.source),
+      failed: (error: Error): void => { this.bindings.logError('HomeComfort', error); this.bindings.showFailureToast(error.message, 2500); } };
+    await this.home.executeComfortRefresh(this.bindings.filesDir(), showFailureToast, callbacks, showFailureToast);
+  }
+  async sendComfort(concern: HomeComfortConcern, history: HomeComfortChatMessage[]): Promise<string> {
+    let result: HomeComfortChatResult;
+    try { result = await this.home.replyToCurrentConcern(concern, history); }
+    catch (error) { if (error instanceof HomeComfortReadError) this.bindings.showFailureToast(error.message, 2500); throw error as Error; }
+    return result.reply;
+  }
+  completeRecommendation(id: string, completed: boolean): void {
+    if (this.home.setRecommendationCompleted(id, completed) !== null) this.bindings.publishProfile();
+  }
+}

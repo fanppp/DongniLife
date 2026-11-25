@@ -183,6 +183,9 @@ const { RecommendationPageActions } = await import(`data:text/javascript;base64,
 let settingsPageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/settings/SettingsPageActions.ets', import.meta.url), 'utf8');
 settingsPageActionsSource = settingsPageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { SettingsPageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(settingsPageActionsSource, { mode: 'strip' })).toString('base64')}`);
+let homePageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/home/HomePageActions.ets', import.meta.url), 'utf8');
+homePageActionsSource = homePageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { HomePageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(homePageActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1434,6 +1437,12 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['HOME-PAGE-ACTIONS-01 delegates recommendation completion projection', async () => {
+    const events = [], home = { setRecommendationCompleted: (id, completed) => events.push([id, completed]) || {}, homeProjection: () => null };
+    const actions = new HomePageActions(home, { filesDir: () => '/files', showFailureToast() {}, logError() {}, publishAi() {}, log() {}, publishProfile: () => events.push('profile') });
+    actions.completeRecommendation('task-1', true);
+    assert.deepEqual(events, [['task-1', true], 'profile']);
   }],
   ['SETTINGS-PAGE-ACTIONS-01 delegates navigation state transitions', async () => {
     const events = [], model = { open: (section, origin, target) => { events.push(['open', section, origin, target]); return { section, scrollTarget: target }; },

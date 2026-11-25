@@ -50,11 +50,7 @@ import { HomePage } from './home/HomePage';
 import {
   HomeTaskSuggestion
 } from './home/HomeTaskSuggestion';
-import {
-  HomeComfortChatMessage,
-  HomeComfortConcern,
-  HomeComfortReadError,
-} from './home/HomeEmotionalSupport';
+import { HomeComfortChatMessage, HomeComfortConcern } from './home/HomeEmotionalSupport';
 import { HomeComfortChatStore } from './home/HomeComfortChatStore';
 import { mainTabBackgroundColor, mainTabIcon, mainTabLabel, MainTabIndex } from './main/MainTabConfig';
 import { FLOATING_MAIN_TABS_INSET, FloatingMainTabs, supportsFloatingMainTabs } from './main/FloatingMainTabs';
@@ -76,7 +72,6 @@ import { HomeDataProjection } from '../ports/data/HomeDataQueryPort';
 import { DataManagerModelConfig, DataManagerProgress } from '../domain/data/SyncTypes';
 import { HomeDomainViewModel } from '../domain/home/HomeModels';
 import { MainAgentViewModel } from '../services/agent/MainAgentViewModel';
-import { HomeComfortChatResult } from '../usecases/home/HomeComfortChatUseCase';
 import { PlannerTestViewModel } from '../services/chat/PlannerTestViewModel';
 import { MainChatViewModel } from '../services/chat/MainChatViewModel';
 import { PageDialogService } from '../utils/PageDialogService';
@@ -88,7 +83,8 @@ import { DataSyncProgressSnapshot } from '../ports/data/DataSyncProgressPort';
 import { ManualSyncOutcomeSnapshot } from '../ports/data/DataSyncOutcomePort';
 import { DataSyncLifecycleCallbacks } from '../ports/data/DataSyncLifecyclePort';
 import { AvatarForegroundViewModel } from '../services/avatar/AvatarForegroundViewModel';
-import { HomeAiSnapshot, HomeComfortRefreshResult, MainHomeViewModel } from '../services/home/MainHomeViewModel';
+import { HomeAiSnapshot, MainHomeViewModel } from '../services/home/MainHomeViewModel';
+import { HomePageActions } from '../services/home/HomePageActions';
 import { MainChatBundle, MainCompositionRoot, MainDataBundle, MainModelBundle, MainPageBundle, MainPageDependencies } from '../composition/MainCompositionRoot';
 import { SyncProgressTimer } from '../services/data/SyncProgressTimer';
 import { DataSyncViewSnapshot, MainDataSyncViewModel, SyncProgressUpdate } from '../services/home/MainDataSyncViewModel';
@@ -203,6 +199,14 @@ struct Index {
   private readonly dataBundle: MainDataBundle = this.pageBundle.data;
   private readonly mainDataManagerService: MainDataLifecyclePort = this.dataBundle.dataManager;
   private readonly mainHomeViewModel: MainHomeViewModel = this.dataBundle.home;
+  private readonly homeActions: HomePageActions = new HomePageActions(this.mainHomeViewModel, {
+    filesDir: (): string => this.filesDir,
+    showFailureToast: (message: string, duration: number): void => showToastSafely(message, duration),
+    logError: (scope: string, error: Error): void => AppLogger.errorCause(scope, 'home action failed', error),
+    publishAi: (snapshot: HomeAiSnapshot): void => { this.homeAi = snapshot; },
+    log: (message: string): void => AppLogger.info('Home', message),
+    publishProfile: (): void => this.publishHomeProjection()
+  });
   private readonly mainDataSyncViewModel: MainDataSyncViewModel = this.dataBundle.syncViewModel;
   private readonly mainSourceSyncService: SourceSyncPort = this.dataBundle.sourceSync;
   private readonly startupSyncSetting: StartupSyncSettingViewModel = this.pageBundle.startupSyncSetting;
@@ -1190,49 +1194,20 @@ struct Index {
   }
 
   private async refreshHomeTaskSuggestions(showFailureToast: boolean): Promise<void> {
-    await this.mainHomeViewModel.executeSuggestionRefresh(this.homeData.home.domains, {
-      snapshot: (snapshot: HomeAiSnapshot): void => { this.homeAi = snapshot; },
-      completed: (items: HomeTaskSuggestion[]): void => {
-        AppLogger.info('HomeSuggestion', 'generated suggestions count=' + items.length.toString());
-      },
-      failed: (error: Error): void => {
-        AppLogger.errorCause('HomeSuggestion', 'generate suggestions failed', error);
-        if (showFailureToast) showToastSafely(this.homeAi.suggestionError, 2000);
-      }
-    }, showFailureToast);
+    await this.homeActions.refreshSuggestions(showFailureToast);
   }
 
   private async refreshHomeComfortConcerns(showFailureToast: boolean): Promise<void> {
-    await this.mainHomeViewModel.executeComfortRefresh(this.filesDir, showFailureToast, {
-      snapshot: (snapshot: HomeAiSnapshot): void => { this.homeAi = snapshot; },
-      completed: (result: HomeComfortRefreshResult): void => {
-        AppLogger.info('HomeComfort', 'concerns source=' + result.source + ' recentChatEvents=' + result.eventCount.toString());
-      },
-      failed: (error: Error): void => {
-        AppLogger.errorCause('HomeComfort', 'generate concerns failed', error);
-        if (error instanceof HomeComfortReadError) showToastSafely(error.message, 2500);
-        else showToastSafely(showFailureToast ? this.homeAi.concernError : '解闷内容读取失败，请稍后重试', 2500);
-      }
-    }, showFailureToast);
+    await this.homeActions.refreshComfort(showFailureToast);
   }
 
   private async sendHomeComfortMessage(concern: HomeComfortConcern,
     history: HomeComfortChatMessage[]): Promise<string> {
-    let result: HomeComfortChatResult;
-    try {
-      result = await this.mainHomeViewModel.replyToCurrentConcern(concern, history);
-    } catch (error) {
-      if (error instanceof HomeComfortReadError) showToastSafely((error as Error).message, 2500);
-      throw error as Error;
-    }
-    AppLogger.info('HomeComfort', 'chat reply generated chars=' + result.reply.length.toString() +
-      ', contextMessages=' + result.contextMessageCount.toString());
-    return result.reply;
+    return await this.homeActions.sendComfort(concern, history);
   }
 
   private setHomeRecommendationCompleted(id: string, completed: boolean): void {
-    let profile = this.mainHomeViewModel.setRecommendationCompleted(id, completed);
-    if (profile !== null) this.publishHomeProjection();
+    this.homeActions.completeRecommendation(id, completed);
   }
 
   private clearCloudDebugImage(): void {
