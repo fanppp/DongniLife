@@ -8,6 +8,7 @@ import { HomePageActions, HomePageActionBindings } from '../services/home/HomePa
 import { SourceSyncPageActions } from '../services/data/SourceSyncPageActions';
 import { StartupSyncActions, StartupSyncActionBindings } from '../services/data/StartupSyncActions';
 import { AvatarPageActions, AvatarPageActionBindings } from '../services/avatar/AvatarPageActions';
+import { ChatVoiceActions, ChatVoiceActionBindings } from '../services/chat/ChatVoiceActions';
 import { AiAccessAdapter, AiAuthorizationAdapter } from '../adapters/platform/AiAccessAdapter';
 import { VoiceTtsAssetAdapter } from '../adapters/voice/VoiceTtsAssetAdapter';
 import { MicrophonePermissionAdapter } from '../adapters/voice/MicrophonePermissionAdapter';
@@ -585,6 +586,9 @@ export class MainCompositionRoot {
   }
   static createAvatarPageActions(avatar: MainAvatarViewModel, bindings: AvatarPageActionBindings): AvatarPageActions {
     return new AvatarPageActions(avatar, bindings);
+  }
+  static createChatVoiceActions(voice: MainVoiceViewModel, bindings: ChatVoiceActionBindings): ChatVoiceActions {
+    return new ChatVoiceActions(voice, bindings);
   }
   static createTabPresentation(floating: boolean): MainTabPresentationActions {
     return new MainTabPresentationActions(floating);

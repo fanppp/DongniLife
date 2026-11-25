@@ -385,7 +385,7 @@ struct Index {
   }
 
   private chatVoiceActions(): ChatVoiceActions {
-    return new ChatVoiceActions(this.mainVoice, {
+    return MainCompositionRoot.createChatVoiceActions(this.mainVoice, {
       ensureLogin: (): boolean => this.ensureAiServiceLogin(),
       notifyFailure: (error: Error): void => showToastSafely(error.message, 1800)
     });
