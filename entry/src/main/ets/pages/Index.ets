@@ -488,7 +488,7 @@ struct Index {
   }
 
   private chatAttachmentActions(): ChatAttachmentActions {
-    return new ChatAttachmentActions(this.chatAttachments, {
+    return MainCompositionRoot.createChatAttachmentActions(this.chatAttachments, {
       filesDir: (): string => this.filesDir,
       publish: (uris: string[]): void => { this.cloudPendingChatImageUris = uris; },
       notify: (message: string, duration: number): void => showToastSafely(message, duration),
