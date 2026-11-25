@@ -84,7 +84,6 @@ import { MainAvatarViewModel } from '../services/avatar/MainAvatarViewModel';
 import { ChatAttachmentViewModel } from '../services/chat/ChatAttachmentViewModel';
 import { MainDataLifecyclePort } from '../ports/data/MainDataLifecyclePort';
 import { SourceSyncPort } from '../ports/data/SourceSyncPort';
-import { DataSyncOperationKind } from '../ports/data/DataSyncCommandPort';
 import { DataSyncProgressSnapshot } from '../ports/data/DataSyncProgressPort';
 import { ManualSyncOutcomeSnapshot } from '../ports/data/DataSyncOutcomePort';
 import { DataSyncLifecycleCallbacks } from '../ports/data/DataSyncLifecyclePort';
@@ -628,21 +627,6 @@ struct Index {
     };
   }
 
-  // One owner and one lifecycle for every entry point. A new operation never
-  // inherits another operation's title, failure state, counters or retry action.
-  private beginMemoryOperation(kind: DataSyncOperationKind, title: string, message: string = ''): number | null {
-    let epoch = this.mainDataSyncViewModel.begin(kind, title, message, this.dataSyncLifecycleCallbacks());
-    if (epoch === null) return null;
-    this.dataSyncState = this.mainDataSyncViewModel.viewSnapshot();
-    return epoch;
-  }
-
-  private endMemoryOperation(epoch: number): boolean {
-    let publish = this.pageLifecycleState.visible && this.mainDataSyncViewModel.acceptsProgress(epoch);
-    let failure = publish && this.dataSyncState.failed ? new Error('sync_failed') : undefined;
-    return this.mainDataSyncViewModel.end(epoch, this.dataSyncLifecycleCallbacks(publish), failure) && publish;
-  }
-
   private async retryMemoryOperation(): Promise<void> {
     this.dataSyncState = this.mainDataSyncViewModel.setFailed(false);
     await this.mainDataSyncViewModel.retryLast({
@@ -654,13 +638,6 @@ struct Index {
       }
     });
   }
-
-  private async recoverSyncResources(): Promise<boolean> {
-    let current = this.pageLifecycle.foregroundGuard();
-    return await this.mainDataSyncViewModel.recoverResources((): boolean =>
-      current() && !this.dataSyncState.running);
-  }
-
 
   private async refreshDataManager(readCalendar: boolean = true, collectionOnly: boolean = false,
     fullCheck: boolean = false): Promise<boolean> {

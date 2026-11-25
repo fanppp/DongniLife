@@ -197,12 +197,6 @@ const startupPageCode = stripTypeScriptTypes(`const AiServiceAccess = { isAllowe
   `dataSyncLifecycleCallbacks() { return {}; } reloadDataManagerViewModels() { this.reloads++; }\n` +
   indexConsentSource.slice(startupPageStart, startupPageEnd) + `}\nexport { StartupPageTest };`, { mode: 'strip' });
 const { StartupPageTest } = await import(`data:text/javascript;base64,${Buffer.from(startupPageCode).toString('base64')}`);
-const recoveryStart = indexConsentSource.indexOf('  private async recoverSyncResources(');
-const recoveryEnd = indexConsentSource.indexOf('  private async refreshDataManager(', recoveryStart);
-assert.ok(recoveryStart >= 0 && recoveryEnd > recoveryStart);
-const recoveryCode = stripTypeScriptTypes(`class SyncRecoveryPageTest { constructor(service, vm) { this.mainSourceSyncService = service; this.mainDataSyncViewModel = vm; this.pageLifecycle = { generation: 0, accountGeneration: 0, disposed: false, foregroundGuard: () => { const generation = this.pageLifecycle.generation, account = this.pageLifecycle.accountGeneration; return () => this.pageLifecycleState.visible && !this.pageLifecycle.disposed && generation === this.pageLifecycle.generation && account === this.pageLifecycle.accountGeneration; } }; this.pageLifecycleState = { visible: true }; this.dataSyncState = { running: false }; }\n` +
-  indexConsentSource.slice(recoveryStart, recoveryEnd) + `}\nexport { SyncRecoveryPageTest };`, { mode: 'strip' });
-const { SyncRecoveryPageTest } = await import(`data:text/javascript;base64,${Buffer.from(recoveryCode).toString('base64')}`);
 const accountWatcherStart = indexConsentSource.indexOf('  private onAiAccountSessionChanged(');
 const accountWatcherEnd = indexConsentSource.indexOf('  private async initializeProfileKnockShare(', accountWatcherStart);
 assert.ok(accountWatcherStart >= 0 && accountWatcherEnd > accountWatcherStart);
@@ -1589,23 +1583,6 @@ const tests = [
     });
     assert.equal(completed, false);
     assert.equal(calls, 0);
-  }],
-  ['SYNC-RECOVERY-PAGE-01 stale recovery never starts new work', async () => {
-    let release, available = true;
-    const service = { recoverMailConnection: () => new Promise(resolve => { release = resolve; }) };
-    const vm = new MainDataSyncViewModel(null, { settlePrevious: async () => available },
-      null, null, null, null, null, service);
-    const page = new SyncRecoveryPageTest(service, vm);
-    const stale = page.recoverSyncResources();
-    page.pageLifecycleState.visible = false; page.pageLifecycle.generation++; page.pageLifecycleState.visible = true;
-    release();
-    assert.equal(await stale, false);
-    const blocked = page.recoverSyncResources();
-    available = false; release();
-    await assert.rejects(blocked, /资源尚未释放/);
-    const ready = page.recoverSyncResources();
-    available = true; release();
-    assert.equal(await ready, true);
   }],
   ['SYNC-RECOVERY-02 invalidation during drain suppresses stale recovery result', async () => {
     let release, current = true;
@@ -9428,23 +9405,20 @@ const tests = [
   }],
   ['SYNC-PAGE-01 invalidated completion unlocks without publishing after foreground return', async () => {
     const viewModel = new MainDataSyncViewModel(null, new DataSyncLifecycleService());
-    const page = new PageSyncTest(viewModel);
-    const first = page.beginMemoryOperation('mail', 'mail');
-    assert.equal(page.dataSyncState.running, true);
-    page.pageLifecycleState.visible = false;
+    let published = 0;
+    const callbacks = { setRunning: () => {}, setStartupRunning: () => {}, clearActivities: () => {},
+      stopProgressTimer: () => {}, startProgressTimer: () => {}, refreshActivities: () => {}, resetProgress: () => {} };
+    const first = viewModel.begin('mail', 'mail', '', callbacks);
+    assert.notEqual(first, null);
     viewModel.invalidateCurrent();
-    page.pageLifecycleState.visible = true;
-    assert.equal(page.endMemoryOperation(first), false);
-    assert.equal(page.dataSyncState.running, false);
-    assert.equal(page.refreshes, 0);
+    assert.equal(viewModel.acceptsProgress(first), false);
+    assert.equal(viewModel.end(first, callbacks), true);
     assert.equal(await viewModel.settlePrevious(), true);
-    const second = page.beginMemoryOperation('calendar', 'calendar');
+    const second = viewModel.begin('calendar', 'calendar', '', callbacks);
     assert.notEqual(second, first);
-    assert.equal(page.endMemoryOperation(first), false);
-    assert.equal(page.dataSyncState.running, true);
-    assert.equal(page.endMemoryOperation(second), true);
-    assert.equal(page.dataSyncState.running, false);
-    assert.equal(page.refreshes, 1);
+    assert.equal(viewModel.end(first, callbacks), false);
+    assert.equal(viewModel.end(second, callbacks), true);
+    assert.equal(published, 0);
   }],
   ['SYNC-READINESS-HIDDEN-01 hidden page does not start or publish readiness', async () => {
     let reads = 0, visible = false;
