@@ -419,7 +419,7 @@ struct Index {
   private chatSessionActions(): ChatSessionActions {
     let pageInstance = this.pageLifecycle.instance;
     let sessionModel = this.chatBundle.sessions;
-    return new ChatSessionActions(sessionModel, {
+    return MainCompositionRoot.createChatSessionActions(sessionModel, {
       isBusy: (): boolean => this.chatSessionIsBusy(),
       isCurrent: (): boolean => !this.pageLifecycle.disposed && pageInstance === this.pageLifecycle.instance &&
         sessionModel === this.chatBundle.sessions,
@@ -1135,7 +1135,7 @@ struct Index {
   }
 
   private chatConversationActions(voiceMetadata?: ChatVoiceMetadata): ChatConversationActions {
-    return new ChatConversationActions(this.mainChat, {
+    return MainCompositionRoot.createChatConversationActions(this.mainChat, {
       input: (): string => this.cloudUserInput,
       images: (): string[] => this.cloudPendingChatImageUris,
       thinking: (): boolean => this.chatDeepThinkingEnabled,

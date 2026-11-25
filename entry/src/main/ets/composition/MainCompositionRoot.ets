@@ -10,6 +10,8 @@ import { StartupSyncActions, StartupSyncActionBindings } from '../services/data/
 import { AvatarPageActions, AvatarPageActionBindings } from '../services/avatar/AvatarPageActions';
 import { ChatVoiceActions, ChatVoiceActionBindings } from '../services/chat/ChatVoiceActions';
 import { ChatAttachmentActions, ChatAttachmentActionBindings } from '../services/chat/ChatAttachmentActions';
+import { ChatSessionActions, ChatSessionActionBindings } from '../services/chat/ChatSessionActions';
+import { ChatConversationActions, ChatConversationActionBindings } from '../services/chat/ChatConversationActions';
 import { AiAccessAdapter, AiAuthorizationAdapter } from '../adapters/platform/AiAccessAdapter';
 import { VoiceTtsAssetAdapter } from '../adapters/voice/VoiceTtsAssetAdapter';
 import { MicrophonePermissionAdapter } from '../adapters/voice/MicrophonePermissionAdapter';
@@ -593,6 +595,12 @@ export class MainCompositionRoot {
   }
   static createChatAttachmentActions(attachments: ChatAttachmentViewModel, bindings: ChatAttachmentActionBindings): ChatAttachmentActions {
     return new ChatAttachmentActions(attachments, bindings);
+  }
+  static createChatSessionActions(sessions: MainChatSessionViewModel, bindings: ChatSessionActionBindings): ChatSessionActions {
+    return new ChatSessionActions(sessions, bindings);
+  }
+  static createChatConversationActions(chat: MainChatViewModel, bindings: ChatConversationActionBindings): ChatConversationActions {
+    return new ChatConversationActions(chat, bindings);
   }
   static createTabPresentation(floating: boolean): MainTabPresentationActions {
     return new MainTabPresentationActions(floating);
