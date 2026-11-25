@@ -70,7 +70,6 @@ import { createEmptyCollectionViewModels } from '../domain/collection/Collection
 import { createEmptyHomeProfileViewModel } from '../domain/home/HomeInitialState';
 import { HomeDataProjection } from '../ports/data/HomeDataQueryPort';
 import { DataManagerModelConfig, DataManagerProgress } from '../domain/data/SyncTypes';
-import { HomeDomainViewModel } from '../domain/home/HomeModels';
 import { MainAgentViewModel } from '../services/agent/MainAgentViewModel';
 import { PlannerTestViewModel } from '../services/chat/PlannerTestViewModel';
 import { MainChatViewModel } from '../services/chat/MainChatViewModel';
@@ -86,6 +85,7 @@ import { DataSyncLifecycleCallbacks } from '../ports/data/DataSyncLifecyclePort'
 import { AvatarForegroundViewModel } from '../services/avatar/AvatarForegroundViewModel';
 import { HomeAiSnapshot, MainHomeViewModel } from '../services/home/MainHomeViewModel';
 import { HomePageActions } from '../services/home/HomePageActions';
+import { HomeDataPageActions } from '../services/home/HomeDataPageActions';
 import { MainChatBundle, MainCompositionRoot, MainDataBundle, MainModelBundle, MainPageBundle, MainPageDependencies } from '../composition/MainCompositionRoot';
 import { SyncProgressTimer } from '../services/data/SyncProgressTimer';
 import { DataSyncViewSnapshot, MainDataSyncViewModel, SyncProgressUpdate } from '../services/home/MainDataSyncViewModel';
@@ -232,6 +232,18 @@ struct Index {
   @StorageLink('galleryAmapWebKey') galleryAmapWebKeyForRec: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
   private readonly homeStartup: HomeStartupViewModel = this.pageBundle.homeStartup;
   private readonly avatarForeground: AvatarForegroundViewModel = this.pageBundle.avatarForeground;
+  private readonly homeDataActions: HomeDataPageActions = new HomeDataPageActions(this.mainDataManagerService,
+    this.pageDependencies, this.mainHomeViewModel, this.avatarForeground, {
+      filesDir: (): string => this.filesDir,
+      publish: (projection: HomeDataProjection): void => { this.homeData = projection; },
+      applyAvatar: (avatar: AvatarHomeViewModel, versions: AvatarVersionViewModel[]): void => {
+        this.mainHomeViewModel.applyAvatar(avatar, this.homeData.home);
+        let snapshot = this.mainHomeViewModel.setAvatarVersions(versions);
+        if (snapshot !== null) this.homeData = snapshot;
+      },
+      warn: (message: string): void => dataManagerWarn(message),
+      info: (message: string): void => dataManagerInfo(message)
+    });
   private readonly syncReminder: SyncReminderViewModel = this.pageBundle.syncReminder;
   private readonly pageLifecycle: MainPageViewModel = this.pageBundle.lifecycle;
   private readonly chatDisplay: ChatDisplayViewModel = this.pageBundle.chatDisplay;
@@ -439,19 +451,6 @@ struct Index {
     return this.mainSettings.avatar();
   }
 
-  private ensureCurrentAvatarForegroundCache(): void {
-    let versionId = this.homeData.home.avatarVersionId;
-    this.avatarForeground.ensure(versionId, this.homeData.home.avatarForegroundUri, this.homeData.home.avatarMessageForegroundUri,
-      (): boolean => this.homeData.home.avatarVersionId === versionId,
-      (avatar: AvatarHomeViewModel, versions: AvatarVersionViewModel[]): void => {
-        this.mainHomeViewModel.applyAvatar(avatar, this.homeData.home);
-        let snapshot = this.mainHomeViewModel.setAvatarVersions(versions);
-        if (snapshot !== null) this.homeData = snapshot;
-      },
-      (error: Error): void => { dataManagerWarn('ensureCurrentAvatarForegroundCache failed: ' +
-        avatarErrorMessage(error, 'unknown foreground error')); });
-  }
-
   private async confirmUnchangedAvatarRegeneration(): Promise<boolean> {
     return PageDialogService.confirmAvatarRegeneration();
   }
@@ -490,13 +489,8 @@ struct Index {
   }
 
   private initDataManager(): void {
-    if (this.filesDir.length === 0) {
-      dataManagerWarn('initDataManager skipped: filesDir is empty');
-      return;
-    }
     dataManagerInfo('initDataManager start: filesDir=' + this.filesDir);
-    this.pageDependencies.initializeDataManager(this.mainDataManagerService, this.filesDir);
-    this.reloadDataManagerViewModels();
+    this.homeDataActions.initialize();
     dataManagerInfo('initDataManager done');
   }
 
@@ -537,14 +531,7 @@ struct Index {
 
   private reloadDataManagerViewModels(): void {
     this.reloadCollectionSourceSyncReadiness();
-    let projection = this.mainHomeViewModel.load();
-    if (projection === null) {
-      dataManagerWarn('reloadDataManagerViewModels skipped: facade is null');
-      return;
-    }
-    this.homeData = projection;
-    this.ensureCurrentAvatarForegroundCache();
-    dataManagerInfo(`reloadDataManagerViewModels done: homeEvents=${this.homeData.home.totalEvents}, domains=${this.homeData.home.domains.map((item: HomeDomainViewModel) => item.domain + ':' + item.desc).join('|')}, collectionTabs=${this.homeData.collections.length}`);
+    this.homeDataActions.reload();
   }
 
   private publishHomeProjection(): void {
