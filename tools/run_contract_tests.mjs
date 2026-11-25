@@ -9499,7 +9499,7 @@ const tests = [
     const watcher = new AccountWatcherTest({ invalidateReadiness() { calls.push('readiness'); },
       invalidateCurrent() { calls.push('sync'); throw new Error('sync failed'); } });
     let avatarInvalidations = 0;
-    watcher.mainAvatar = { invalidate() { avatarInvalidations++; } };
+    watcher.mainAvatar = { invalidate() { avatarInvalidations++; } }; watcher.avatarActions = watcher.mainAvatar;
     watcher.mainSourceSyncService = { cancelMail() { calls.push('mail'); } };
     watcher.mainDataManagerService = { cancelSync() { calls.push('data'); } };
     watcher.mainAvatarService = null;
@@ -10254,4 +10254,5 @@ for (const [name, run] of tests) {
 }
 console.log(`${tests.length - failures}/${tests.length} contract checks passed`);
 if (failures) process.exitCode = 1;
+
 
