@@ -109,6 +109,7 @@ import {
 } from '../services/agent/AgentTypes';
 import { AgentsPage } from './agents/AgentsPage';
 import { MainRecommendationViewModel } from '../services/recommend/MainRecommendationViewModel';
+import { RecommendationPageActions } from '../services/recommend/RecommendationPageActions';
 import { RecPoolItem } from '../recommend/RecTypes';
 import { DEFAULT_GALLERY_AMAP_WEB_KEY } from '../utils/gallery/GallerySettingsDefaults';
 import {
@@ -219,6 +220,7 @@ struct Index {
     (): string => configuredEndpointSecretOrDefault(this.galleryAmapWebKeyForRec, DEFAULT_GALLERY_AMAP_WEB_KEY),
     (value: RecPoolItem[]): void => { this.momentRecommendations = value; },
     (scope: string, error: Error): void => AppLogger.warnCause('RecService', scope, error));
+  private readonly recommendationActions: RecommendationPageActions = new RecommendationPageActions(this.recommendation);
   @State momentRecommendations: RecPoolItem[] = [];
   @StorageLink('galleryAmapWebKey') galleryAmapWebKeyForRec: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
   private readonly homeStartup: HomeStartupViewModel = this.pageBundle.homeStartup;
@@ -533,7 +535,7 @@ struct Index {
       dataManagerWarn('initRecService skipped: filesDir is empty');
       return;
     }
-    this.recommendation.initialize(this.filesDir);
+    this.recommendationActions.initialize(this.filesDir);
     dataManagerInfo('initRecService done: scenarios=meal,express,trip');
   }
 
@@ -542,11 +544,11 @@ struct Index {
    * meal_logged 同链路触发（RecService 幂等键去重，多触发无副作用）。
    */
   private async refreshMomentRecommendations(): Promise<void> {
-    await this.recommendation.refresh();
+    await this.recommendationActions.refresh();
   }
 
   private onMomentRecommendationFeedback(poolItemId: string, kind: string): void {
-    this.recommendation.feedback(poolItemId, kind);
+    this.recommendationActions.feedback(poolItemId, kind);
   }
 
   private refreshAgentOverviews(): void {
@@ -839,7 +841,7 @@ struct Index {
   }
 
   private triggerExpressRecommendation(): void {
-    this.recommendation.expressDetected();
+    this.recommendationActions.expressDetected();
   }
 
   private openSettingsFromTab(section: SettingsSectionId, origin: MainTabIndex,

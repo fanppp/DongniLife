@@ -175,6 +175,9 @@ const { AgentNavigationActions } = await import(`data:text/javascript;base64,${B
 let agentPageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/AgentPageActions.ets', import.meta.url), 'utf8');
 agentPageActionsSource = agentPageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { AgentPageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentPageActionsSource, { mode: 'strip' })).toString('base64')}`);
+let recommendationPageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/recommend/RecommendationPageActions.ets', import.meta.url), 'utf8');
+recommendationPageActionsSource = recommendationPageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { RecommendationPageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(recommendationPageActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1426,6 +1429,13 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['RECOMMENDATION-PAGE-ACTIONS-01 delegates lifecycle and feedback commands', async () => {
+    const events = [], model = { initialize: dir => events.push(['init', dir]), refresh: async () => events.push('refresh'),
+      feedback: (id, kind) => events.push(['feedback', id, kind]), expressDetected: () => events.push('express') };
+    const actions = new RecommendationPageActions(model);
+    actions.initialize('/files'); await actions.refresh(); actions.feedback('p', 'done'); actions.expressDetected();
+    assert.deepEqual(events, [['init', '/files'], 'refresh', ['feedback', 'p', 'done'], 'express']);
   }],
   ['AGENT-PAGE-ACTIONS-01 delegates all AgentsPage commands to the view model', async () => {
     const events = [], agent = { detail: id => events.push(['detail', id]) || {}, history: async id => events.push(['history', id]) || [],
