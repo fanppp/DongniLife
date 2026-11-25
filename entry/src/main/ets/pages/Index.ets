@@ -98,6 +98,7 @@ import { SyncReminderViewModel, SyncReminderViewSnapshot } from '../services/dat
 import { ProfileShareSnapshotInput } from '../ports/share/ProfileShareSnapshotPort';
 import { ProfileShareReceiveActions, ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
 import { ProfileShareActions } from '../services/share/ProfileShareActions';
+import { AgentNavigationActions } from '../services/agent/AgentNavigationActions';
 import { ShareImageNavigationPort, PENDING_SHARE_IMAGE_REQUEST_KEY,
   SHARE_MEMORY_SAVE_REQUEST_KEY } from '../ports/share/ShareImageNavigationPort';
 import { AGENT_ROUTE_REQUEST_KEY } from '../ports/agent/AgentRoutePort';
@@ -841,10 +842,11 @@ struct Index {
   }
 
   private onAgentRouteRequestChanged(): void {
-    let target = this.agentRoute.consume(this.agentRouteRequest);
-    if (target.length === 0) return;
-    this.agentRouteTargetId = target;
-    this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Agents).tab;
+    new AgentNavigationActions(this.agentRoute, {
+      request: (): string => this.agentRouteRequest,
+      setTarget: (agentId: string): void => { this.agentRouteTargetId = agentId; },
+      openAgents: (): void => { this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Agents).tab; }
+    }).consume();
   }
 
   private onShareMemorySaveRequested(): void {

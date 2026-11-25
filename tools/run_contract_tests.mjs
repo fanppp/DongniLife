@@ -166,6 +166,9 @@ const { ChatConversationActions } = await import(`data:text/javascript;base64,${
 let profileShareActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/share/ProfileShareActions.ets', import.meta.url), 'utf8');
 profileShareActionsSource = profileShareActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ProfileShareActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(profileShareActionsSource, { mode: 'strip' })).toString('base64')}`);
+let agentNavigationActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/AgentNavigationActions.ets', import.meta.url), 'utf8');
+agentNavigationActionsSource = agentNavigationActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { AgentNavigationActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentNavigationActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1423,6 +1426,16 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['AGENT-NAVIGATION-ACTIONS-01 consumes target and opens agents only for nonempty requests', async () => {
+    const events = [], route = { consume: request => request === 'agent-1' ? 'agent-1' : '' };
+    const actions = new AgentNavigationActions(route, { request: () => 'agent-1', setTarget: id => events.push(['target', id]), openAgents: () => events.push('open') });
+    actions.consume();
+    assert.deepEqual(events, [['target', 'agent-1'], 'open']);
+    events.length = 0;
+    const empty = new AgentNavigationActions(route, { request: () => '', setTarget: () => events.push('target'), openAgents: () => events.push('open') });
+    empty.consume();
+    assert.deepEqual(events, []);
   }],
   ['PROFILE-SHARE-ACTIONS-01 builds local envelope and forwards receive actions', async () => {
     const events = [], viewModel = { buildEnvelope: input => ({ profileText: input.value }), receive: async (_event, actions) => {
