@@ -4,6 +4,7 @@ import { HomeComfortChatResult } from '../../usecases/home/HomeComfortChatUseCas
 import { HomeTaskSuggestion } from '../../domain/home/HomeTaskSuggestion';
 import { HomeDataProjection } from '../../ports/data/HomeDataQueryPort';
 import { HomeDomainViewModel } from '../../domain/home/HomeModels';
+import { AvatarHomeViewModel } from '../../domain/avatar/AvatarTypes';
 
 export interface HomePageActionBindings {
   filesDir: () => string;
@@ -13,6 +14,7 @@ export interface HomePageActionBindings {
   publishAi: (snapshot: HomeAiSnapshot) => void;
   log: (message: string) => void;
   publishProfile: () => void;
+  applyAvatar: (avatar: AvatarHomeViewModel) => void;
 }
 
 export class HomePageActions {
@@ -23,6 +25,7 @@ export class HomePageActions {
   projection(): HomeDataProjection | null { return this.home.homeProjection(); }
   refreshDate(calendarEnabled: () => boolean): HomeDateRefreshResult { return this.home.refreshProfileForDate(calendarEnabled); }
   startDateRefresh(callback: () => void): void { this.home.startDateRefresh(callback); }
+  applyAvatar(avatar: AvatarHomeViewModel): void { this.bindings.applyAvatar(avatar); }
   async refreshSuggestions(showFailureToast: boolean): Promise<void> {
     let callbacks: HomeSuggestionCommandCallbacks = { snapshot: this.bindings.publishAi,
       completed: (items: HomeTaskSuggestion[]): void => this.bindings.log('generated suggestions count=' + items.length.toString()),

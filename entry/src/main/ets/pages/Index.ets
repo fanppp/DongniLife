@@ -216,7 +216,11 @@ struct Index {
     logError: (scope: string, error: Error): void => AppLogger.errorCause(scope, 'home action failed', error),
     publishAi: (snapshot: HomeAiSnapshot): void => { this.homeAi = snapshot; },
     log: (message: string): void => AppLogger.info('Home', message),
-    publishProfile: (): void => this.publishHomeProjection()
+    publishProfile: (): void => this.publishHomeProjection(),
+    applyAvatar: (avatar: AvatarHomeViewModel): void => {
+      this.mainHomeViewModel.applyAvatar(avatar, this.homeData.home);
+      this.publishHomeProjection();
+    }
   });
   private readonly mainDataSyncViewModel: MainDataSyncViewModel = this.dataBundle.syncViewModel;
   private readonly mainSourceSyncService: SourceSyncPort = this.dataBundle.sourceSync;
@@ -255,7 +259,7 @@ struct Index {
       filesDir: (): string => this.filesDir,
       publish: (projection: HomeDataProjection): void => { this.homeData = projection; },
       applyAvatar: (avatar: AvatarHomeViewModel, versions: AvatarVersionViewModel[]): void => {
-        this.mainHomeViewModel.applyAvatar(avatar, this.homeData.home);
+        this.homeActions.applyAvatar(avatar);
         let snapshot = this.mainHomeViewModel.setAvatarVersions(versions);
         if (snapshot !== null) this.homeData = snapshot;
       },
@@ -299,7 +303,7 @@ struct Index {
     config: (): AvatarProviderConfig => this.getAvatarProviderConfig(),
     operation: (operationId: string, status: string): void => appLogOperation('Avatar.Operation', operationId, status),
     generated: (avatar: AvatarHomeViewModel): void => {
-      this.mainHomeViewModel.applyAvatar(avatar, this.homeData.home);
+      this.homeActions.applyAvatar(avatar);
       this.publishHomeProjection();
     },
     failure: (message: string): void => { dataManagerError('generateHomeAvatar failed: ' + message); }
