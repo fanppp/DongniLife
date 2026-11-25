@@ -5,6 +5,8 @@ import { RecommendationPageActions } from '../services/recommend/RecommendationP
 import { AgentPageActions } from '../services/agent/AgentPageActions';
 import { DataManagerPageActions } from '../services/data/DataManagerPageActions';
 import { HomePageActions, HomePageActionBindings } from '../services/home/HomePageActions';
+import { SourceSyncPageActions } from '../services/data/SourceSyncPageActions';
+import { StartupSyncActions, StartupSyncActionBindings } from '../services/data/StartupSyncActions';
 import { AiAccessAdapter, AiAuthorizationAdapter } from '../adapters/platform/AiAccessAdapter';
 import { VoiceTtsAssetAdapter } from '../adapters/voice/VoiceTtsAssetAdapter';
 import { MicrophonePermissionAdapter } from '../adapters/voice/MicrophonePermissionAdapter';
@@ -575,6 +577,10 @@ export class MainCompositionRoot {
   }
   static createHomePageActions(home: MainHomeViewModel, bindings: HomePageActionBindings): HomePageActions {
     return new HomePageActions(home, bindings);
+  }
+  static createSourceSyncActions(source: SourceSyncPort): SourceSyncPageActions { return new SourceSyncPageActions(source); }
+  static createStartupSyncActions(setting: StartupSyncSettingViewModel, bindings: StartupSyncActionBindings): StartupSyncActions {
+    return new StartupSyncActions(setting, bindings);
   }
   static createTabPresentation(floating: boolean): MainTabPresentationActions {
     return new MainTabPresentationActions(floating);

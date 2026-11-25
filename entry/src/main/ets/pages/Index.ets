@@ -226,9 +226,9 @@ struct Index {
   });
   private readonly mainDataSyncViewModel: MainDataSyncViewModel = this.dataBundle.syncViewModel;
   private readonly mainSourceSyncService: SourceSyncPort = this.dataBundle.sourceSync;
-  private readonly sourceSyncActions: SourceSyncPageActions = new SourceSyncPageActions(this.mainSourceSyncService);
+  private readonly sourceSyncActions: SourceSyncPageActions = MainCompositionRoot.createSourceSyncActions(this.mainSourceSyncService);
   private readonly startupSyncSetting: StartupSyncSettingViewModel = this.pageBundle.startupSyncSetting;
-  private readonly startupSyncActions: StartupSyncActions = new StartupSyncActions(this.startupSyncSetting, {
+  private readonly startupSyncActions: StartupSyncActions = MainCompositionRoot.createStartupSyncActions(this.startupSyncSetting, {
     filesDir: (): string => this.filesDir,
     updateMessage: (message: string): void => this.updateSyncProgress(this.mainDataSyncViewModel.epoch, { message: message }),
     failure: (): void => showToastSafely('关闭未保存，请重试')
