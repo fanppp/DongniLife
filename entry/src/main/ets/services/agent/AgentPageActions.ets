@@ -1,9 +1,12 @@
-import { AgentDetail, AgentChatTurn } from './AgentTypes';
+import { AgentDetail, AgentChatTurn, AgentOverview } from './AgentTypes';
 import { MainAgentViewModel } from './MainAgentViewModel';
 
 export class AgentPageActions {
   private readonly agent: MainAgentViewModel;
   constructor(agent: MainAgentViewModel) { this.agent = agent; }
+  initialize(filesDir: string): void { this.agent.initialize(filesDir); }
+  overviews(): AgentOverview[] { return this.agent.overviews(); }
+  cancelActive(): void { this.agent.cancelActive(); }
   detail(agentId: string): AgentDetail { return this.agent.detail(agentId); }
   async history(agentId: string): Promise<AgentChatTurn[]> { return await this.agent.history(agentId); }
   async clearChat(agentId: string): Promise<void> { await this.agent.clear(agentId); }

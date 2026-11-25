@@ -527,9 +527,9 @@ struct Index {
       dataManagerWarn('initAgents skipped: filesDir is empty');
       return;
     }
-    this.mainAgentViewModel.initialize(this.filesDir);
+    this.agentPageActions.initialize(this.filesDir);
     this.refreshAgentOverviews();
-    dataManagerInfo('initAgents done: agents=' + this.mainAgentViewModel.targetCount());
+    dataManagerInfo('initAgents done: agents=' + this.agentPageActions.overviews().length);
   }
 
   private initRecService(): void {
@@ -554,7 +554,7 @@ struct Index {
   }
 
   private refreshAgentOverviews(): void {
-    this.agentOverviews = this.filesDir.length === 0 ? [] : this.mainAgentViewModel.overviews();
+    this.agentOverviews = this.filesDir.length === 0 ? [] : this.agentPageActions.overviews();
   }
 
   private reloadDataManagerViewModels(): void {
@@ -1039,7 +1039,7 @@ struct Index {
 
   private onCurrentTabChanged(): void {
     this.pageLifecycle.tabChanged(this.currentTab, this.pageLifecycleState.visible, {
-      cancelAgent: (): void => this.mainAgentViewModel.cancelActive(),
+      cancelAgent: (): void => this.agentPageActions.cancelActive(),
       refreshReadiness: (): void => { this.reloadCollectionSourceSyncReadiness(); },
       refreshAgents: (): void => this.refreshAgentOverviews(),
       refreshRecommendations: (): void => { this.refreshMomentRecommendations(); },
