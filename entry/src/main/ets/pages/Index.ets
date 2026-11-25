@@ -297,7 +297,7 @@ struct Index {
   private profileKnockShareService: ProfileKnockSharePort = this.pageBundle.profileKnockShare;
   private readonly mainVoice: MainVoiceViewModel = this.pageBundle.voice;
   private readonly mainAvatar: MainAvatarViewModel = this.pageBundle.avatar;
-  private readonly avatarActions: AvatarPageActions = new AvatarPageActions(this.mainAvatar, {
+  private readonly avatarActions: AvatarPageActions = MainCompositionRoot.createAvatarPageActions(this.mainAvatar, {
     filesDir: (): string => this.filesDir,
     ready: (): boolean => this.dataManagerActions.isReady(),
     unchanged: (): boolean => this.dataManagerActions.avatarProfileUnchanged(),

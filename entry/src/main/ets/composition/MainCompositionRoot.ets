@@ -7,6 +7,7 @@ import { DataManagerPageActions } from '../services/data/DataManagerPageActions'
 import { HomePageActions, HomePageActionBindings } from '../services/home/HomePageActions';
 import { SourceSyncPageActions } from '../services/data/SourceSyncPageActions';
 import { StartupSyncActions, StartupSyncActionBindings } from '../services/data/StartupSyncActions';
+import { AvatarPageActions, AvatarPageActionBindings } from '../services/avatar/AvatarPageActions';
 import { AiAccessAdapter, AiAuthorizationAdapter } from '../adapters/platform/AiAccessAdapter';
 import { VoiceTtsAssetAdapter } from '../adapters/voice/VoiceTtsAssetAdapter';
 import { MicrophonePermissionAdapter } from '../adapters/voice/MicrophonePermissionAdapter';
@@ -581,6 +582,9 @@ export class MainCompositionRoot {
   static createSourceSyncActions(source: SourceSyncPort): SourceSyncPageActions { return new SourceSyncPageActions(source); }
   static createStartupSyncActions(setting: StartupSyncSettingViewModel, bindings: StartupSyncActionBindings): StartupSyncActions {
     return new StartupSyncActions(setting, bindings);
+  }
+  static createAvatarPageActions(avatar: MainAvatarViewModel, bindings: AvatarPageActionBindings): AvatarPageActions {
+    return new AvatarPageActions(avatar, bindings);
   }
   static createTabPresentation(floating: boolean): MainTabPresentationActions {
     return new MainTabPresentationActions(floating);
