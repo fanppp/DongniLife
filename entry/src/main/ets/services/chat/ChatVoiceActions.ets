@@ -12,6 +12,7 @@ export class ChatVoiceActions {
     this.voice = voice;
     this.bindings = bindings;
   }
+  release(): void { this.voice.release(); }
   async toggle(): Promise<void> {
     if (!this.bindings.ensureLogin()) return;
     try { await this.voice.toggleInput(); } catch (error) { this.bindings.notifyFailure(error as Error); }

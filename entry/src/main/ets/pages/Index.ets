@@ -308,7 +308,7 @@ struct Index {
       this.chatAttachmentActions().invalidate();
     }
     if (this.chatSessionState.activeSessionId.length > 0 && this.chatSessionState.activeSessionId !== state.activeSessionId) {
-      this.mainVoice.release();
+      this.chatVoiceActions().release();
     }
     this.chatSessionState = state;
   }

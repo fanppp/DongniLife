@@ -161,6 +161,7 @@ assert.equal(/recommendation\.(initialize|refresh|feedback|expressDetected)\(/.t
 assert.equal(/mainAgentViewModel\.(detail|history|clear|pickImages|send)\(/.test(indexConsentSource), false);
 assert.equal(/mainAvatar\.invalidate\(/.test(indexConsentSource), false);
 assert.equal(/chatAttachments\.(invalidateSelection|clear)\(/.test(indexConsentSource), false);
+assert.equal(/mainVoice\.release\(/.test(indexConsentSource), false);
 let chatVoiceActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatVoiceActions.ets', import.meta.url), 'utf8');
 chatVoiceActionsSource = chatVoiceActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatVoiceActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatVoiceActionsSource, { mode: 'strip' })).toString('base64')}`);
