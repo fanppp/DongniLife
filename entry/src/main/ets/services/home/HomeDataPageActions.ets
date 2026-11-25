@@ -1,6 +1,5 @@
 import { MainHomeViewModel } from './MainHomeViewModel';
 import { MainDataLifecyclePort } from '../../ports/data/MainDataLifecyclePort';
-import { MainPageDependencies } from '../../composition/MainCompositionRoot';
 import { HomeDataProjection } from '../../ports/data/HomeDataQueryPort';
 import { AvatarForegroundViewModel } from '../avatar/AvatarForegroundViewModel';
 import { AvatarHomeViewModel, AvatarVersionViewModel } from '../../domain/avatar/AvatarTypes';
@@ -12,14 +11,17 @@ export interface HomeDataPageActionBindings {
   warn: (message: string) => void;
   info: (message: string) => void;
 }
+export interface HomeDataInitializerPort {
+  initializeDataManager: (data: MainDataLifecyclePort, filesDir: string) => void;
+}
 
 export class HomeDataPageActions {
   private readonly data: MainDataLifecyclePort;
-  private readonly dependencies: MainPageDependencies;
+  private readonly dependencies: HomeDataInitializerPort;
   private readonly home: MainHomeViewModel;
   private readonly foreground: AvatarForegroundViewModel;
   private readonly bindings: HomeDataPageActionBindings;
-  constructor(data: MainDataLifecyclePort, dependencies: MainPageDependencies, home: MainHomeViewModel,
+  constructor(data: MainDataLifecyclePort, dependencies: HomeDataInitializerPort, home: MainHomeViewModel,
     foreground: AvatarForegroundViewModel, bindings: HomeDataPageActionBindings) {
     this.data = data; this.dependencies = dependencies; this.home = home; this.foreground = foreground; this.bindings = bindings;
   }

@@ -86,7 +86,7 @@ import { DataSyncLifecycleCallbacks } from '../ports/data/DataSyncLifecyclePort'
 import { AvatarForegroundViewModel } from '../services/avatar/AvatarForegroundViewModel';
 import { HomeAiSnapshot, MainHomeViewModel } from '../services/home/MainHomeViewModel';
 import { HomePageActions } from '../services/home/HomePageActions';
-import { HomeDataPageActions } from '../services/home/HomeDataPageActions';
+import { HomeDataPageActions, HomeDataInitializerPort } from '../services/home/HomeDataPageActions';
 import { MainChatBundle, MainCompositionRoot, MainDataBundle, MainModelBundle, MainPageBundle, MainPageDependencies } from '../composition/MainCompositionRoot';
 import { SyncProgressTimer } from '../services/data/SyncProgressTimer';
 import { DataSyncViewSnapshot, MainDataSyncViewModel, SyncProgressUpdate } from '../services/home/MainDataSyncViewModel';
@@ -235,7 +235,9 @@ struct Index {
   private readonly homeStartup: HomeStartupViewModel = this.pageBundle.homeStartup;
   private readonly avatarForeground: AvatarForegroundViewModel = this.pageBundle.avatarForeground;
   private readonly homeDataActions: HomeDataPageActions = new HomeDataPageActions(this.mainDataManagerService,
-    this.pageDependencies, this.mainHomeViewModel, this.avatarForeground, {
+    { initializeDataManager: (data: MainDataLifecyclePort, filesDir: string): void =>
+      this.pageDependencies.initializeDataManager(data, filesDir) } as HomeDataInitializerPort,
+    this.mainHomeViewModel, this.avatarForeground, {
       filesDir: (): string => this.filesDir,
       publish: (projection: HomeDataProjection): void => { this.homeData = projection; },
       applyAvatar: (avatar: AvatarHomeViewModel, versions: AvatarVersionViewModel[]): void => {
