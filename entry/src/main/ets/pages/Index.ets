@@ -89,6 +89,7 @@ import { HomePageActions } from '../services/home/HomePageActions';
 import { HomeDataPageActions, HomeDataInitializerPort } from '../services/home/HomeDataPageActions';
 import { MainChatBundle, MainCompositionRoot, MainDataBundle, MainModelBundle, MainPageBundle, MainPageDependencies } from '../composition/MainCompositionRoot';
 import { SyncProgressTimer } from '../services/data/SyncProgressTimer';
+import { SyncProgressActions } from '../services/data/SyncProgressActions';
 import { DataSyncViewSnapshot, MainDataSyncViewModel, SyncProgressUpdate } from '../services/home/MainDataSyncViewModel';
 import { StartupSyncSettingViewModel } from '../services/data/StartupSyncSettingViewModel';
 import { SyncReminderViewModel, SyncReminderViewSnapshot } from '../services/data/SyncReminderViewModel';
@@ -200,6 +201,9 @@ struct Index {
   private readonly plannerTest: PlannerTestViewModel = this.pageBundle.plannerTest;
   private readonly dataBundle: MainDataBundle = this.pageBundle.data;
   private readonly mainDataManagerService: MainDataLifecyclePort = this.dataBundle.dataManager;
+  private readonly syncProgressActions: SyncProgressActions = new SyncProgressActions(this.syncProgressTimer,
+    this.mainDataManagerService, { publishElapsed: (seconds: number): void => { this.memoryElapsedSeconds = seconds; },
+      publishActivities: (activities: ModelStreamActivity[]): void => { this.memoryModelActivities = activities; } });
   private readonly mainHomeViewModel: MainHomeViewModel = this.dataBundle.home;
   private readonly homeActions: HomePageActions = new HomePageActions(this.mainHomeViewModel, {
     filesDir: (): string => this.filesDir,
@@ -936,18 +940,15 @@ struct Index {
 
   private startMemoryProgressTimer(reset: boolean = true): void {
     if (reset) this.memoryElapsedSeconds = 0;
-    this.syncProgressTimer.start(reset, (elapsedSeconds: number): void => {
-      this.memoryElapsedSeconds = elapsedSeconds;
-      this.refreshModelActivities();
-    });
+    this.syncProgressActions.start(reset);
   }
 
   private refreshModelActivities(): void {
-    this.memoryModelActivities = this.mainDataManagerService.modelActivities(this.syncProgressTimer.startedAt);
+    this.syncProgressActions.refreshActivities();
   }
 
   private stopMemoryProgressTimer(): void {
-    this.syncProgressTimer.stop();
+    this.syncProgressActions.stop();
   }
 
   private disableDailyStartupSync(): void {

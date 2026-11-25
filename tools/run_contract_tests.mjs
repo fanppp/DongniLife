@@ -193,6 +193,9 @@ const { HomePageActions } = await import(`data:text/javascript;base64,${Buffer.f
 let avatarPageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/avatar/AvatarPageActions.ets', import.meta.url), 'utf8');
 avatarPageActionsSource = avatarPageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { AvatarPageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(avatarPageActionsSource, { mode: 'strip' })).toString('base64')}`);
+let syncProgressActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/data/SyncProgressActions.ets', import.meta.url), 'utf8');
+syncProgressActionsSource = syncProgressActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { SyncProgressActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(syncProgressActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1444,6 +1447,14 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['SYNC-PROGRESS-ACTIONS-01 delegates timer and activity projection', async () => {
+    let callback, stopped = 0, refreshes = 0; const elapsed = [], activities = [];
+    const timer = { startedAt: 12, start: (_reset, onTick) => { callback = onTick; }, stop: () => { stopped++; } };
+    const actions = new SyncProgressActions(timer, { modelActivities: start => { refreshes++; return [{ start }]; } },
+      { publishElapsed: value => elapsed.push(value), publishActivities: value => activities.push(value) });
+    actions.start(true); callback(4); actions.refreshActivities(); actions.stop();
+    assert.deepEqual(elapsed, [4]); assert.equal(refreshes, 2); assert.deepEqual(activities, [[{ start: 12 }], [{ start: 12 }]]); assert.equal(stopped, 1);
   }],
   ['AVATAR-PAGE-ACTIONS-01 delegates generation and reports failure state', async () => {
     const events = [], avatar = { async runGeneration() { return { status: 'failed', error: new Error('broken') }; },
