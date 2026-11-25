@@ -198,7 +198,7 @@ struct Index {
     }, (): VoiceHostPort => this.createVoiceHost(), (): PageResourcePort => this.resources());
   @State homeComfortChatStore: HomeComfortChatStore = this.pageBundle.homeComfortChatStore;
   private readonly settingsNavigation: MainSettingsNavigationViewModel = this.pageBundle.settingsNavigation;
-  private readonly settingsActions: SettingsPageActions = new SettingsPageActions(this.settingsNavigation);
+  private readonly settingsActions: SettingsPageActions = MainCompositionRoot.createSettingsActions(this.settingsNavigation);
   private readonly syncProgressTimer: SyncProgressTimer = this.pageBundle.syncProgressTimer;
   private readonly imageEncoder: ImageEncodingPort = this.pageBundle.imageEncoder;
   private readonly shareImageNavigation: ShareImageNavigationPort = this.pageBundle.shareImageNavigation;
@@ -249,7 +249,7 @@ struct Index {
     (): string => configuredEndpointSecretOrDefault(this.galleryAmapWebKeyForRec, DEFAULT_GALLERY_AMAP_WEB_KEY),
     (value: RecPoolItem[]): void => { this.momentRecommendations = value; },
     (scope: string, error: Error): void => AppLogger.warnCause('RecService', scope, error));
-  private readonly recommendationActions: RecommendationPageActions = new RecommendationPageActions(this.recommendation);
+  private readonly recommendationActions: RecommendationPageActions = MainCompositionRoot.createRecommendationActions(this.recommendation);
   @State momentRecommendations: RecPoolItem[] = [];
   @StorageLink('galleryAmapWebKey') galleryAmapWebKeyForRec: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
   private readonly homeStartup: HomeStartupViewModel = this.pageBundle.homeStartup;

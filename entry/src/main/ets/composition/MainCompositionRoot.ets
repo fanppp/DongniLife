@@ -1,5 +1,7 @@
 import { HomeDataQueryAdapter } from '../adapters/data/HomeDataQueryAdapter';
 import { MainTabPresentationActions } from '../services/home/MainTabPresentationActions';
+import { SettingsPageActions } from '../services/settings/SettingsPageActions';
+import { RecommendationPageActions } from '../services/recommend/RecommendationPageActions';
 import { AiAccessAdapter, AiAuthorizationAdapter } from '../adapters/platform/AiAccessAdapter';
 import { VoiceTtsAssetAdapter } from '../adapters/voice/VoiceTtsAssetAdapter';
 import { MicrophonePermissionAdapter } from '../adapters/voice/MicrophonePermissionAdapter';
@@ -558,6 +560,12 @@ export class MainPageBundle {
 }
 
 export class MainCompositionRoot {
+  static createSettingsActions(navigation: MainSettingsNavigationViewModel): SettingsPageActions {
+    return new SettingsPageActions(navigation);
+  }
+  static createRecommendationActions(recommendation: MainRecommendationViewModel): RecommendationPageActions {
+    return new RecommendationPageActions(recommendation);
+  }
   static createTabPresentation(floating: boolean): MainTabPresentationActions {
     return new MainTabPresentationActions(floating);
   }
