@@ -27,7 +27,6 @@ import {
 } from './chat/ChatPageTypes';
 import {
   ChatMessage,
-  ChatSessionRecord,
   ChatSessionSummary
 } from './chat/ChatSessionTypes';
 import { ChatDisplayViewModel } from '../services/chat/ChatMessageProjection';
@@ -95,7 +94,7 @@ import { DataSyncViewSnapshot, MainDataSyncViewModel, SyncProgressUpdate } from 
 import { StartupSyncSettingViewModel } from '../services/data/StartupSyncSettingViewModel';
 import { SyncReminderViewModel, SyncReminderViewSnapshot } from '../services/data/SyncReminderViewModel';
 import { ProfileShareSnapshotInput } from '../ports/share/ProfileShareSnapshotPort';
-import { ProfileShareReceiveActions, ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
+import { ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
 import { ProfileShareActions } from '../services/share/ProfileShareActions';
 import { AgentNavigationActions } from '../services/agent/AgentNavigationActions';
 import { ShareImageNavigationPort, PENDING_SHARE_IMAGE_REQUEST_KEY,
