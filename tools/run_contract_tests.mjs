@@ -172,6 +172,9 @@ const { ProfileShareActions } = await import(`data:text/javascript;base64,${Buff
 let agentNavigationActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/AgentNavigationActions.ets', import.meta.url), 'utf8');
 agentNavigationActionsSource = agentNavigationActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { AgentNavigationActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentNavigationActionsSource, { mode: 'strip' })).toString('base64')}`);
+let agentPageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/AgentPageActions.ets', import.meta.url), 'utf8');
+agentPageActionsSource = agentPageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { AgentPageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentPageActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1423,6 +1426,14 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['AGENT-PAGE-ACTIONS-01 delegates all AgentsPage commands to the view model', async () => {
+    const events = [], agent = { detail: id => events.push(['detail', id]) || {}, history: async id => events.push(['history', id]) || [],
+      clear: async id => events.push(['clear', id]), pickImages: async count => events.push(['pick', count]) || ['a'],
+      send: async (id, text, images) => events.push(['send', id, text, images]) || 'reply' };
+    const actions = new AgentPageActions(agent);
+    actions.detail('a'); await actions.history('a'); await actions.clearChat('a'); await actions.pickImages(2); await actions.sendChat('a', 'hi', ['x']);
+    assert.deepEqual(events, [['detail', 'a'], ['history', 'a'], ['clear', 'a'], ['pick', 2], ['send', 'a', 'hi', ['x']]]);
   }],
   ['AGENT-NAVIGATION-ACTIONS-01 consumes target and opens agents only for nonempty requests', async () => {
     const events = [], route = { consume: request => request === 'agent-1' ? 'agent-1' : '' };

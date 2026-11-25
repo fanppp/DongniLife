@@ -101,6 +101,7 @@ import { ShareImageNavigationPort, PENDING_SHARE_IMAGE_REQUEST_KEY,
   SHARE_MEMORY_SAVE_REQUEST_KEY } from '../ports/share/ShareImageNavigationPort';
 import { AGENT_ROUTE_REQUEST_KEY } from '../ports/agent/AgentRoutePort';
 import { AgentRouteViewModel } from '../services/agent/AgentRouteViewModel';
+import { AgentPageActions } from '../services/agent/AgentPageActions';
 import {
   AgentChatTurn,
   AgentDetail,
@@ -209,6 +210,7 @@ struct Index {
   private readonly aiAccess: AiAccessPort = this.pageBundle.aiAccess;
   private readonly collectionReminder: CollectionReminderPort = this.pageBundle.collectionReminder;
   private readonly mainAgentViewModel: MainAgentViewModel = this.pageBundle.agent;
+  private readonly agentPageActions: AgentPageActions = new AgentPageActions(this.mainAgentViewModel);
   private readonly agentRoute: AgentRouteViewModel = this.pageBundle.agentRoute;
   // 执行层：扩展 Agent adapter 实例注册表（Agent 间转发 + AgentsPage 直聊）。
   // 模块注册表是新接入入口；旧 adapter registry 暂时保留为执行兼容层。
@@ -1403,17 +1405,17 @@ struct Index {
         initialAgentId: this.agentRouteTargetId,
         navigationBottomInset: this.mainTabBottomInset(),
         loadDetail: (agentId: string): AgentDetail => {
-          return this.mainAgentViewModel.detail(agentId);
+          return this.agentPageActions.detail(agentId);
         },
         loadChatHistory: async (agentId: string): Promise<AgentChatTurn[]> => {
-          return await this.mainAgentViewModel.history(agentId);
+          return await this.agentPageActions.history(agentId);
         },
-        clearChat: async (agentId: string): Promise<void> => { await this.mainAgentViewModel.clear(agentId); },
+        clearChat: async (agentId: string): Promise<void> => { await this.agentPageActions.clearChat(agentId); },
         pickImages: (maxCount: number): Promise<string[]> => {
-          return this.mainAgentViewModel.pickImages(maxCount);
+          return this.agentPageActions.pickImages(maxCount);
         },
         sendChat: (agentId: string, text: string, imageUris: string[]): Promise<string> => {
-          return this.mainAgentViewModel.send(agentId, text, imageUris);
+          return this.agentPageActions.sendChat(agentId, text, imageUris);
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
