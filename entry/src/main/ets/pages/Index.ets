@@ -535,7 +535,7 @@ struct Index {
   }
 
   private publishHomeProjection(): void {
-    let snapshot = this.mainHomeViewModel.homeProjection();
+    let snapshot = this.homeActions.projection();
     if (snapshot !== null) this.homeData = snapshot;
   }
 
@@ -544,19 +544,13 @@ struct Index {
   }
 
   private reloadHomeViewModelIfDateChanged(): void {
-    let result = this.mainHomeViewModel.refreshProfileForDate(
-      (): boolean => this.mainSourceSyncService.calendarEnabled(this.filesDir));
-    if (result.status === 'unchanged') return;
-    if (result.profile === null) {
-      dataManagerWarn('reloadHomeViewModelIfDateChanged skipped: facade is null');
-      return;
-    }
+    let result = this.homeActions.refreshDate((): boolean => this.mainSourceSyncService.calendarEnabled(this.filesDir));
+    if (result.status !== 'refreshed' || result.profile === null) return;
     this.publishHomeProjection();
-    dataManagerInfo(`home recommendation view date changed: today=${result.dateKey}, recommendations=${this.homeData.home.recommendations.length}`);
   }
 
   private startHomeRecommendationDateTimer(): void {
-    this.mainHomeViewModel.startDateRefresh((): void => {
+    this.homeActions.startDateRefresh((): void => {
       this.reloadHomeViewModelIfDateChanged();
     });
   }
@@ -756,7 +750,7 @@ struct Index {
 
   aboutToAppear() {
     this.pageLifecycle.initialize({
-      seed: (): void => this.mainHomeViewModel.seedHomeProjection(this.homeData),
+      seed: (): void => this.homeActions.seed(this.homeData),
       attachments: (): void => this.chatAttachments.invalidateSelection(),
       context: (): void => { this.filesDir = (getContext(this) as common.UIAbilityContext).filesDir; },
       settings: (): void => {

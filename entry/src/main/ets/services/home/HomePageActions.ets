@@ -1,7 +1,8 @@
-import { MainHomeViewModel, HomeAiSnapshot, HomeComfortRefreshResult, HomeSuggestionCommandCallbacks, HomeComfortCommandCallbacks } from './MainHomeViewModel';
+import { MainHomeViewModel, HomeAiSnapshot, HomeComfortRefreshResult, HomeSuggestionCommandCallbacks, HomeComfortCommandCallbacks, HomeDateRefreshResult } from './MainHomeViewModel';
 import { HomeComfortConcern, HomeComfortChatMessage, HomeComfortReadError } from '../../usecases/home/HomeEmotionalSupport';
 import { HomeComfortChatResult } from '../../usecases/home/HomeComfortChatUseCase';
 import { HomeTaskSuggestion } from '../../domain/home/HomeTaskSuggestion';
+import { HomeDataProjection } from '../../ports/data/HomeDataQueryPort';
 
 export interface HomePageActionBindings {
   filesDir: () => string;
@@ -16,6 +17,10 @@ export class HomePageActions {
   private readonly home: MainHomeViewModel;
   private readonly bindings: HomePageActionBindings;
   constructor(home: MainHomeViewModel, bindings: HomePageActionBindings) { this.home = home; this.bindings = bindings; }
+  seed(projection: HomeDataProjection): void { this.home.seedHomeProjection(projection); }
+  projection(): HomeDataProjection | null { return this.home.homeProjection(); }
+  refreshDate(calendarEnabled: () => boolean): HomeDateRefreshResult { return this.home.refreshProfileForDate(calendarEnabled); }
+  startDateRefresh(callback: () => void): void { this.home.startDateRefresh(callback); }
   async refreshSuggestions(showFailureToast: boolean): Promise<void> {
     let callbacks: HomeSuggestionCommandCallbacks = { snapshot: this.bindings.publishAi,
       completed: (items: HomeTaskSuggestion[]): void => this.bindings.log('generated suggestions count=' + items.length.toString()),
