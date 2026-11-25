@@ -154,6 +154,9 @@ let startupConsentBindingsSource = await fs.readFile(new URL('../entry/src/main/
 startupConsentBindingsSource = startupConsentBindingsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { StartupConsentBindings } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(startupConsentBindingsSource, { mode: 'strip' })).toString('base64')}`);
 const indexConsentSource = await fs.readFile(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+assert.equal(/mainChat\.(sendWithPreflight|cancel)\(/.test(indexConsentSource), false);
+assert.equal(/chatAttachments\.(takePhoto|pickPhotos)\(/.test(indexConsentSource), false);
+assert.equal(/profileShareViewModel\.receive\(/.test(indexConsentSource), false);
 let chatVoiceActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatVoiceActions.ets', import.meta.url), 'utf8');
 chatVoiceActionsSource = chatVoiceActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatVoiceActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatVoiceActionsSource, { mode: 'strip' })).toString('base64')}`);
