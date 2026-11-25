@@ -254,7 +254,7 @@ struct Index {
   @StorageLink('galleryAmapWebKey') galleryAmapWebKeyForRec: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
   private readonly homeStartup: HomeStartupViewModel = this.pageBundle.homeStartup;
   private readonly avatarForeground: AvatarForegroundViewModel = this.pageBundle.avatarForeground;
-  private readonly homeDataActions: HomeDataPageActions = new HomeDataPageActions(this.mainDataManagerService,
+  private readonly homeDataActions: HomeDataPageActions = MainCompositionRoot.createHomeDataPageActions(this.mainDataManagerService,
     { initializeDataManager: (data: MainDataLifecyclePort, filesDir: string): void =>
       this.pageDependencies.initializeDataManager(data, filesDir) } as HomeDataInitializerPort,
     this.mainHomeViewModel, this.avatarForeground, {
@@ -807,7 +807,7 @@ struct Index {
   }
 
   private onAgentRouteRequestChanged(): void {
-    new AgentNavigationActions(this.agentRoute, {
+    MainCompositionRoot.createAgentNavigationActions(this.agentRoute, {
       request: (): string => this.agentRouteRequest,
       setTarget: (agentId: string): void => { this.agentRouteTargetId = agentId; },
       openAgents: (): void => { this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Agents).tab; }

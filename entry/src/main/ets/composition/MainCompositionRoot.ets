@@ -5,6 +5,8 @@ import { RecommendationPageActions } from '../services/recommend/RecommendationP
 import { AgentPageActions } from '../services/agent/AgentPageActions';
 import { DataManagerPageActions } from '../services/data/DataManagerPageActions';
 import { HomePageActions, HomePageActionBindings } from '../services/home/HomePageActions';
+import { HomeDataPageActions, HomeDataPageActionBindings, HomeDataInitializerPort } from '../services/home/HomeDataPageActions';
+import { AgentNavigationActions, AgentNavigationBindings } from '../services/agent/AgentNavigationActions';
 import { SourceSyncPageActions } from '../services/data/SourceSyncPageActions';
 import { StartupSyncActions, StartupSyncActionBindings } from '../services/data/StartupSyncActions';
 import { AvatarPageActions, AvatarPageActionBindings } from '../services/avatar/AvatarPageActions';
@@ -582,6 +584,13 @@ export class MainCompositionRoot {
   }
   static createHomePageActions(home: MainHomeViewModel, bindings: HomePageActionBindings): HomePageActions {
     return new HomePageActions(home, bindings);
+  }
+  static createHomeDataPageActions(data: MainDataLifecyclePort, initializer: HomeDataInitializerPort,
+    home: MainHomeViewModel, foreground: AvatarForegroundViewModel, bindings: HomeDataPageActionBindings): HomeDataPageActions {
+    return new HomeDataPageActions(data, initializer, home, foreground, bindings);
+  }
+  static createAgentNavigationActions(route: AgentRouteViewModel, bindings: AgentNavigationBindings): AgentNavigationActions {
+    return new AgentNavigationActions(route, bindings);
   }
   static createSourceSyncActions(source: SourceSyncPort): SourceSyncPageActions { return new SourceSyncPageActions(source); }
   static createStartupSyncActions(setting: StartupSyncSettingViewModel, bindings: StartupSyncActionBindings): StartupSyncActions {
