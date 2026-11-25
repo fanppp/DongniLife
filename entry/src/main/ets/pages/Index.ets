@@ -357,7 +357,7 @@ struct Index {
   }
 
   private applyVoiceSnapshotFromOrchestrator(): void {
-    let snapshot = this.mainVoice.snapshot();
+    let snapshot = this.chatVoiceActions().snapshot();
     if (snapshot === null) { return; }
     this.voiceSnapshot = snapshot;
   }

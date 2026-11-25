@@ -1,4 +1,5 @@
 import { MainVoiceViewModel } from '../../services/voice/MainVoiceViewModel';
+import { VoiceViewSnapshot } from '../../ports/voice/MainVoicePort';
 
 export interface ChatVoiceActionBindings {
   ensureLogin: () => boolean;
@@ -13,6 +14,7 @@ export class ChatVoiceActions {
     this.bindings = bindings;
   }
   release(): void { this.voice.release(); }
+  snapshot(): VoiceViewSnapshot | null { return this.voice.snapshot(); }
   async toggle(): Promise<void> {
     if (!this.bindings.ensureLogin()) return;
     try { await this.voice.toggleInput(); } catch (error) { this.bindings.notifyFailure(error as Error); }
