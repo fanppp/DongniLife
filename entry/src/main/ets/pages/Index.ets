@@ -305,7 +305,7 @@ struct Index {
 
   private applyChatSessionViewState(state: ChatSessionViewState): void {
     if (this.chatSessionState.activeSessionId !== state.activeSessionId || this.chatSessionState.mode !== state.mode) {
-      this.chatAttachments.invalidateSelection();
+      this.chatAttachmentActions().invalidate();
     }
     if (this.chatSessionState.activeSessionId.length > 0 && this.chatSessionState.activeSessionId !== state.activeSessionId) {
       this.mainVoice.release();
@@ -462,7 +462,7 @@ struct Index {
   }
 
   private clearActivePendingChatImageUris(): void {
-    this.cloudPendingChatImageUris = this.chatAttachments.clear();
+    this.cloudPendingChatImageUris = this.chatAttachmentActions().clear();
   }
 
   private chatAttachmentActions(): ChatAttachmentActions {
@@ -753,7 +753,7 @@ struct Index {
   aboutToAppear() {
     this.pageLifecycle.initialize({
       seed: (): void => this.homeActions.seed(this.homeData),
-      attachments: (): void => this.chatAttachments.invalidateSelection(),
+      attachments: (): void => this.chatAttachmentActions().invalidate(),
       context: (): void => { this.filesDir = (getContext(this) as common.UIAbilityContext).filesDir; },
       settings: (): void => {
         this.startupSyncSetting.refresh(this.filesDir);
@@ -1025,7 +1025,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.pageLifecycle.destroy((): void => {
-      this.chatAttachments.invalidateSelection();
+      this.chatAttachmentActions().invalidate();
       this.pageLifecycleState = this.pageLifecycle.viewSnapshot();
       this.homeStartup.hide();
       this.homeStartup.resetConsent();

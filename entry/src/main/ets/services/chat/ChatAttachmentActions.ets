@@ -14,6 +14,7 @@ export class ChatAttachmentActions {
     this.attachments = attachments;
     this.bindings = bindings;
   }
+  invalidate(): void { this.attachments.invalidateSelection(); }
   clear(): string[] { return this.attachments.clear(); }
   async takePhoto(): Promise<void> { await this.capture('拍照', async (): Promise<ChatAttachmentAddResult | null> =>
     await this.attachments.takePhoto(this.bindings.filesDir())); }
