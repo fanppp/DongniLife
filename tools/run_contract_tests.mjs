@@ -220,7 +220,7 @@ const startupPageStart = indexConsentSource.indexOf('  private async syncDailySt
 const startupPageEnd = indexConsentSource.indexOf('  private updateStartupSourceProgress(', startupPageStart);
 assert.ok(startupPageStart >= 0 && startupPageEnd > startupPageStart);
 const startupPageCode = stripTypeScriptTypes(`const AiServiceAccess = { isAllowed: () => true }; class SyncCancelledError extends Error {}\n` +
-  `class StartupPageTest { constructor(preparation, vm) { this.aiAccess = { isAllowed: () => true }; this.mainDataSyncViewModel = vm; vm.prepareStartupSync = preparation.prepare.bind(preparation); this.mainDataManagerService = { isReady: () => true }; this.pageLifecycleState = { visible: true }; this.dataSyncState = { running: false, failed: false }; this.filesDir = '/files'; this.pageLifecycle = { instance: 0, generation: 0, accountGeneration: 0, foregroundGuard: () => { const instance = this.pageLifecycle.instance, generation = this.pageLifecycle.generation, account = this.pageLifecycle.accountGeneration; return () => this.pageLifecycleState.visible && instance === this.pageLifecycle.instance && generation === this.pageLifecycle.generation && account === this.pageLifecycle.accountGeneration; } }; this.starts = 0; this.reloads = 0; }\n` +
+  `class StartupPageTest { constructor(preparation, vm) { this.aiAccess = { isAllowed: () => true }; this.mainDataSyncViewModel = vm; vm.prepareStartupSync = preparation.prepare.bind(preparation); this.mainDataManagerService = { isReady: () => true }; this.dataManagerActions = { isReady: () => true }; this.pageLifecycleState = { visible: true }; this.dataSyncState = { running: false, failed: false }; this.filesDir = '/files'; this.pageLifecycle = { instance: 0, generation: 0, accountGeneration: 0, foregroundGuard: () => { const instance = this.pageLifecycle.instance, generation = this.pageLifecycle.generation, account = this.pageLifecycle.accountGeneration; return () => this.pageLifecycleState.visible && instance === this.pageLifecycle.instance && generation === this.pageLifecycle.generation && account === this.pageLifecycle.accountGeneration; } }; this.starts = 0; this.reloads = 0; }\n` +
   `dataSyncLifecycleCallbacks() { return {}; } reloadDataManagerViewModels() { this.reloads++; }\n` +
   indexConsentSource.slice(startupPageStart, startupPageEnd) + `}\nexport { StartupPageTest };`, { mode: 'strip' });
 const { StartupPageTest } = await import(`data:text/javascript;base64,${Buffer.from(startupPageCode).toString('base64')}`);
@@ -10290,5 +10290,6 @@ for (const [name, run] of tests) {
 }
 console.log(`${tests.length - failures}/${tests.length} contract checks passed`);
 if (failures) process.exitCode = 1;
+
 
 

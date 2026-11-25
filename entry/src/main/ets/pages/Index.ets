@@ -93,6 +93,7 @@ import { SyncProgressActions } from '../services/data/SyncProgressActions';
 import { DataSyncViewSnapshot, MainDataSyncViewModel, SyncProgressUpdate } from '../services/home/MainDataSyncViewModel';
 import { StartupSyncSettingViewModel } from '../services/data/StartupSyncSettingViewModel';
 import { StartupSyncActions } from '../services/data/StartupSyncActions';
+import { DataManagerPageActions } from '../services/data/DataManagerPageActions';
 import { SyncReminderViewModel, SyncReminderViewSnapshot } from '../services/data/SyncReminderViewModel';
 import { ProfileShareSnapshotInput } from '../ports/share/ProfileShareSnapshotPort';
 import { ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
@@ -202,6 +203,7 @@ struct Index {
   private readonly plannerTest: PlannerTestViewModel = this.pageBundle.plannerTest;
   private readonly dataBundle: MainDataBundle = this.pageBundle.data;
   private readonly mainDataManagerService: MainDataLifecyclePort = this.dataBundle.dataManager;
+  private readonly dataManagerActions: DataManagerPageActions = new DataManagerPageActions(this.mainDataManagerService);
   private readonly syncProgressActions: SyncProgressActions = new SyncProgressActions(this.syncProgressTimer,
     this.mainDataManagerService, { publishElapsed: (seconds: number): void => { this.memoryElapsedSeconds = seconds; },
       publishActivities: (activities: ModelStreamActivity[]): void => { this.memoryModelActivities = activities; } });
@@ -289,8 +291,8 @@ struct Index {
   private readonly mainAvatar: MainAvatarViewModel = this.pageBundle.avatar;
   private readonly avatarActions: AvatarPageActions = new AvatarPageActions(this.mainAvatar, {
     filesDir: (): string => this.filesDir,
-    ready: (): boolean => this.mainDataManagerService.isReady(),
-    unchanged: (): boolean => this.mainDataManagerService.isAvatarProfileSnapshotUnchanged(),
+    ready: (): boolean => this.dataManagerActions.isReady(),
+    unchanged: (): boolean => this.dataManagerActions.avatarProfileUnchanged(),
     confirmUnchanged: (): Promise<boolean> => this.confirmUnchangedAvatarRegeneration(),
     config: (): AvatarProviderConfig => this.getAvatarProviderConfig(),
     operation: (operationId: string, status: string): void => appLogOperation('Avatar.Operation', operationId, status),
@@ -619,8 +621,8 @@ struct Index {
 
   private async refreshDataManager(readCalendar: boolean = true, collectionOnly: boolean = false,
     fullCheck: boolean = false): Promise<boolean> {
-    dataManagerInfo(`refreshDataManager invoked: dataManagerReady=${this.mainDataManagerService.isReady()}, refreshing=${this.dataSyncState.running}`);
-    if (!this.mainDataManagerService.isReady()) {
+    dataManagerInfo(`refreshDataManager invoked: dataManagerReady=${this.dataManagerActions.isReady()}, refreshing=${this.dataSyncState.running}`);
+    if (!this.dataManagerActions.isReady()) {
       dataManagerWarn('refreshDataManager skipped: facade is null');
       return false;
     }
@@ -721,7 +723,7 @@ struct Index {
   }
 
   private async syncCalendarMemory(readCalendar: boolean = false): Promise<void> {
-    if (!this.mainDataManagerService.isReady()) { throw new Error('日历服务正在初始化，请稍后重试'); }
+    if (!this.dataManagerActions.isReady()) { throw new Error('日历服务正在初始化，请稍后重试'); }
     let current = this.pageLifecycle.foregroundGuard();
     let completed = await this.mainDataSyncViewModel.coordinateSourceSync({ source: 'calendar', readCalendar: readCalendar,
       isCurrent: current,
@@ -845,7 +847,7 @@ struct Index {
     this.pageLifecycle.foreground({
       visible: (): void => { this.pageLifecycleState = this.pageLifecycle.viewSnapshot(); },
       share: (): void => this.shareImageNavigation.show(),
-      refreshData: (): void => { if (this.mainDataManagerService.isReady()) this.reloadDataManagerViewModels(); },
+      refreshData: (): void => { if (this.dataManagerActions.isReady()) this.reloadDataManagerViewModels(); },
       refreshActivities: (): void => this.refreshModelActivities(),
       resumeProgress: (): void => {
         if (this.dataSyncState.running && this.mainDataSyncViewModel.acceptsProgress(this.mainDataSyncViewModel.epoch)) {
@@ -874,7 +876,7 @@ struct Index {
       syncFailed: this.dataSyncState.failed,
       reminderRequested: this.collectionReminderRequest.length > 0,
       servicesReady: this.homeStartup.servicesReady(),
-      dataReady: this.mainDataManagerService.isReady()
+      dataReady: this.dataManagerActions.isReady()
     }, {
       prepareCalendarConsent: (): boolean => this.mainSourceSyncService.prepareCalendarConsent(this.filesDir),
       offerCalendarConsent: (): Promise<void> => this.offerCalendarConsent(generation),
@@ -902,7 +904,7 @@ struct Index {
   }
 
   private async syncDailyStartupSources(retryFailed: boolean = false): Promise<void> {
-    if (!this.mainDataManagerService.isReady()) { return; }
+    if (!this.dataManagerActions.isReady()) { return; }
     let current = this.pageLifecycle.foregroundGuard();
     await this.mainDataSyncViewModel.startStartupSync({
       filesDir: this.filesDir, retry: retryFailed, aiAllowed: this.aiAccess.isAllowed(), isCurrent: current,
