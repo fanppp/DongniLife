@@ -92,6 +92,7 @@ import { SyncProgressTimer } from '../services/data/SyncProgressTimer';
 import { SyncProgressActions } from '../services/data/SyncProgressActions';
 import { DataSyncViewSnapshot, MainDataSyncViewModel, SyncProgressUpdate } from '../services/home/MainDataSyncViewModel';
 import { StartupSyncSettingViewModel } from '../services/data/StartupSyncSettingViewModel';
+import { StartupSyncActions } from '../services/data/StartupSyncActions';
 import { SyncReminderViewModel, SyncReminderViewSnapshot } from '../services/data/SyncReminderViewModel';
 import { ProfileShareSnapshotInput } from '../ports/share/ProfileShareSnapshotPort';
 import { ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
@@ -217,6 +218,11 @@ struct Index {
   private readonly mainDataSyncViewModel: MainDataSyncViewModel = this.dataBundle.syncViewModel;
   private readonly mainSourceSyncService: SourceSyncPort = this.dataBundle.sourceSync;
   private readonly startupSyncSetting: StartupSyncSettingViewModel = this.pageBundle.startupSyncSetting;
+  private readonly startupSyncActions: StartupSyncActions = new StartupSyncActions(this.startupSyncSetting, {
+    filesDir: (): string => this.filesDir,
+    updateMessage: (message: string): void => this.updateSyncProgress(this.mainDataSyncViewModel.epoch, { message: message }),
+    failure: (): void => showToastSafely('关闭未保存，请重试')
+  });
   private readonly pageDependencies: MainPageDependencies = this.pageBundle.dependencies;
   private readonly pageBootstrap: PageBootstrapPort = this.pageBundle.pageBootstrap;
   private readonly pageWindow: PageWindowViewModel = this.pageBundle.pageWindow;
@@ -952,11 +958,7 @@ struct Index {
   }
 
   private disableDailyStartupSync(): void {
-    try {
-      this.startupSyncSetting.disable(this.filesDir);
-      this.updateSyncProgress(this.mainDataSyncViewModel.epoch,
-        { message: '已关闭每日自动更新，当前项完成后停止。可到“我的 → 数据采集 → 每日自动更新”重新开启。' });
-    } catch (e) { showToastSafely('关闭未保存，请重试'); }
+    this.startupSyncActions.disable();
   }
 
   private async offerCalendarConsent(generation: number): Promise<void> {

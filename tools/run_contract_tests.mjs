@@ -196,6 +196,9 @@ const { AvatarPageActions } = await import(`data:text/javascript;base64,${Buffer
 let syncProgressActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/data/SyncProgressActions.ets', import.meta.url), 'utf8');
 syncProgressActionsSource = syncProgressActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { SyncProgressActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(syncProgressActionsSource, { mode: 'strip' })).toString('base64')}`);
+let startupSyncActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/data/StartupSyncActions.ets', import.meta.url), 'utf8');
+startupSyncActionsSource = startupSyncActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { StartupSyncActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(startupSyncActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1447,6 +1450,13 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['STARTUP-SYNC-ACTIONS-01 disables setting and reports persistence failures', async () => {
+    const events = [], setting = { disable: dir => { events.push(['disable', dir]); } };
+    const actions = new StartupSyncActions(setting, { filesDir: () => '/files', updateMessage: message => events.push(message), failure: () => events.push('failure') });
+    actions.disable(); assert.deepEqual(events, [['disable', '/files'], '已关闭每日自动更新，当前项完成后停止。可到“我的 → 数据采集 → 每日自动更新”重新开启。']);
+    const failed = new StartupSyncActions({ disable() { throw new Error('no'); } }, { filesDir: () => '/files', updateMessage() {}, failure: () => events.push('failure') });
+    failed.disable(); assert.equal(events[events.length - 1], 'failure');
   }],
   ['SYNC-PROGRESS-ACTIONS-01 delegates timer and activity projection', async () => {
     let callback, stopped = 0, refreshes = 0; const elapsed = [], activities = [];
