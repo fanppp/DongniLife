@@ -163,6 +163,9 @@ const { ChatAttachmentActions } = await import(`data:text/javascript;base64,${Bu
 let chatConversationActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatConversationActions.ets', import.meta.url), 'utf8');
 chatConversationActionsSource = chatConversationActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatConversationActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatConversationActionsSource, { mode: 'strip' })).toString('base64')}`);
+let profileShareActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/share/ProfileShareActions.ets', import.meta.url), 'utf8');
+profileShareActionsSource = profileShareActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { ProfileShareActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(profileShareActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1420,6 +1423,15 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['PROFILE-SHARE-ACTIONS-01 builds local envelope and forwards receive actions', async () => {
+    const events = [], viewModel = { buildEnvelope: input => ({ profileText: input.value }), receive: async (_event, actions) => {
+      actions.openChat(); actions.log('received'); } };
+    const actions = new ProfileShareActions(viewModel, { snapshot: () => ({ value: 'profile' }), openChat: () => events.push('chat'),
+      createSession: () => 's', append() {}, plannerReady: () => true, update() {}, localProfile: () => 'p', log: value => events.push(value) });
+    assert.equal(actions.localEnvelope().profileText, 'profile');
+    await actions.receive({ source: 'test', sourceUri: '' });
+    assert.deepEqual(events, ['chat', 'received']);
   }],
   ['CHAT-CONVERSATION-ACTIONS-01 sends through the injected chat workflow', async () => {
     const events = [], chat = { sendWithPreflight: async (input, images, thinking, callbacks, voice) => {

@@ -97,6 +97,7 @@ import { StartupSyncSettingViewModel } from '../services/data/StartupSyncSetting
 import { SyncReminderViewModel, SyncReminderViewSnapshot } from '../services/data/SyncReminderViewModel';
 import { ProfileShareSnapshotInput } from '../ports/share/ProfileShareSnapshotPort';
 import { ProfileShareReceiveActions, ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
+import { ProfileShareActions } from '../services/share/ProfileShareActions';
 import { ShareImageNavigationPort, PENDING_SHARE_IMAGE_REQUEST_KEY,
   SHARE_MEMORY_SAVE_REQUEST_KEY } from '../ports/share/ShareImageNavigationPort';
 import { AGENT_ROUTE_REQUEST_KEY } from '../ports/agent/AgentRoutePort';
@@ -1122,10 +1123,11 @@ struct Index {
   }
 
   private async initializeProfileKnockShare(): Promise<void> {
+    let actions = this.profileShareActions();
     await this.profileKnockShareService.initialize(this.filesDir, {
-      buildLocalProfile: (): ProfileShareEnvelope => this.buildProfileShareEnvelope(),
+      buildLocalProfile: (): ProfileShareEnvelope => actions.localEnvelope(),
       onProfileReceived: async (event: ProfileShareReceivedEvent): Promise<void> => {
-        await this.handleProfileShareReceived(event);
+        await actions.receive(event);
       },
       onLog: (message: string): void => {
         this.appendCloudLog('[一碰分享] ' + message);
@@ -1133,41 +1135,28 @@ struct Index {
     });
   }
 
-  private buildProfileShareEnvelope(): ProfileShareEnvelope {
-    let input: ProfileShareSnapshotInput = {
-      homeProfile: this.homeData.home,
-      sessions: this.chatSessionState.sessions,
-      activeSessionId: this.chatSessionState.activeSessionId,
-      activeMessages: this.chatSessionState.activeMessages
-    };
-    return this.profileShareViewModel.buildEnvelope(input);
-  }
-
-  private createProfileShareCloudSession(title: string): ChatSessionRecord | null {
-    let result = this.chatBundle.sessions.createNamed(CHAT_MODE_CLOUD_AGENT, title);
-    this.applyChatSessionViewState(result.state);
-    return result.session;
-  }
-
-  private async handleProfileShareReceived(event: ProfileShareReceivedEvent): Promise<void> {
-    let actions: ProfileShareReceiveActions = {
+  private profileShareActions(): ProfileShareActions {
+    return new ProfileShareActions(this.profileShareViewModel, {
+      snapshot: (): ProfileShareSnapshotInput => ({ homeProfile: this.homeData.home,
+        sessions: this.chatSessionState.sessions, activeSessionId: this.chatSessionState.activeSessionId,
+        activeMessages: this.chatSessionState.activeMessages }),
       openChat: (): void => { this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Chat).tab; },
       createSession: (title: string): string => {
-        let session = this.createProfileShareCloudSession(title);
-        return session === null ? '' : session.id;
+        let result = this.chatBundle.sessions.createNamed(CHAT_MODE_CLOUD_AGENT, title);
+        this.applyChatSessionViewState(result.state);
+        return result.session === null ? '' : result.session.id;
       },
       append: (sessionId: string, message: ChatMessage): void => this.appendChatMessageToExactSession(sessionId, message),
       plannerReady: (): boolean => this.isCloudPlannerConfigReady(),
       update: (sessionId: string, messageId: string, content: string): void =>
         this.updateChatMessageContentForSession(sessionId, messageId, content),
       localProfile: (): string => {
-        let localProfile = this.buildProfileShareEnvelope().profileText;
+        let localProfile = this.profileShareActions().localEnvelope().profileText;
         if (!this.ensureAiServiceLogin()) throw new Error(AI_LOGIN_REQUIRED_MESSAGE);
         return localProfile;
       },
       log: (message: string): void => this.appendCloudLog(message)
-    };
-    await this.profileShareViewModel.receive(event, actions);
+    });
   }
 
   private isCloudPlannerConfigReady(): boolean {
