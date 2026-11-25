@@ -16,6 +16,7 @@ export class AvatarPageActions {
   private readonly avatar: MainAvatarViewModel;
   private readonly bindings: AvatarPageActionBindings;
   constructor(avatar: MainAvatarViewModel, bindings: AvatarPageActionBindings) { this.avatar = avatar; this.bindings = bindings; }
+  invalidate(): void { this.avatar.invalidate(); }
   async saveReferencePhoto(sourceImage: string): Promise<string> {
     if (!this.bindings.ready()) throw new Error('数据管理服务未就绪');
     let result = await this.avatar.saveReferencePhoto(sourceImage, this.bindings.generated);

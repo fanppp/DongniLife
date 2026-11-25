@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 
@@ -159,6 +159,7 @@ assert.equal(/chatAttachments\.(takePhoto|pickPhotos)\(/.test(indexConsentSource
 assert.equal(/profileShareViewModel\.receive\(/.test(indexConsentSource), false);
 assert.equal(/recommendation\.(initialize|refresh|feedback|expressDetected)\(/.test(indexConsentSource), false);
 assert.equal(/mainAgentViewModel\.(detail|history|clear|pickImages|send)\(/.test(indexConsentSource), false);
+assert.equal(/mainAvatar\.invalidate\(/.test(indexConsentSource), false);
 let chatVoiceActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatVoiceActions.ets', import.meta.url), 'utf8');
 chatVoiceActionsSource = chatVoiceActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatVoiceActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatVoiceActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -216,7 +217,7 @@ const accountWatcherEnd = indexConsentSource.indexOf('  private async initialize
 assert.ok(accountWatcherStart >= 0 && accountWatcherEnd > accountWatcherStart);
 const accountWatcherCode = stripTypeScriptTypes(`const AiServiceAccess = { isAllowed: () => globalThis.__accountAllowed !== false };\n` +
   `const runPageCleanup = globalThis.__runPageCleanup, AppLogger = { warnCause() {} }, MAIN_VOICE_OWNER_ID = 'main-index';\n` +
-  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.mainAvatar = { invalidate() {} }; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
+  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.avatarActions = { invalidate() {} }; this.mainAvatar = this.avatarActions; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
   indexConsentSource.slice(accountWatcherStart, accountWatcherEnd) + `}\nexport { AccountWatcherTest };`, { mode: 'strip' });
 globalThis.__runPageCleanup = runPageCleanup;
 const { AccountWatcherTest } = await import(`data:text/javascript;base64,${Buffer.from(accountWatcherCode).toString('base64')}`);
@@ -10253,3 +10254,4 @@ for (const [name, run] of tests) {
 }
 console.log(`${tests.length - failures}/${tests.length} contract checks passed`);
 if (failures) process.exitCode = 1;
+

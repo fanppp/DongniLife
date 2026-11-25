@@ -992,7 +992,7 @@ struct Index {
     this.homeStartup.hide();
     this.pageLifecycle.background((): void => {
       this.pageLifecycleState = this.pageLifecycle.viewSnapshot();
-      this.mainAvatar.invalidate();
+      this.avatarActions.invalidate();
       if (this.homeAi.suggestionsLoading || this.homeAi.concernsLoading) this.homeStartup.resetAutoStart();
       this.pageWindow.invalidate();
     });
@@ -1029,7 +1029,7 @@ struct Index {
       this.pageLifecycleState = this.pageLifecycle.viewSnapshot();
       this.homeStartup.hide();
       this.homeStartup.resetConsent();
-      this.mainAvatar.invalidate();
+      this.avatarActions.invalidate();
     });
   }
 
@@ -1057,7 +1057,7 @@ struct Index {
   private onAiAccountSessionChanged(): void {
     let allowed = this.aiAccess.isAllowed();
     this.pageLifecycle.accountChanged(allowed, (): void => {
-      if (!allowed) { this.homeStartup.resetAutoStart(); this.mainAvatar.invalidate(); }
+      if (!allowed) { this.homeStartup.resetAutoStart(); this.avatarActions.invalidate(); }
     });
     if (allowed) {
       // 登录后补上此前静默跳过的首页生成，不恢复被拦截的消息或任务。
