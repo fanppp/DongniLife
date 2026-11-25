@@ -178,6 +178,9 @@ const { AgentPageActions } = await import(`data:text/javascript;base64,${Buffer.
 let recommendationPageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/recommend/RecommendationPageActions.ets', import.meta.url), 'utf8');
 recommendationPageActionsSource = recommendationPageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { RecommendationPageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(recommendationPageActionsSource, { mode: 'strip' })).toString('base64')}`);
+let settingsPageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/settings/SettingsPageActions.ets', import.meta.url), 'utf8');
+settingsPageActionsSource = settingsPageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { SettingsPageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(settingsPageActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1429,6 +1432,16 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['SETTINGS-PAGE-ACTIONS-01 delegates navigation state transitions', async () => {
+    const events = [], model = { open: (section, origin, target) => { events.push(['open', section, origin, target]); return { section, scrollTarget: target }; },
+      clearOrigin: () => events.push('clear'), viewSnapshot: () => ({ section: -1, scrollTarget: 0 }),
+      back: tab => { events.push(['back', tab]); return { tab, section: 1, scrollTarget: 2 }; },
+      selectSection: section => { events.push(['select', section]); return { section, scrollTarget: 0 }; },
+      setScrollTarget: target => { events.push(['scroll', target]); return { section: 1, scrollTarget: target }; } };
+    const actions = new SettingsPageActions(model);
+    assert.deepEqual(actions.open(1, 2, 3), { section: 1, scrollTarget: 3 }); actions.clearOrigin(); actions.back(4); actions.select(5); actions.scrollTarget(6);
+    assert.deepEqual(events, [['open', 1, 2, 3], 'clear', ['back', 4], ['select', 5], ['scroll', 6]]);
   }],
   ['RECOMMENDATION-PAGE-ACTIONS-01 delegates lifecycle and feedback commands', async () => {
     const events = [], model = { initialize: dir => events.push(['init', dir]), refresh: async () => events.push('refresh'),

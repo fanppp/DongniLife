@@ -35,6 +35,7 @@ import { MainPageViewModel } from '../services/home/MainPageViewModel';
 import { MainPageLifecycleSnapshot } from '../services/home/MainPageLifecycleViewModel';
 import { PageResourcePort } from '../ports/home/PageResourcePort';
 import { MainSettingsNavigationViewModel, SettingsSelectionSnapshot } from '../services/settings/MainSettingsNavigationViewModel';
+import { SettingsPageActions } from '../services/settings/SettingsPageActions';
 import { ChatVoiceMetadata } from './chat/VoiceInteractionTypes';
 import { VoiceViewSnapshot } from '../ports/voice/MainVoicePort';
 import {
@@ -193,6 +194,7 @@ struct Index {
     }, (): VoiceHostPort => this.createVoiceHost(), (): PageResourcePort => this.resources());
   @State homeComfortChatStore: HomeComfortChatStore = this.pageBundle.homeComfortChatStore;
   private readonly settingsNavigation: MainSettingsNavigationViewModel = this.pageBundle.settingsNavigation;
+  private readonly settingsActions: SettingsPageActions = new SettingsPageActions(this.settingsNavigation);
   private readonly syncProgressTimer: SyncProgressTimer = this.pageBundle.syncProgressTimer;
   private readonly imageEncoder: ImageEncodingPort = this.pageBundle.imageEncoder;
   private readonly shareImageNavigation: ShareImageNavigationPort = this.pageBundle.shareImageNavigation;
@@ -846,19 +848,18 @@ struct Index {
 
   private openSettingsFromTab(section: SettingsSectionId, origin: MainTabIndex,
     scrollTarget: SettingsScrollTarget = SettingsScrollTarget.None): void {
-    let result = this.settingsNavigation.open(section, origin, scrollTarget);
-    this.settingsSelection = this.settingsNavigation.viewSnapshot();
+    let result = this.settingsActions.open(section, origin, scrollTarget);
+    this.settingsSelection = { section: result.section, scrollTarget: result.scrollTarget };
     this.currentTab = this.pageLifecycle.setTab(result.tab).tab;
   }
 
   private clearSettingsOrigin(): void {
-    this.settingsNavigation.clearOrigin();
-    this.settingsSelection = this.settingsNavigation.viewSnapshot();
+    this.settingsSelection = this.settingsActions.clearOrigin();
   }
 
   private navigateSettingsBack(): boolean {
-    let result = this.settingsNavigation.back(this.currentTab);
-    this.settingsSelection = this.settingsNavigation.viewSnapshot();
+    let result = this.settingsActions.back(this.currentTab);
+    this.settingsSelection = { section: result.section, scrollTarget: result.scrollTarget };
     this.currentTab = this.pageLifecycle.setTab(result.tab).tab;
     return result.handled;
   }
@@ -1442,8 +1443,8 @@ struct Index {
         cloudAutoConfirm: $cloudAutoConfirm,
         selectedSectionId: this.settingsSelection.section,
         scrollTarget: this.settingsSelection.scrollTarget,
-        onSelectSection: (section: number): void => { this.settingsSelection = this.settingsNavigation.selectSection(section); },
-        onScrollTargetChange: (target: number): void => { this.settingsSelection = this.settingsNavigation.setScrollTarget(target); },
+        onSelectSection: (section: number): void => { this.settingsSelection = this.settingsActions.select(section); },
+        onScrollTargetChange: (target: number): void => { this.settingsSelection = this.settingsActions.scrollTarget(target); },
         cloudOutput: $cloudOutput,
         onTestCloudPlanner: async () => { await this.testCloudPlanner(); }
       })
