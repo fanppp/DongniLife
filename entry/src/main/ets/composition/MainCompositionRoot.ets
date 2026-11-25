@@ -117,10 +117,10 @@ import { ChatRequestPreparationUseCase } from '../usecases/chat/ChatRequestPrepa
 import { HomeStartupViewModel } from '../services/home/HomeStartupViewModel';
 import { MainAgentViewModel } from '../services/agent/MainAgentViewModel';
 import { MainVoiceViewModel } from '../services/voice/MainVoiceViewModel';
-import { PlannerTestViewModel } from '../services/chat/PlannerTestViewModel';
+import { PlannerTestPreflight, PlannerTestViewModel } from '../services/chat/PlannerTestViewModel';
 import { MainChatExecutionAdapter } from '../adapters/chat/MainChatExecutionAdapter';
 import { MainChatExecutionPort } from '../ports/chat/MainChatExecutionPort';
-import { MainChatViewModel } from '../services/chat/MainChatViewModel';
+import { MainChatPreflight, MainChatViewModel } from '../services/chat/MainChatViewModel';
 import { MainAvatarViewModel } from '../services/avatar/MainAvatarViewModel';
 import { MainRecommendationViewModel } from '../services/recommend/MainRecommendationViewModel';
 import { MainPageLifecycleViewModel } from '../services/home/MainPageLifecycleViewModel';
@@ -261,8 +261,9 @@ export class MainModelBundle {
     let config = this.cloudConfig.read();
     return { baseUrl: config.plannerBaseUrl, apiKey: cloudPlannerApiKey(config), model: config.plannerModel };
   }
-  createDataBundle(conversation: HomeComfortConversationPort, context: () => common.UIAbilityContext): MainDataBundle {
-    return MainCompositionRoot.createDataBundle(this.gateway, conversation, context);
+  createDataBundle(conversation: HomeComfortConversationPort, context: () => common.UIAbilityContext,
+    access: AiAccessPort): MainDataBundle {
+    return MainCompositionRoot.createDataBundle(this.gateway, conversation, context, access);
   }
   createChatRunState(): ChatRunStatePort { return MainCompositionRoot.createChatRunState(this.gateway); }
   createProfileShareViewModel(onFlush: (sessionId: string, messageId: string, content: string) => void,
@@ -286,18 +287,19 @@ export class MainModelBundle {
   }
   createMainChatViewModel(state: ChatRunStatePort, persistence: ChatStreamPersistencePort,
     sessions: () => MainChatSessionViewModel, execution: MainChatExecutionPort,
-    settings: () => ChatContextBudgetSettings, prompt: ChatSystemPromptPort, encoder: ImageEncodingPort): MainChatViewModel {
+    settings: () => ChatContextBudgetSettings, prompt: ChatSystemPromptPort, encoder: ImageEncodingPort,
+    preflight: MainChatPreflight): MainChatViewModel {
     return new MainChatViewModel(state, persistence, sessions,
       (operationId: string): ChatRequestPreparationUseCase => this.createChatRequestPreparation(this.cloudConfig.read(), operationId,
         settings(), prompt.systemMessage(), (): boolean => state.cancelRequested, encoder),
       (thinking: boolean, sessionId: string, messageId: string, generation: number): MainChatStreamRun =>
-        MainCompositionRoot.createChatStreamRun(thinking, persistence, sessionId, messageId, execution, state, generation));
+        MainCompositionRoot.createChatStreamRun(thinking, persistence, sessionId, messageId, execution, state, generation), preflight);
   }
   createPlannerConnectionTest(config: CloudModelConfig): PlannerConnectionTestUseCase {
     return MainCompositionRoot.createPlannerConnectionTestUseCase(this.gateway, config);
   }
-  createPlannerTestViewModel(): PlannerTestViewModel {
-    return MainCompositionRoot.createPlannerTestViewModel(this.gateway, (): CloudModelConfig => this.cloudConfig.read());
+  createPlannerTestViewModel(preflight: PlannerTestPreflight): PlannerTestViewModel {
+    return MainCompositionRoot.createPlannerTestViewModel(this.gateway, (): CloudModelConfig => this.cloudConfig.read(), preflight);
   }
   createChatContextComposer(config: CloudModelConfig, operationId: string, settings: ChatContextBudgetSettings,
     systemMessage: CloudChatMessage, cancelled: () => boolean): ChatContextComposer {
@@ -377,23 +379,19 @@ export class MainChatBundle {
   }
 
   constructor(model: MainModelBundle, dependencies: MainPageDependencies, encoder: ImageEncodingPort,
-    prompt: ChatSystemPromptPort, bindings: MainChatBundleBindings) {
+    prompt: ChatSystemPromptPort, bindings: MainChatBundleBindings, preflight: MainChatPreflight) {
     let execution = model.createChatExecution(dependencies, bindings.filesDir);
     this.currentSessions = MainCompositionRoot.createChatSessionViewModel('', bindings.initialMode);
     this.runState = model.createChatRunState();
     this.persistence = MainCompositionRoot.createChatStream(bindings.onFlush, bindings.onDisplay);
     this.chat = model.createMainChatViewModel(this.runState, this.persistence, (): MainChatSessionViewModel => this.currentSessions, execution,
-      bindings.settings, prompt, encoder);
+      bindings.settings, prompt, encoder, preflight);
   }
 }
 
 export interface MainPageResourceUiActions {
-  profileCancel: () => void;
-  homeCancel: () => void;
-  chatCancel: () => void;
-  chatDispose: () => void;
-  syncTimer: () => void;
-  homeTimer: () => void;
+  chatBusy: (busy: boolean) => void;
+  chatCancelled: () => void;
   report: (phase: string, name: string, error: Error) => void;
 }
 
@@ -440,8 +438,16 @@ export class MainPageBundle {
   private resourceCoordinator: PageResourcePort | null = null;
   private readonly recommendationContext: () => common.UIAbilityContext;
 
+  private async settlePair(first: () => Promise<boolean>, second: () => Promise<boolean>): Promise<boolean> {
+    let results = await Promise.all([Promise.resolve().then(first).catch((): boolean => false),
+      Promise.resolve().then(second).catch((): boolean => false)]);
+    return results[0] && results[1];
+  }
+
   createChatBundle(bindings: MainChatBundleBindings): MainChatBundle {
-    return new MainChatBundle(this.model, this.dependencies, this.imageEncoder, this.chatSystemPrompt, bindings);
+    let preflight: MainChatPreflight = { isBusy: (): boolean => this.plannerTest.isRunning(),
+      authorize: (): boolean => this.aiAccess.ensure(true), configured: (): boolean => this.model.chatReady() };
+    return new MainChatBundle(this.model, this.dependencies, this.imageEncoder, this.chatSystemPrompt, bindings, preflight);
   }
   createPageVoiceHost(chat: () => MainChatBundle, context: () => common.UIAbilityContext,
     ui: MainPageVoiceBindings): VoiceHostPort {
@@ -474,26 +480,33 @@ export class MainPageBundle {
       readiness: (): void => this.data.syncViewModel.invalidateReadiness(),
       syncInvalidate: (): void => this.data.syncViewModel.invalidateCurrent(), syncDispose: (): void => this.data.syncViewModel.dispose(),
       mail: (): void => this.data.sourceSync.cancelMail(), dataSync: (): void => this.data.dataManager.cancelSync(),
-      avatar: (): void => this.avatar.cancel(), profileCancel: ui.profileCancel, profileDispose: (): void => profile.dispose(),
-      homeCancel: ui.homeCancel, homeDispose: (): void => this.data.home.dispose(),
-      chatCancel: ui.chatCancel, chatDispose: ui.chatDispose, chatRevoke: (): void => chat.runState.revokeAll(),
+      avatar: (): void => this.avatar.cancel(), profileCancel: (): void => profile.cancel(), profileDispose: (): void => profile.dispose(),
+      homeCancel: (): void => this.data.home.invalidateAi(), homeDispose: (): void => this.data.home.dispose(),
+      chatCancel: (): void => {
+        try { if (this.plannerTest.isRunning()) this.plannerTest.cancel((busy: boolean): void =>
+          ui.chatBusy(this.chatDisplay.setPlannerBusy(busy))); }
+        finally { if (chat.chat.cancel()) ui.chatCancelled(); }
+      },
+      chatDispose: (): void => {
+        try { if (this.plannerTest.isRunning()) this.plannerTest.cancel((busy: boolean): void =>
+          ui.chatBusy(this.chatDisplay.setPlannerBusy(busy))); }
+        finally { try { chat.chat.dispose(); } finally {
+          try { this.chatDisplay.dispose(); } finally { ui.chatBusy(false); }
+        } }
+      },
+      chatRevoke: (): void => chat.runState.revokeAll(),
       chatStream: (): void => chat.persistence.dispose(), voice: (): void => this.voice.release(),
-      syncTimer: ui.syncTimer, homeTimer: ui.homeTimer, statusBar: (): void => this.pageWindow.restore(),
+      syncTimer: (): void => this.syncProgressTimer.stop(), homeTimer: (): void => this.data.home.stopDateRefresh(),
+      statusBar: (): void => this.pageWindow.restore(),
       avatarForeground: (): void => this.avatarForeground.dispose(), knockShare: (): void => this.profileKnockShare.dispose(),
-      settleChat: async (): Promise<boolean> => {
-        let results = await Promise.all([chat.runState.settlePrevious(), this.plannerTest.settleCleanup()]);
-        return results[0] && results[1];
-      },
+      settleChat: (): Promise<boolean> => this.settlePair((): Promise<boolean> => chat.runState.settlePrevious(),
+        (): Promise<boolean> => this.plannerTest.settleCleanup()),
       settleSync: (): Promise<boolean> => this.data.syncViewModel.settleCleanup(),
-      settleAvatar: async (): Promise<boolean> => {
-        let results = await Promise.all([this.avatar.settleCleanup(), this.avatarForeground.settleCleanup()]);
-        return results[0] && results[1];
-      },
+      settleAvatar: (): Promise<boolean> => this.settlePair((): Promise<boolean> => this.avatar.settleCleanup(),
+        (): Promise<boolean> => this.avatarForeground.settleCleanup()),
       settleVoice: (): Promise<boolean> => this.voice.settleCleanup(),
-      settleShare: async (): Promise<boolean> => {
-        let results = await Promise.all([profile.settleCleanup(), this.profileKnockShare.settleCleanup()]);
-        return results[0] && results[1];
-      },
+      settleShare: (): Promise<boolean> => this.settlePair((): Promise<boolean> => profile.settleCleanup(),
+        (): Promise<boolean> => this.profileKnockShare.settleCleanup()),
       settleHome: (): Promise<boolean> => this.data.home.settleCleanup(),
       settleRecommendation: (): Promise<boolean> => recommendation.settleCleanup(),
       agentCancel: (): void => this.agent.cancelActive(), agentDispose: (): void => this.agent.dispose(),
@@ -510,7 +523,8 @@ export class MainPageBundle {
     this.homeComfortChatStore = MainCompositionRoot.createHomeComfortChatStore();
     this.model = MainCompositionRoot.createModelBundle();
     this.dependencies = MainCompositionRoot.createPageDependencies();
-    this.data = this.model.createDataBundle(this.homeComfortChatStore, context);
+    this.aiAccess = MainCompositionRoot.createAiAccess(uiContext);
+    this.data = this.model.createDataBundle(this.homeComfortChatStore, context, this.aiAccess);
     this.agent = this.model.createAgentViewModel(this.dependencies);
     this.chatSystemPrompt = this.data.createChatSystemPrompt(bootstrapContext,
       (): string => this.agent.routingPromptBlock());
@@ -523,13 +537,14 @@ export class MainPageBundle {
     this.agentRoute = MainCompositionRoot.createAgentRouteViewModel();
     this.homeStartup = MainCompositionRoot.createHomeStartupViewModel();
     this.avatarForeground = this.data.createAvatarForeground();
-    this.plannerTest = this.model.createPlannerTestViewModel();
     this.chatDisplay = MainCompositionRoot.createChatDisplayViewModel();
+    this.plannerTest = this.model.createPlannerTestViewModel({ authorize: (): boolean => this.aiAccess.ensure(true),
+      configured: (): boolean => this.model.plannerReady(), isBusy: (): boolean => this.chatDisplay.isBusy(),
+      endpoint: (): string => this.model.plannerEndpoint() });
     this.cloudLog = MainCompositionRoot.createCloudLogViewModel();
     this.pageBootstrap = MainCompositionRoot.createPageBootstrap(bootstrapContext);
     this.pageWindow = MainCompositionRoot.createPageWindowViewModel(uiContext);
     this.mainSettings = MainCompositionRoot.createMainSettings();
-    this.aiAccess = MainCompositionRoot.createAiAccess(uiContext);
     this.collectionReminder = MainCompositionRoot.createCollectionReminder();
     this.chatAttachments = MainCompositionRoot.createChatAttachmentViewModel(attachmentContext);
     this.profileKnockShare = MainCompositionRoot.createProfileKnockShare(context);
@@ -757,7 +772,7 @@ export class MainCompositionRoot {
     return new SyncProgressTimer(new SystemPeriodicScheduler(), new SystemWallClock());
   }
   static createDataBundle(client: MainCloudGateway, conversation: HomeComfortConversationPort,
-    context: () => common.UIAbilityContext): MainDataBundle {
+    context: () => common.UIAbilityContext, access: AiAccessPort): MainDataBundle {
     let dataManager = new MainDataManagerService((filesDir: string): DataManagerFacade =>
       MainCompositionRoot.createDataManagerFacade(filesDir));
     let command = DataSyncCommandService.fromConfigPort(new DataSyncConfigPort((): DataSyncRetryPolicy =>
@@ -768,7 +783,7 @@ export class MainCompositionRoot {
       (): ManagedOperation<void> => MainCompositionRoot.createMailOperation(),
       new CalendarSourceAdapter(context, new OperationResourceAlertAdapter()));
     let sourceMemory = new SourceMemoryRefreshUseCase(new SourceMemoryRefreshAdapter(dataManager));
-    return new MainDataBundle(dataManager, MainCompositionRoot.createHomeViewModel(dataManager, client, conversation),
+    return new MainDataBundle(dataManager, MainCompositionRoot.createHomeViewModel(dataManager, client, conversation, access),
       new MainDataSyncViewModel(command, lifecycle, new DataSyncProgressProjector(),
         new DataSyncOutcomePolicy(), new DataSyncStartupOutcomePolicy(), new DataSyncManualOutcomePolicy(), sourceSync,
         sourceSync, MainCompositionRoot.createSingleSourceSync(sourceSync, sourceMemory),
@@ -804,10 +819,10 @@ export class MainCompositionRoot {
       new OperationResourceAlertAdapter(), (): Promise<void> => MainCompositionRoot.agentRecovery.recoverAll());
   }
   static createHomeViewModel(dataManager: MainDataManagerService, client: MainCloudGateway,
-    conversation: HomeComfortConversationPort): MainHomeViewModel {
+    conversation: HomeComfortConversationPort, access: AiAccessPort): MainHomeViewModel {
     return new MainHomeViewModel(new HomeDataQueryAdapter(dataManager), MainCompositionRoot.createHomeAiPort(client),
       (filesDir: string): HomeComfortCachePort => new HomeComfortConcernStore(filesDir), conversation, new SystemWallClock(),
-      MainCompositionRoot.createHomeDateRefreshTimer());
+      MainCompositionRoot.createHomeDateRefreshTimer(), access);
   }
 
   static createHomeTaskSuggestionUseCase(client: MainCloudGateway, config: CloudModelConfig): HomeTaskSuggestionUseCase {
@@ -836,9 +851,10 @@ export class MainCompositionRoot {
   static createPlannerConnectionTestUseCase(client: MainCloudGateway, config: CloudModelConfig): PlannerConnectionTestUseCase {
     return new PlannerConnectionTestUseCase(new HomePlannerAdapter(client, config));
   }
-  static createPlannerTestViewModel(client: MainCloudGateway, config: () => CloudModelConfig): PlannerTestViewModel {
+  static createPlannerTestViewModel(client: MainCloudGateway, config: () => CloudModelConfig,
+    preflight: PlannerTestPreflight): PlannerTestViewModel {
     return new PlannerTestViewModel(MainCompositionRoot.createModelOperationRunner(client, 'planner-test'),
       (operationId: string): Promise<string> =>
-        new PlannerConnectionTestUseCase(new HomePlannerAdapter(client, config(), operationId)).test());
+        new PlannerConnectionTestUseCase(new HomePlannerAdapter(client, config(), operationId)).test(), preflight);
   }
 }

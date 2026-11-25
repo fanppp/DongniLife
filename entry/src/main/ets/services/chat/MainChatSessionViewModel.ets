@@ -1,7 +1,7 @@
 import { ChatSessionViewState } from '../../domain/chat/ChatSessionViewState';
 import { ChatSessionPort } from '../../ports/chat/ChatSessionPort';
 import { ChatMessage, ChatSessionRecord, ChatSessionSummary, createChatMessage, CHAT_MESSAGE_KIND_CHAT,
-  CHAT_MESSAGE_KIND_TASK_RESULT } from '../../domain/chat/ChatSessionTypes';
+  CHAT_MESSAGE_KIND_TASK_RESULT, normalizeChatMode } from '../../domain/chat/ChatSessionTypes';
 import { CHAT_IMAGE_ATTACHMENT_ONLY_PROMPT, normalizeChatImageAttachments } from '../../domain/chat/ChatImagePolicy';
 import { ChatVoiceMetadata } from '../../domain/chat/VoiceInteractionTypes';
 import { copyChatMessage, copyChatSessionRecord, copyChatSessionSummary } from '../../domain/chat/ChatSessionSnapshot';
@@ -137,11 +137,18 @@ export class MainChatSessionViewModel implements ChatSessionCommandPort {
   create(mode: string): ChatSessionViewState { this.state = this.port.createSession(this.filesDir, this.state, mode); return this.snapshot(); }
   createChecked(mode: string, isBusy: () => boolean): ChatSessionCommandResult {
     if (isBusy()) return { state: this.snapshot(), status: 'busy' };
-    return { state: this.create(mode), status: 'created' };
+    let previous = this.state.sessions.map((session: ChatSessionSummary): string => session.id);
+    let previousActiveId = this.state.activeSessionId;
+    let state = this.create(mode);
+    let created = state.activeSession !== null && state.activeSession.id.length > 0 &&
+      state.activeSession.id === state.activeSessionId && state.activeSession.id !== previousActiveId &&
+      previous.indexOf(state.activeSession.id) < 0;
+    return { state: state, status: created ? 'created' : 'failed' };
   }
   createNamed(mode: string, title: string): ChatNamedSessionResult {
-    let created = this.create(mode);
-    if (created.activeSession === null) return { state: created, session: null };
+    let result = this.createChecked(mode, (): boolean => false);
+    let created = result.state;
+    if (result.status !== 'created' || created.activeSession === null) return { state: created, session: null };
     let session = created.activeSession;
     let renamed = this.rename(session.id, title);
     if (renamed.activeSession !== null && renamed.activeSession.id === session.id) session = renamed.activeSession;
@@ -178,9 +185,14 @@ export class MainChatSessionViewModel implements ChatSessionCommandPort {
       return { state: this.snapshot(), status: 'unchanged' };
     }
     if (isBusy()) return { state: this.snapshot(), status: 'busy' };
-    return { state: this.switchMode(mode), status: 'switched' };
+    let state = this.switchMode(mode);
+    return { state: state, status: state.mode === normalizeChatMode(mode) && state.activeSession !== null &&
+      state.activeSessionId.length > 0 && state.activeSession.id === state.activeSessionId ? 'switched' : 'failed' };
   }
-  isCurrentMode(mode: string): boolean { return this.state.mode === mode && this.state.activeSessionId.length > 0; }
+  isCurrentMode(mode: string): boolean {
+    return this.state.mode === normalizeChatMode(mode) && this.state.activeSession !== null &&
+      this.state.activeSessionId.length > 0 && this.state.activeSession.id === this.state.activeSessionId;
+  }
 
   deleteChecked(sessionId: string): ChatSessionCommandResult {
     if (this.findSession(sessionId) === null) return { state: this.snapshot(), status: 'missing' };

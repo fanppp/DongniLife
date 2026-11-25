@@ -16,6 +16,11 @@ export interface MainChatSendCallbacks {
   onError: (error: Error) => void;
   log: (message: string) => void;
 }
+export interface MainChatPreflight {
+  isBusy: () => boolean;
+  authorize: () => boolean;
+  configured: () => boolean;
+}
 
 export class MainChatViewModel {
   private readonly state: ChatRunStatePort;
@@ -23,13 +28,34 @@ export class MainChatViewModel {
   private readonly sessions: () => ChatSessionCommandPort;
   private readonly prepare: (operationId: string) => ChatPreparationPort;
   private readonly createStream: (thinking: boolean, sessionId: string, messageId: string, generation: number) => ChatTurnPort;
+  private readonly preflight: MainChatPreflight | null;
   constructor(state: ChatRunStatePort, persistence: ChatStreamPersistencePort, sessions: () => ChatSessionCommandPort,
     prepare: (operationId: string) => ChatPreparationPort,
-    createStream: (thinking: boolean, sessionId: string, messageId: string, generation: number) => ChatTurnPort) {
+    createStream: (thinking: boolean, sessionId: string, messageId: string, generation: number) => ChatTurnPort,
+    preflight: MainChatPreflight | null = null) {
     this.state = state; this.persistence = persistence; this.sessions = sessions;
     this.prepare = prepare; this.createStream = createStream;
+    this.preflight = preflight;
   }
-  async send(input: () => string, imageUris: string[], thinking: () => boolean, callbacks: MainChatSendCallbacks,
+  cancel(): boolean { return this.state.requestCancel(); }
+  dispose(): void { this.state.dispose(); }
+  async sendWithPreflight(input: () => string, imageUris: string[], thinking: () => boolean,
+    callbacks: MainChatSendCallbacks, voice?: ChatVoiceMetadata): Promise<void> {
+    let preflight = this.preflight;
+    if (preflight === null) throw new Error('Chat preflight is not configured');
+    let generation = this.state.generation;
+    if (this.state.isDisposed || preflight.isBusy() || this.state.isDisposed || this.state.generation !== generation) return;
+    if (!preflight.authorize() || this.state.isDisposed || this.state.generation !== generation) return;
+    let ready = preflight.configured();
+    if (this.state.isDisposed || this.state.generation !== generation) return;
+    if (!ready) {
+      callbacks.log('配置不完整：请先填写 Planner / Decider 的服务地址和 API Key。');
+      return;
+    }
+    if (preflight.isBusy() || this.state.isDisposed || this.state.generation !== generation) return;
+    await this.send(input, imageUris, thinking, callbacks, voice);
+  }
+  private async send(input: () => string, imageUris: string[], thinking: () => boolean, callbacks: MainChatSendCallbacks,
     voice?: ChatVoiceMetadata): Promise<void> {
     if (input().trim().length === 0 && normalizeChatImageAttachments(imageUris).length === 0) return;
     let accepted = false;

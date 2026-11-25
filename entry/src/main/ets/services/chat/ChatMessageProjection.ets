@@ -14,12 +14,22 @@ export class ChatDisplayViewModel {
   private chatBusy: boolean = false;
   private plannerBusy: boolean = false;
   private disposed: boolean = false;
+  private revision: number = 0;
 
-  updateCloud(snapshot: ChatStreamDisplaySnapshot): void { if (!this.disposed) this.cloud = copyDisplaySnapshot(snapshot); }
-  updateShare(snapshot: ChatStreamDisplaySnapshot): void { if (!this.disposed) this.share = copyDisplaySnapshot(snapshot); }
-  setShareRequestActive(active: boolean): void { if (!this.disposed) this.shareRequestActive = active; }
-  setChatBusy(busy: boolean): void { if (!this.disposed) this.chatBusy = busy; }
-  setPlannerBusy(busy: boolean): void { if (!this.disposed) this.plannerBusy = busy; }
+  updateCloud(snapshot: ChatStreamDisplaySnapshot): number {
+    if (!this.disposed) { this.cloud = copyDisplaySnapshot(snapshot); this.revision++; }
+    return this.revision;
+  }
+  updateShare(snapshot: ChatStreamDisplaySnapshot): number {
+    if (!this.disposed) { this.share = copyDisplaySnapshot(snapshot); this.revision++; }
+    return this.revision;
+  }
+  setShareRequestActive(active: boolean): number {
+    if (!this.disposed) { this.shareRequestActive = active; this.revision++; }
+    return this.revision;
+  }
+  setChatBusy(busy: boolean): boolean { if (!this.disposed) this.chatBusy = busy; return this.isBusy(); }
+  setPlannerBusy(busy: boolean): boolean { if (!this.disposed) this.plannerBusy = busy; return this.isBusy(); }
   isBusy(): boolean { return this.chatBusy || this.plannerBusy; }
   dispose(): void {
     if (this.disposed) return;

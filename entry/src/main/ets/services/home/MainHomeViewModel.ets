@@ -13,6 +13,7 @@ import { HomeComfortConversationPort } from '../../ports/home/HomeComfortConvers
 import { AvatarHomeViewModel, AvatarVersionViewModel } from '../../domain/avatar/AvatarTypes';
 import { WallClockPort } from '../../ports/platform/WallClockPort';
 import { HomeDateRefreshPort } from '../../ports/home/HomeDateRefreshPort';
+import { AI_LOGIN_REQUIRED_MESSAGE, AiAccessPort } from '../../ports/platform/AiAccessPort';
 export interface HomeComfortCacheSnapshot {
   schema: string;
   day: string;
@@ -41,6 +42,16 @@ export interface HomeAiSnapshot {
   concerns: HomeComfortConcern[];
   concernsLoading: boolean;
   concernError: string;
+}
+export interface HomeSuggestionCommandCallbacks {
+  snapshot: (snapshot: HomeAiSnapshot) => void;
+  completed: (items: HomeTaskSuggestion[]) => void;
+  failed: (error: Error) => void;
+}
+export interface HomeComfortCommandCallbacks {
+  snapshot: (snapshot: HomeAiSnapshot) => void;
+  completed: (result: HomeComfortRefreshResult) => void;
+  failed: (error: Error) => void;
 }
 
 export interface HomeDateRefreshResult {
@@ -86,6 +97,7 @@ export class MainHomeViewModel {
   private readonly conversation: HomeComfortConversationPort | null;
   private readonly clock: WallClockPort | null;
   private readonly dateRefresh: HomeDateRefreshPort | null;
+  private readonly access: AiAccessPort | null;
   aiSnapshot(): HomeAiSnapshot {
     return { suggestions: this.suggestionItems.map(copySuggestion), suggestionsLoading: this.suggestionRefreshState.loading,
       suggestionError: this.suggestionRefreshState.error, concerns: this.comfortItems.map(copyConcern),
@@ -94,13 +106,14 @@ export class MainHomeViewModel {
   constructor(dataQuery: HomeDataQueryPort, ai: HomeAiPort | null = null,
     createComfortCache: ((filesDir: string) => HomeComfortCachePort) | null = null,
     conversation: HomeComfortConversationPort | null = null, clock: WallClockPort | null = null,
-    dateRefresh: HomeDateRefreshPort | null = null) {
+    dateRefresh: HomeDateRefreshPort | null = null, access: AiAccessPort | null = null) {
     this.dataQuery = dataQuery;
     this.ai = ai;
     this.createComfortCache = createComfortCache;
     this.conversation = conversation;
     this.clock = clock;
     this.dateRefresh = dateRefresh;
+    this.access = access;
   }
   startDateRefresh(callback: () => void): void {
     if (this.disposed || this.dateRefresh === null) return;
@@ -111,13 +124,46 @@ export class MainHomeViewModel {
     if (this.clock === null) throw new Error('Home clock is not configured');
     return this.clock.nowMs();
   }
-  runCurrentSuggestionRefresh(domains: HomeDomainViewModel[], onResult: (items: HomeTaskSuggestion[]) => void,
+  private runCurrentSuggestionRefresh(domains: HomeDomainViewModel[], onResult: (items: HomeTaskSuggestion[]) => void,
     onState: (state: HomeComfortRefreshState) => void): Promise<HomeTaskSuggestion[] | null> {
     let now = this.currentTime();
     return this.runSuggestionRefresh(domains, formatLocalDateKey(new Date(now)),
       (): string => this.nextSuggestionBatchId(now), onResult, onState);
   }
-  runCurrentComfortRefresh(filesDir: string, force: boolean, onCached: (items: HomeComfortConcern[]) => void,
+  async executeSuggestionRefresh(domains: HomeDomainViewModel[], callbacks: HomeSuggestionCommandCallbacks,
+    showPrompt: boolean): Promise<void> {
+    let generation = this.currentAiGeneration();
+    if (!this.acceptsAiResult(generation) || this.access === null || !this.access.ensure(showPrompt) ||
+      !this.acceptsAiResult(generation)) return;
+    let result: HomeTaskSuggestion[] | null;
+    try {
+      result = await this.runCurrentSuggestionRefresh(domains,
+        (_items: HomeTaskSuggestion[]): void => callbacks.snapshot(this.aiSnapshot()),
+        (_state: HomeComfortRefreshState): void => callbacks.snapshot(this.aiSnapshot()));
+    } catch (error) {
+      if (this.acceptsAiResult(generation)) callbacks.failed(error as Error);
+      return;
+    }
+    if (result !== null && this.acceptsAiResult(generation)) callbacks.completed(result);
+  }
+  async executeComfortRefresh(filesDir: string, force: boolean, callbacks: HomeComfortCommandCallbacks,
+    showPrompt: boolean): Promise<void> {
+    let generation = this.currentAiGeneration();
+    if (!this.acceptsAiResult(generation) || this.access === null || !this.access.ensure(showPrompt) ||
+      !this.acceptsAiResult(generation)) return;
+    let result: HomeComfortRefreshResult | null;
+    try {
+      result = await this.runCurrentComfortRefresh(filesDir, force,
+        (_items: HomeComfortConcern[]): void => callbacks.snapshot(this.aiSnapshot()),
+        (_result: HomeComfortRefreshResult): void => callbacks.snapshot(this.aiSnapshot()),
+        (_state: HomeComfortRefreshState): void => callbacks.snapshot(this.aiSnapshot()));
+    } catch (error) {
+      if (this.acceptsAiResult(generation)) callbacks.failed(error as Error);
+      return;
+    }
+    if (result !== null && this.acceptsAiResult(generation)) callbacks.completed(result);
+  }
+  private runCurrentComfortRefresh(filesDir: string, force: boolean, onCached: (items: HomeComfortConcern[]) => void,
     onResult: (result: HomeComfortRefreshResult) => void,
     onState: (state: HomeComfortRefreshState) => void): Promise<HomeComfortRefreshResult | null> {
     let now = this.currentTime();
@@ -126,6 +172,10 @@ export class MainHomeViewModel {
       (): string => this.nextComfortBatchId(now), onCached, onResult, onState);
   }
   replyToCurrentConcern(concern: HomeComfortConcern, history: HomeComfortChatMessage[]): Promise<HomeComfortChatResult> {
+    let generation = this.currentAiGeneration();
+    if (!this.acceptsAiResult(generation)) return Promise.reject(new Error('请求已取消'));
+    if (this.access === null || !this.access.ensure(true)) return Promise.reject(new Error(AI_LOGIN_REQUIRED_MESSAGE));
+    if (!this.acceptsAiResult(generation)) return Promise.reject(new Error('请求已取消'));
     let today = new Date(this.currentTime());
     return this.replyToConcern(concern, history, today, formatLocalDateKey(today));
   }
@@ -139,7 +189,7 @@ export class MainHomeViewModel {
   saveComfortCache(filesDir: string, day: string, input: string, concerns: HomeComfortConcern[]): void {
     this.comfortCache(filesDir).save(day, input, concerns);
   }
-  async refreshComfortConcerns(filesDir: string, today: Date, dateKey: string, force: boolean,
+  private async refreshComfortConcerns(filesDir: string, today: Date, dateKey: string, force: boolean,
     nextBatchId: () => string, onCached: (concerns: HomeComfortConcern[]) => void): Promise<HomeComfortRefreshResult | null> {
     let generation = this.currentAiGeneration();
     if (!this.acceptsAiResult(generation)) return null;
@@ -168,7 +218,7 @@ export class MainHomeViewModel {
       catch (_error) {}
     }
   }
-  async runComfortRefresh(filesDir: string, today: Date, dateKey: string, force: boolean,
+  private async runComfortRefresh(filesDir: string, today: Date, dateKey: string, force: boolean,
     nextBatchId: () => string, onCached: (concerns: HomeComfortConcern[]) => void,
     onResult: (result: HomeComfortRefreshResult) => void,
     onState: (state: HomeComfortRefreshState) => void): Promise<HomeComfortRefreshResult | null> {
@@ -188,6 +238,7 @@ export class MainHomeViewModel {
         });
       if (result === null || !this.acceptsAiResult(generation)) return null;
       if (result.clearConversation && this.conversation !== null) this.conversation.clear();
+      if (!this.acceptsAiResult(generation)) return null;
       this.comfortItems = result.concerns.map(copyConcern);
       let projection: HomeComfortRefreshResult = { concerns: this.comfortItems.map(copyConcern),
         clearConversation: result.clearConversation, source: result.source, eventCount: result.eventCount };
@@ -214,10 +265,10 @@ export class MainHomeViewModel {
     if (this.ai === null) throw new Error('Home AI is not configured');
     return this.ai;
   }
-  currentAiGeneration(): number { return this.aiGeneration; }
-  nextSuggestionBatchId(now: number): string { return now.toString() + '-' + (++this.suggestionBatch).toString(); }
-  nextComfortBatchId(now: number): string { return now.toString() + '-' + (++this.comfortBatch).toString(); }
-  acceptsAiResult(generation: number): boolean {
+  private currentAiGeneration(): number { return this.aiGeneration; }
+  private nextSuggestionBatchId(now: number): string { return now.toString() + '-' + (++this.suggestionBatch).toString(); }
+  private nextComfortBatchId(now: number): string { return now.toString() + '-' + (++this.comfortBatch).toString(); }
+  private acceptsAiResult(generation: number): boolean {
     return !this.disposed && !this.invalidating && generation === this.aiGeneration;
   }
   invalidateAi(): void {
@@ -251,12 +302,12 @@ export class MainHomeViewModel {
     try { this.stopDateRefresh(); } finally { this.invalidateAi(); }
   }
   settleCleanup(): Promise<boolean> { return this.ai === null ? Promise.resolve(true) : this.ai.settleCleanup(); }
-  ensureAiReady(): void { this.requireAi().ensureReady(); }
-  suggest(events: IndexedEvent[], domains: HomeDomainViewModel[], previous: HomeTaskSuggestion[],
+  private ensureAiReady(): void { this.requireAi().ensureReady(); }
+  private suggest(events: IndexedEvent[], domains: HomeDomainViewModel[], previous: HomeTaskSuggestion[],
     dateKey: string, nextBatchId: () => string): Promise<HomeTaskSuggestion[]> {
     return this.requireAi().suggest(events, domains, previous, dateKey, nextBatchId);
   }
-  async runSuggestionRefresh(domains: HomeDomainViewModel[], dateKey: string, nextBatchId: () => string,
+  private async runSuggestionRefresh(domains: HomeDomainViewModel[], dateKey: string, nextBatchId: () => string,
     onResult: (suggestions: HomeTaskSuggestion[]) => void,
     onState: (state: HomeComfortRefreshState) => void): Promise<HomeTaskSuggestion[] | null> {
     if (this.disposed || this.invalidating || this.suggestionRefreshState.loading) return null;
@@ -292,14 +343,14 @@ export class MainHomeViewModel {
       }
     }
   }
-  concerns(events: IndexedEvent[], dateKey: string, nextBatchId: () => string): Promise<HomeComfortConcern[]> {
+  private concerns(events: IndexedEvent[], dateKey: string, nextBatchId: () => string): Promise<HomeComfortConcern[]> {
     return this.requireAi().concerns(events, dateKey, nextBatchId);
   }
-  reply(concern: HomeComfortConcern, history: HomeComfortChatMessage[], events: IndexedEvent[],
+  private reply(concern: HomeComfortConcern, history: HomeComfortChatMessage[], events: IndexedEvent[],
     dateKey: string): Promise<HomeComfortChatResult> {
     return this.requireAi().reply(concern, history, events, dateKey);
   }
-  async replyToConcern(concern: HomeComfortConcern, history: HomeComfortChatMessage[], today: Date,
+  private async replyToConcern(concern: HomeComfortConcern, history: HomeComfortChatMessage[], today: Date,
     dateKey: string): Promise<HomeComfortChatResult> {
     let generation = this.currentAiGeneration();
     if (!this.acceptsAiResult(generation)) throw new Error('请求已取消');

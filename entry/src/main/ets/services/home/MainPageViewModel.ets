@@ -3,6 +3,13 @@ import { MainPageLifecycleViewModel } from './MainPageLifecycleViewModel';
 import { MainPageLifecycleSnapshot } from './MainPageLifecycleViewModel';
 import { MainTabIndex } from '../../domain/home/MainTabIndex';
 
+interface MainPageRunToken {
+  instance: number;
+  generation: number;
+  account: number;
+  requireVisible: boolean;
+}
+
 export interface MainPageTabActions {
   cancelAgent: () => void;
   refreshReadiness: () => void;
@@ -57,11 +64,25 @@ export class MainPageViewModel extends MainPageLifecycleViewModel {
   setTab(tab: number): MainPageSnapshot { this.tabValue = tab; return this.snapshot(); }
   get accountGeneration(): number { return this.accountGenerationValue; }
   isCurrentInstance(instance: number): boolean { return !this.disposed && this.instance === instance; }
+  private currentRunToken(): MainPageRunToken {
+    return { instance: this.instance, generation: this.generation, account: this.accountGenerationValue,
+      requireVisible: this.visible };
+  }
+  private runIsCurrent(token: MainPageRunToken): boolean {
+    return !this.disposed && (!token.requireVisible || this.visible) && this.instance === token.instance &&
+      this.generation === token.generation && this.accountGenerationValue === token.account;
+  }
+  private dispatch(actions: Array<() => void>, token: MainPageRunToken,
+    extraGuard: () => boolean = (): boolean => true): boolean {
+    for (let i = 0; i < actions.length; i++) {
+      if (!extraGuard() || !this.runIsCurrent(token)) return false;
+      actions[i]();
+    }
+    return extraGuard() && this.runIsCurrent(token);
+  }
   tabChanged(tab: number, visible: boolean, actions: MainPageTabActions): void {
     let revision = ++this.tabGeneration;
-    let instance = this.instance;
-    let generation = this.generation;
-    let account = this.accountGenerationValue;
+    let token = this.currentRunToken();
     let steps: Array<() => void> = [];
     if (tab !== MainTabIndex.Agents) steps.push(actions.cancelAgent);
     if (tab === MainTabIndex.Summary || tab === MainTabIndex.Mine) steps.push(actions.refreshReadiness);
@@ -69,11 +90,7 @@ export class MainPageViewModel extends MainPageLifecycleViewModel {
     if (tab === MainTabIndex.Home) steps.push(actions.refreshRecommendations);
     if (tab !== MainTabIndex.Mine) steps.push(actions.clearSettingsOrigin);
     if (visible) steps.push(actions.updateWindow);
-    for (let i = 0; i < steps.length; i++) {
-      if (this.disposed || revision !== this.tabGeneration || instance !== this.instance ||
-        generation !== this.generation || account !== this.accountGenerationValue) return;
-      steps[i]();
-    }
+    this.dispatch(steps, token, (): boolean => revision === this.tabGeneration);
   }
   foregroundGuard(): () => boolean {
     let instance = this.instance;
@@ -84,31 +101,19 @@ export class MainPageViewModel extends MainPageLifecycleViewModel {
   }
   initialize(actions: MainPageInitializationActions): boolean {
     this.appear();
-    let instance = this.instance;
+    let token = this.currentRunToken();
     let steps: Array<() => void> = [actions.seed, actions.attachments, actions.context, actions.settings,
       actions.debug, actions.data, actions.agents, actions.recommendations, actions.sessions, actions.profile,
       actions.share, actions.timer];
-    for (let i = 0; i < steps.length; i++) {
-      if (!this.isCurrentInstance(instance)) return false;
-      steps[i]();
-    }
-    return this.isCurrentInstance(instance);
+    return this.dispatch(steps, token);
   }
   foreground(actions: MainPageForegroundActions): boolean {
     if (!this.show()) return false;
-    let instance = this.instance;
-    let generation = this.generation;
-    let account = this.accountGenerationValue;
+    let token = this.currentRunToken();
     let steps: Array<() => void> = [actions.visible, actions.share, actions.refreshData, actions.refreshActivities,
       actions.resumeProgress, actions.openReminder, actions.updateTab, actions.refreshRecommendations,
       actions.startServices, actions.refreshDate, actions.startDateTimer, actions.offerConsent];
-    for (let i = 0; i < steps.length; i++) {
-      if (!this.visible || this.disposed || this.instance !== instance || this.generation !== generation ||
-        this.accountGenerationValue !== account) return false;
-      steps[i]();
-    }
-    return this.visible && !this.disposed && this.instance === instance && this.generation === generation &&
-      this.accountGenerationValue === account;
+    return this.visible && this.dispatch(steps, token);
   }
   async afterCleanup(action: () => void): Promise<boolean> {
     let current = this.foregroundGuard();

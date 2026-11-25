@@ -31,6 +31,15 @@ export interface SingleSourceCoordinationBindings {
   bindings: (epoch: number) => SingleSourceOperationBindings;
   end: (epoch: number) => void;
 }
+export interface SourceSyncEntryBindings {
+  source: QuickSyncSource;
+  readCalendar: boolean;
+  isCurrent: () => boolean;
+  lifecycle: (publish: boolean) => DataSyncLifecycleCallbacks;
+  started: () => void;
+  bindings: (epoch: number) => SingleSourceOperationBindings;
+  ended: (publish: boolean) => void;
+}
 export interface ManualSyncViewBindings {
   config: () => DataManagerModelConfig;
   onStage: (stage: string) => void;
@@ -38,6 +47,24 @@ export interface ManualSyncViewBindings {
   onProgress: (progress: DataManagerProgress) => void;
   onSourcesRead: (calendarError: string) => void;
   ensureLogin: () => boolean;
+}
+export interface ManualSyncExecutionBindings extends ManualSyncViewBindings {
+  filesDir: string;
+  readCalendar: boolean;
+  collectionOnly: boolean;
+  fullCheck: boolean;
+  completed: (outcome: ManualSyncOutcomeSnapshot, snapshot: DataSyncViewSnapshot) => void;
+  failed: (error: Error, snapshot: DataSyncViewSnapshot) => void;
+  end: () => void;
+}
+export interface ManualSyncCoordinationBindings {
+  isCurrent: () => boolean;
+  collectionOnly: boolean;
+  lifecycle: (publish: boolean) => DataSyncLifecycleCallbacks;
+  started: () => void;
+  recoveryFailed: (error: Error) => void;
+  bindings: (epoch: number, end: () => void) => ManualSyncExecutionBindings;
+  ended: (publish: boolean) => void;
 }
 export interface StartupSyncViewBindings {
   filesDir: string;
@@ -64,10 +91,22 @@ export interface StartupCoordinationBindings {
   run: (epoch: number, token: number) => Promise<void>;
   end: (epoch: number) => void;
 }
+export interface StartupSyncEntryBindings {
+  filesDir: string;
+  retry: boolean;
+  aiAllowed: boolean;
+  isCurrent: () => boolean;
+  calendarUnavailable: () => void;
+  lifecycle: (publish: boolean) => DataSyncLifecycleCallbacks;
+  started: () => void;
+  bindings: (epoch: number) => StartupSyncViewBindings;
+  callbacks: () => StartupExecutionCallbacks;
+  ended: (publish: boolean) => void;
+}
 
 export interface StartupExecutionCallbacks {
-  completed: (outcome: StartupOutcomeSnapshot) => void;
-  failed: (error: Error) => void;
+  completed: (outcome: StartupOutcomeSnapshot, snapshot: DataSyncViewSnapshot) => void;
+  failed: (error: Error, snapshot: DataSyncViewSnapshot) => void;
 }
 
 export interface StartupProgressProjection {
@@ -307,6 +346,29 @@ export class MainDataSyncViewModel {
       epoch !== this.invalidatedEpoch && this.lifecycle.isActive(epoch);
   }
 
+  async coordinateSourceSync(options: SourceSyncEntryBindings): Promise<boolean> {
+    let mail = options.source === 'mail';
+    return await this.coordinateSingleSource({ source: options.source, readCalendar: options.readCalendar,
+      isCurrent: options.isCurrent,
+      recover: (): Promise<boolean> => this.recoverResources((): boolean => options.isCurrent() && !this.running),
+      begin: (): number | null => {
+        let epoch = this.begin(options.source, mail ? '读取邮件' : options.readCalendar ? '读取日历' : '分析日历',
+          mail ? '正在连接邮箱，读取近三天邮件' : options.readCalendar ? '正在读取已授权的日历安排' : '正在检查日历记忆变化',
+          options.lifecycle(true));
+        return epoch;
+      },
+      bindings: (epoch: number): SingleSourceOperationBindings => {
+        options.started();
+        return options.bindings(epoch);
+      },
+      end: (epoch: number): void => {
+        let publish = options.isCurrent() && this.acceptsProgress(epoch);
+        let failure = publish && this.failed ? new Error('sync_failed') : undefined;
+        options.ended(this.end(epoch, options.lifecycle(publish), failure) && publish);
+      }
+    });
+  }
+
   async coordinateSingleSource(options: SingleSourceCoordinationBindings): Promise<boolean> {
     if (this.disposed || !options.isCurrent()) return false;
     if (!await options.recover() || this.disposed || !options.isCurrent()) return false;
@@ -344,6 +406,35 @@ export class MainDataSyncViewModel {
     }
   }
 
+  async coordinateManualSync(options: ManualSyncCoordinationBindings): Promise<boolean> {
+    if (this.disposed || this.running || !options.isCurrent()) return false;
+    try {
+      if (!await this.recoverResources((): boolean => options.isCurrent() && !this.running)) return false;
+    } catch (error) {
+      if (!this.disposed && options.isCurrent()) options.recoveryFailed(error as Error);
+      return false;
+    }
+    if (this.disposed || this.running || !options.isCurrent()) return false;
+    let startedEpoch = this.begin(options.collectionOnly ? 'collection' : 'manual', '同步个人记忆', '', options.lifecycle(true));
+    if (startedEpoch === null) return false;
+    const epoch: number = startedEpoch;
+    let ended = false;
+    let finish = (): void => {
+      if (ended) return;
+      ended = true;
+      let publish = options.isCurrent() && this.acceptsProgress(epoch);
+      let failure = publish && this.failed ? new Error('sync_failed') : undefined;
+      let completed = this.end(epoch, options.lifecycle(publish), failure) && publish;
+      options.ended(completed);
+    };
+    try {
+      options.started();
+      if (this.disposed || !options.isCurrent()) return false;
+      let result = await this.executeManualSync(epoch, options.bindings(epoch, finish));
+      return result && !this.disposed && options.isCurrent();
+    } finally { finish(); }
+  }
+
   async runManualSync(epoch: number, filesDir: string, readCalendar: boolean, collectionOnly: boolean,
     fullCheck: boolean, bindings: ManualSyncViewBindings): Promise<ManualSyncOutcomeSnapshot | null> {
     if (!this.acceptsProgress(epoch)) return null;
@@ -361,6 +452,29 @@ export class MainDataSyncViewModel {
     return this.projectManualOutcome(epoch, result);
   }
 
+  async executeManualSync(epoch: number, bindings: ManualSyncExecutionBindings): Promise<boolean> {
+    try {
+      let outcome: ManualSyncOutcomeSnapshot | null;
+      try {
+        outcome = await this.runManualSync(epoch, bindings.filesDir, bindings.readCalendar,
+          bindings.collectionOnly, bindings.fullCheck, bindings);
+      } catch (error) {
+        if (error instanceof SyncCancelledError || !this.acceptsProgress(epoch)) return false;
+        let failure = error as Error;
+        let snapshot = this.recordManualFailure(epoch, failure.message || '');
+        if (snapshot !== null) bindings.failed(failure, snapshot);
+        return false;
+      }
+      if (outcome === null) return false;
+      let snapshot = this.commitManualOutcome(epoch, outcome);
+      if (snapshot === null) return false;
+      bindings.completed(outcome, snapshot);
+      return this.acceptsProgress(epoch) && outcome.success;
+    } finally {
+      bindings.end();
+    }
+  }
+
   async prepareStartupSync(filesDir: string, retry: boolean, aiAllowed: boolean,
     isCurrent: () => boolean): Promise<StartupPreparationSnapshot | null> {
     let generation = ++this.startupPreparationGeneration;
@@ -375,6 +489,30 @@ export class MainDataSyncViewModel {
     return { token: generation, calendarUnavailable: preparation.calendarUnavailable, hasDue: preparation.hasDue };
   }
 
+  async startStartupSync(options: StartupSyncEntryBindings): Promise<void> {
+    if (this.disposed || this.running || (!options.retry && this.failed) || !options.isCurrent()) return;
+    let readinessEpoch = this.operationEpoch;
+    let canPrepare = (): boolean => !this.disposed && !this.running && this.operationEpoch === readinessEpoch &&
+      options.isCurrent();
+    await this.coordinateStartupSync({ filesDir: options.filesDir, retry: options.retry, aiAllowed: options.aiAllowed,
+      isCurrent: canPrepare, calendarUnavailable: options.calendarUnavailable,
+      recover: (): Promise<boolean> => this.recoverResources(canPrepare),
+      begin: (): number | null => this.begin(options.retry ? 'startup-retry' : 'startup',
+        options.retry ? '重试未完成的来源' : '每日自动更新', '仅处理已开启的邮件、日历和新增聊天', options.lifecycle(true)),
+      run: async (epoch: number, token: number): Promise<void> => {
+        options.started();
+        if (!this.disposed && options.isCurrent()) {
+          await this.executeStartupSync(epoch, token, options.retry, options.bindings(epoch), options.callbacks());
+        }
+      },
+      end: (epoch: number): void => {
+        let publish = options.isCurrent() && this.acceptsProgress(epoch);
+        let failure = publish && this.failed ? new Error('sync_failed') : undefined;
+        options.ended(this.end(epoch, options.lifecycle(publish), failure) && publish);
+      }
+    });
+  }
+
   async coordinateStartupSync(bindings: StartupCoordinationBindings): Promise<void> {
     if (!bindings.isCurrent()) return;
     let preparation = await this.prepareStartupSync(bindings.filesDir, bindings.retry, bindings.aiAllowed,
@@ -385,7 +523,9 @@ export class MainDataSyncViewModel {
     if (!await bindings.recover() || !bindings.isCurrent()) return;
     let epoch = bindings.begin();
     if (epoch === null) return;
-    try { await bindings.run(epoch, preparation.token); } finally { bindings.end(epoch); }
+    try {
+      if (!this.disposed) await bindings.run(epoch, preparation.token);
+    } finally { bindings.end(epoch); }
   }
 
   async runStartupSync(epoch: number, token: number, retry: boolean,
@@ -414,13 +554,19 @@ export class MainDataSyncViewModel {
 
   async executeStartupSync(epoch: number, token: number, retry: boolean, bindings: StartupSyncViewBindings,
     callbacks: StartupExecutionCallbacks): Promise<void> {
+    let outcome: StartupOutcomeSnapshot | null;
     try {
-      let outcome = await this.runStartupSync(epoch, token, retry, bindings);
-      if (outcome !== null && this.acceptsProgress(epoch)) callbacks.completed(outcome);
+      outcome = await this.runStartupSync(epoch, token, retry, bindings);
     } catch (error) {
       if (error instanceof SyncCancelledError || !this.acceptsProgress(epoch)) return;
-      callbacks.failed(error as Error);
+      let failure = error as Error;
+      let snapshot = this.recordStartupFailure(epoch, failure.message);
+      if (snapshot !== null) callbacks.failed(failure, snapshot);
+      return;
     }
+    if (outcome === null) return;
+    let snapshot = this.commitStartupOutcome(epoch, outcome);
+    if (snapshot !== null) callbacks.completed(outcome, snapshot);
   }
 
   projectProgress(epoch: number, progress: DataManagerProgress, start: number = 0,

@@ -222,17 +222,28 @@ export class ChatSessionController {
 
   static switchMode(filesDir: string, state: ChatSessionViewState, mode: string): ChatSessionViewState {
     let normalizedMode = normalizeChatMode(mode);
-    if (state.mode === normalizedMode && state.activeSessionId.length > 0) {
+    if (state.mode === normalizedMode && state.activeSessionId.length > 0 && state.activeSession !== null &&
+      state.activeSession.id === state.activeSessionId) {
       return state;
     }
     if (filesDir.length === 0) {
       return ChatSessionController.emptyState(normalizedMode);
     }
     let sessions = ChatSessionStorage.loadIndex(filesDir);
+    let hasUnavailableCandidate = false;
     for (let i = 0; i < sessions.length; i++) {
       if (normalizeChatMode(sessions[i].mode) === normalizedMode) {
-        return ChatSessionController.selectSession(filesDir, state, sessions[i].id);
+        let candidateId = sessions[i].id;
+        let session = candidateId.length > 0 ? ChatSessionStorage.loadSession(filesDir, candidateId) : null;
+        if (session !== null && session.id === candidateId && normalizeChatMode(session.mode) === normalizedMode) {
+          return ChatSessionController.stateFromSession(filesDir, session);
+        }
+        hasUnavailableCandidate = true;
       }
+    }
+    if (hasUnavailableCandidate) {
+      return { sessions: sessions, activeSessionId: state.activeSessionId,
+        activeMessages: state.activeMessages.slice(), mode: state.mode, activeSession: state.activeSession };
     }
     return ChatSessionController.createSession(filesDir, state, normalizedMode);
   }

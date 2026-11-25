@@ -116,6 +116,7 @@ export class ProfileShareViewModel {
     if (this.disposed || generation !== this.generation) return;
     let result = await this.run(sessionId, messageId, (): ProfileShareAnalysisInput => {
       let localProfile = actions.localProfile();
+      if (this.disposed || this.generation !== generation + 1) throw new Error('Profile share cancelled');
       if (this.readConfig === null) throw new Error('Profile share configuration is not available');
       return { localProfile: localProfile, remoteProfile: event.profileText, config: this.readConfig() };
     });
@@ -163,6 +164,7 @@ export class ProfileShareViewModel {
     let content = '';
     try {
       this.stream.begin(sessionId, messageId);
+      if (this.disposed || generation !== this.generation) return { status: 'cancelled', error: '' };
       this.publishActive(true);
       if (this.disposed || generation !== this.generation) return { status: 'cancelled', error: '' };
       let request = input();

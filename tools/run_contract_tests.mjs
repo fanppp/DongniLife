@@ -173,7 +173,7 @@ const startupPageEnd = indexConsentSource.indexOf('  private updateStartupSource
 assert.ok(startupPageStart >= 0 && startupPageEnd > startupPageStart);
 const startupPageCode = stripTypeScriptTypes(`const AiServiceAccess = { isAllowed: () => true }; class SyncCancelledError extends Error {}\n` +
   `class StartupPageTest { constructor(preparation, vm) { this.aiAccess = { isAllowed: () => true }; this.mainDataSyncViewModel = vm; vm.prepareStartupSync = preparation.prepare.bind(preparation); this.mainDataManagerService = { isReady: () => true }; this.pageLifecycleState = { visible: true }; this.dataSyncState = { running: false, failed: false }; this.filesDir = '/files'; this.pageLifecycle = { instance: 0, generation: 0, accountGeneration: 0, foregroundGuard: () => { const instance = this.pageLifecycle.instance, generation = this.pageLifecycle.generation, account = this.pageLifecycle.accountGeneration; return () => this.pageLifecycleState.visible && instance === this.pageLifecycle.instance && generation === this.pageLifecycle.generation && account === this.pageLifecycle.accountGeneration; } }; this.starts = 0; this.reloads = 0; }\n` +
-  `beginMemoryOperation() { this.starts++; return null; } reloadDataManagerViewModels() { this.reloads++; } async recoverSyncResources() { return true; }\n` +
+  `dataSyncLifecycleCallbacks() { return {}; } reloadDataManagerViewModels() { this.reloads++; }\n` +
   indexConsentSource.slice(startupPageStart, startupPageEnd) + `}\nexport { StartupPageTest };`, { mode: 'strip' });
 const { StartupPageTest } = await import(`data:text/javascript;base64,${Buffer.from(startupPageCode).toString('base64')}`);
 const recoveryStart = indexConsentSource.indexOf('  private async recoverSyncResources(');
@@ -712,7 +712,7 @@ let chatSessionVmSource = await fs.readFile(new URL('../entry/src/main/ets/servi
 chatSessionVmSource = chatSessionVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 let chatSnapshotSource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatSessionSnapshot.ets', import.meta.url), 'utf8');
 chatSnapshotSource = chatSnapshotSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-const chatSessionVmCode = stripTypeScriptTypes("const CHAT_MESSAGE_KIND_CHAT = 'chat', CHAT_MESSAGE_KIND_TASK_RESULT = 'task_result', CHAT_IMAGE_ATTACHMENT_ONLY_PROMPT = '请分析这张图片。'; const normalizeChatImageAttachments = paths => [...new Set(paths.map(p => p.trim()).filter(Boolean))].slice(0, 9); const createChatMessage = (id, role, kind, content, createdAt, trace, imagePath, imagePaths, voice) => ({ id, role, kind, content, createdAt, trace, imagePath, imagePaths, voice });\n" + chatSnapshotSource + '\n' + chatSessionVmSource, { mode: 'strip' });
+const chatSessionVmCode = stripTypeScriptTypes("const CHAT_MESSAGE_KIND_CHAT = 'chat', CHAT_MESSAGE_KIND_TASK_RESULT = 'task_result', CHAT_IMAGE_ATTACHMENT_ONLY_PROMPT = '请分析这张图片。'; const normalizeChatMode = mode => mode === 'local_inference' ? 'local_inference' : 'cloud_agent'; const normalizeChatImageAttachments = paths => [...new Set(paths.map(p => p.trim()).filter(Boolean))].slice(0, 9); const createChatMessage = (id, role, kind, content, createdAt, trace, imagePath, imagePaths, voice) => ({ id, role, kind, content, createdAt, trace, imagePath, imagePaths, voice });\n" + chatSnapshotSource + '\n' + chatSessionVmSource, { mode: 'strip' });
 const { MainChatSessionViewModel } = await import(`data:text/javascript;base64,${Buffer.from(chatSessionVmCode).toString('base64')}`);
 const scriptedModelUrl = new URL('../entry/src/main/ets/adapters/agent/ScriptedModelPort.ets', import.meta.url);
 let scriptedModelSource = await fs.readFile(scriptedModelUrl, 'utf8');
@@ -892,7 +892,7 @@ homeViewModelSource = `const HOME_TASK_SOURCE_EVENT_LIMIT = 72, HOME_COMFORT_CHA
   `const homeComfortInputIdentity = (events, day) => day + ':' + events.length;\n` +
   `const formatLocalDateKey = date => date.toISOString().slice(0, 10);\n` +
   `const offsetLocalDate = (date, days) => new Date(date.getTime() + days * 86400000);\n` +
-  `const AppLogger = { warnCause() {} };\n` + homeViewModelSource;
+  `const AppLogger = { warnCause() {} }; const AI_LOGIN_REQUIRED_MESSAGE = 'login required';\n` + homeViewModelSource;
 const homeViewModelCode = stripTypeScriptTypes(homeViewModelSource, { mode: 'strip' });
 const { MainHomeViewModel } = await import(`data:text/javascript;base64,${Buffer.from(homeViewModelCode).toString('base64')}`);
 const homeTimerUrl = new URL('../entry/src/main/ets/services/home/HomeDateRefreshTimer.ets', import.meta.url);
@@ -1376,6 +1376,69 @@ const tests = [
     await assert.rejects(useCase.calendar(false, bindings), /cancelled/i);
     assert.equal(calls, 0);
   }],
+  ['SYNC-MANUAL-ENTRY-01 owns recovery, operation lifecycle and stale completion', async () => {
+    const events = [];
+    let current = true;
+    const vm = new MainDataSyncViewModel();
+    vm.recoverResources = async () => { events.push('recover'); return true; };
+    vm.begin = (kind) => { events.push(['begin', kind]); return 7; };
+    vm.acceptsProgress = () => current;
+    vm.end = (epoch, callbacks, failure) => { events.push(['end', epoch, !!failure]); return true; };
+    vm.executeManualSync = async (epoch, bindings) => {
+      events.push(['run', epoch]);
+      current = false;
+      bindings.end();
+      return true;
+    };
+    const result = await vm.coordinateManualSync({ isCurrent: () => current, collectionOnly: true,
+      lifecycle: () => ({}), started: () => events.push('started'), recoveryFailed: () => events.push('error'),
+      bindings: (_epoch, end) => ({ end }), ended: publish => events.push(['ended', publish]) });
+    assert.equal(result, false);
+    assert.deepEqual(events, ['recover', ['begin', 'collection'], 'started', ['run', 7], ['end', 7, false], ['ended', false]]);
+  }],
+  ['SYNC-MANUAL-ENTRY-02 does not start after failed recovery or invalidation', async () => {
+    const events = [], vm = new MainDataSyncViewModel();
+    let current = true;
+    vm.recoverResources = async () => { current = false; return true; };
+    vm.begin = () => { events.push('begin'); return 1; };
+    const options = { isCurrent: () => current, collectionOnly: false, lifecycle: () => ({}), started() {},
+      recoveryFailed: error => events.push(error.message), bindings: () => ({}), ended() {} };
+    assert.equal(await vm.coordinateManualSync(options), false);
+    current = true;
+    vm.recoverResources = async () => { throw new Error('recovery failed'); };
+    assert.equal(await vm.coordinateManualSync(options), false);
+    assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['SYNC-SINGLE-ENTRY-01 owns recovery and lifecycle for calendar and mail', async () => {
+    const events = [], vm = new MainDataSyncViewModel();
+    vm.recoverResources = async () => { events.push('recover'); return true; };
+    vm.begin = (kind, title, message) => { events.push([kind, title, message]); return 7; };
+    vm.acceptsProgress = () => true;
+    vm.end = epoch => { events.push(['end', epoch]); return true; };
+    vm.runSingleSource = async (epoch, source) => { events.push(['run', epoch, source]); return true; };
+    const options = { source: 'mail', readCalendar: false, isCurrent: () => true,
+      lifecycle: () => ({}), started: () => events.push('started'), bindings: () => ({}),
+      ended: publish => events.push(['published', publish]) };
+    assert.equal(await vm.coordinateSourceSync(options), true);
+    assert.deepEqual(events, ['recover', ['mail', '读取邮件', '正在连接邮箱，读取近三天邮件'],
+      'started', ['run', 7, 'mail'], ['end', 7], ['published', true]]);
+  }],
+  ['SYNC-SINGLE-ENTRY-02 ends after binding errors and suppresses stale completion', async () => {
+    let current = true, ends = 0;
+    const vm = new MainDataSyncViewModel();
+    vm.recoverResources = async () => true;
+    vm.begin = () => 1;
+    vm.acceptsProgress = () => current;
+    vm.end = () => { ends++; return true; };
+    const options = { source: 'calendar', readCalendar: true, isCurrent: () => current,
+      lifecycle: () => ({}), started() {}, bindings: () => { throw new Error('binding'); }, ended() {} };
+    await assert.rejects(vm.coordinateSourceSync(options), /binding/);
+    assert.equal(ends, 1);
+    options.bindings = () => ({});
+    vm.runSingleSource = async () => { current = false; return true; };
+    assert.equal(await vm.coordinateSourceSync(options), false);
+    assert.equal(ends, 2);
+  }],
   ['SYNC-SINGLE-COORDINATE-03 suppresses success after cleanup changes page', async () => {
     let current = true, ended = 0;
     const vm = new MainDataSyncViewModel();
@@ -1448,6 +1511,32 @@ const tests = [
     release(false);
     assert.equal(await pending, false);
   }],
+  ['SYNC-STARTUP-ENTRY-01 owns preparation recovery and lifecycle', async () => {
+    const events = [], vm = new MainDataSyncViewModel();
+    vm.prepareStartupSync = async () => ({ token: 9, calendarUnavailable: true, hasDue: true });
+    vm.recoverResources = async () => { events.push('recover'); return true; };
+    vm.begin = (kind, title) => { events.push([kind, title]); return 3; };
+    vm.acceptsProgress = () => true;
+    vm.end = epoch => { events.push(['end', epoch]); return true; };
+    vm.executeStartupSync = async (epoch, token) => events.push(['run', epoch, token]);
+    await vm.startStartupSync({ filesDir: '/files', retry: true, aiAllowed: true, isCurrent: () => true,
+      calendarUnavailable: () => events.push('calendar'), lifecycle: () => ({}), started: () => events.push('started'),
+      bindings: () => ({}), callbacks: () => ({}), ended: publish => events.push(['published', publish]) });
+    assert.deepEqual(events, ['calendar', 'recover', ['startup-retry', '重试未完成的来源'], 'started',
+      ['run', 3, 9], ['end', 3], ['published', true]]);
+  }],
+  ['SYNC-STARTUP-ENTRY-02 suppresses startup after another operation begins during preparation', async () => {
+    const vm = new MainDataSyncViewModel();
+    let release, started = 0;
+    vm.prepareStartupSync = () => new Promise(resolve => { release = resolve; });
+    vm.begin = () => { started++; return 1; };
+    const work = vm.startStartupSync({ filesDir: '/files', retry: false, aiAllowed: true, isCurrent: () => true,
+      calendarUnavailable() {}, lifecycle: () => ({}), started() {}, bindings: () => ({}), callbacks: () => ({}), ended() {} });
+    vm.operationEpoch++;
+    release({ token: 1, calendarUnavailable: false, hasDue: true });
+    await work;
+    assert.equal(started, 0);
+  }],
   ['SYNC-STARTUP-ORCHESTRATION-01 stale preparation or recovery cannot start an operation', async () => {
     const vm = new MainDataSyncViewModel();
     let current = true, release, started = 0, reloaded = 0;
@@ -1479,24 +1568,63 @@ const tests = [
       end: epoch => events.push(['end', epoch]) }), /failed/);
     assert.deepEqual(events, ['begin', [3, 7], ['end', 3]]);
   }],
+  ['SYNC-STARTUP-ORCHESTRATION-03 disposal during begin ends without starting work', async () => {
+    const vm = new MainDataSyncViewModel(), events = [];
+    vm.prepareStartupSync = async () => ({ token: 7, calendarUnavailable: false, hasDue: true });
+    await vm.coordinateStartupSync({ filesDir: '/files', retry: false, aiAllowed: true,
+      isCurrent: () => true, calendarUnavailable() {}, recover: async () => true,
+      begin: () => { vm.dispose(); return 3; },
+      run: async () => { events.push('run'); }, end: epoch => events.push(['end', epoch]) });
+    assert.deepEqual(events, [['end', 3]]);
+  }],
   ['SYNC-STARTUP-EXECUTION-01 publishes only current outcomes and actionable errors', async () => {
     const vm = new MainDataSyncViewModel(), events = [];
     let active = true;
     vm.acceptsProgress = () => active;
-    const bindings = { completed: value => events.push(value), failed: error => events.push(error.message) };
+    const bindings = { completed: (value, snapshot) => events.push([value, snapshot]),
+      failed: (error, snapshot) => events.push([error.message, snapshot]) };
     vm.runStartupSync = async () => ({ failed: false, stage: 'done', message: '', percent: 100 });
     await vm.executeStartupSync(1, 2, false, {}, bindings);
     assert.equal(events.length, 1);
+    assert.equal(events[0][1].progress.stage, 'done');
     vm.runStartupSync = async () => { active = false; return { failed: false }; };
     await vm.executeStartupSync(1, 2, false, {}, bindings);
     assert.equal(events.length, 1);
     active = true;
     vm.runStartupSync = async () => { throw new Error('offline'); };
     await vm.executeStartupSync(1, 2, false, {}, bindings);
-    assert.equal(events[1], 'offline');
+    assert.equal(events[1][0], 'offline');
+    assert.equal(events[1][1].failed, true);
     vm.runStartupSync = async () => { throw new SyncCancelledError('cancelled'); };
     await vm.executeStartupSync(1, 2, false, {}, bindings);
     assert.equal(events.length, 2);
+  }],
+  ['SYNC-OBSERVER-01 successful startup observer error does not overwrite outcome', async () => {
+    const vm = new MainDataSyncViewModel();
+    vm.acceptsProgress = () => true;
+    vm.runStartupSync = async () => ({ failed: false, stage: 'done', message: '', percent: 100 });
+    let failures = 0;
+    await assert.rejects(vm.executeStartupSync(1, 1, false, {}, {
+      completed: () => { throw new Error('observer'); }, failed: () => { failures++; }
+    }), /observer/);
+    assert.equal(failures, 0);
+    assert.equal(vm.viewSnapshot().failed, false);
+    assert.equal(vm.viewSnapshot().progress.stage, 'done');
+  }],
+  ['SYNC-OBSERVER-02 successful manual observer error ends without recording failure', async () => {
+    let ends = 0, failures = 0;
+    const vm = new MainDataSyncViewModel(null, { isActive: () => true }, null, null, null,
+      { project: () => ({ success: true, failed: false, stage: 'done', message: '', percent: 100 }) },
+      null, null, null, { run: async () => ({}) });
+    vm.operationEpoch = 1;
+    await assert.rejects(vm.executeManualSync(1, { filesDir: '/files', readCalendar: true, collectionOnly: false,
+      fullCheck: false, config: () => ({}), onStage() {}, onMessage() {}, onProgress() {}, onSourcesRead() {},
+      ensureLogin: () => true, completed: () => { throw new Error('observer'); },
+      failed: () => { failures++; }, end: () => { ends++; } }), /observer/);
+    assert.equal(ends, 1);
+    assert.equal(failures, 0);
+    assert.equal(vm.viewSnapshot().failed, false);
+    assert.equal(vm.viewSnapshot().progress.stage, 'done');
   }],
   ['SYNC-STARTUP-PAGE-02 replaced page cannot start prepared synchronization', async () => {
     let release;
@@ -1512,6 +1640,8 @@ const tests = [
     let release;
     const preparation = { prepare() { return new Promise(resolve => { release = resolve; }); } };
     const page = new StartupPageTest(preparation, new MainDataSyncViewModel());
+    page.mainDataSyncViewModel.recoverResources = async () => true;
+    page.mainDataSyncViewModel.begin = () => { page.starts++; return null; };
     const result = { calendarUnavailable: true, hasDue: true, scheduler: { isEnabled: () => true } };
     const hidden = page.syncDailyStartupSources();
     page.pageLifecycleState.visible = false; page.pageLifecycle.generation++; page.pageLifecycleState.visible = true;
@@ -1932,7 +2062,8 @@ const tests = [
       attachmentContext = () => ({}), voiceHost = () => ({}), resources = () => ({}), dependencies = {}, data = {}, agent = {};
     let routing = 'initial', memory = []; agent.routingPromptBlock = () => routing;
     agent.memoryEntries = kind => { assert.equal(kind, 'health'); return memory; };
-    const model = { createDataBundle: (value, host) => { assert.equal(value, conversation); assert.equal(host, context); return data; },
+    const model = { createDataBundle: (value, host, access) => { assert.equal(value, conversation); assert.equal(host, context);
+      assert.equal(access, created.AiAccess); return data; },
       createAgentViewModel: value => { assert.equal(value, dependencies); return agent; } };
     const created = {};
     const factories = ['SettingsNavigationViewModel', 'SyncProgressTimer', 'ImageEncoder', 'ShareImageNavigation',
@@ -1949,7 +2080,7 @@ const tests = [
     data.createChatSystemPrompt = (host, readRouting) => created.prompt = { host, readRouting };
     data.createRecommendationViewModel = (...args) => created.recommendation = { args };
     data.createAvatarForeground = () => created.avatarForeground = {};
-    model.createPlannerTestViewModel = () => created.planner = {};
+    model.createPlannerTestViewModel = preflight => { created.plannerPreflight = preflight; return created.planner = {}; };
     globalThis.__pageBundleRoot = root;
     const { MainPageBundle } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
     const bundle = new MainPageBundle(context, bootstrapContext, uiContext, attachmentContext, voiceHost, resources);
@@ -1958,6 +2089,8 @@ const tests = [
     assert.equal(bundle.data, data);
     assert.equal(bundle.dependencies, dependencies);
     assert.equal(bundle.agent, agent);
+    assert.equal(typeof created.plannerPreflight.authorize, 'function');
+    assert.equal(typeof created.plannerPreflight.configured, 'function');
     let voiceHostContract, currentSession = { activeSessionId: 'first' }, published;
     root.createVoiceHost = (host, hostContext) => { voiceHostContract = host; assert.equal(hostContext, context); return host; };
     bundle.mainSettings.voiceTts = () => ({ voice: 'current' });
@@ -1976,17 +2109,59 @@ const tests = [
     let resourceActions, creations = 0;
     root.createPageResourceCoordinator = actions => { resourceActions = actions; creations++; return {}; };
     const clean = async () => true;
-    const chat = { runState: { settlePrevious: clean }, persistence: {} };
-    const rec = { settleCleanup: clean }, profile = { settleCleanup: clean };
+    const cleanupEvents = [];
+    const chat = { runState: { settlePrevious: clean }, persistence: {}, chat: {
+      cancel: () => { cleanupEvents.push('chat-cancel'); return true; }, dispose: () => cleanupEvents.push('chat-dispose') } };
+    const rec = { settleCleanup: clean }, profile = { settleCleanup: clean, cancel: () => cleanupEvents.push('profile-cancel') };
+    bundle.plannerTest.isRunning = () => true;
+    bundle.plannerTest.cancel = callback => { callback(false); throw new Error('planner cancel'); };
+    bundle.chatDisplay.setPlannerBusy = value => value;
+    bundle.chatDisplay.dispose = () => cleanupEvents.push('display-dispose');
     bundle.avatar.settleCleanup = clean; bundle.avatarForeground.settleCleanup = clean;
     bundle.plannerTest.settleCleanup = clean; bundle.profileKnockShare.settleCleanup = clean;
-    const coordinator = bundle.pageResources(chat, rec, profile, {});
+    const ui = { chatBusy: value => cleanupEvents.push(['busy', value]),
+      chatCancelled: () => cleanupEvents.push('chat-log'), report() {} };
+    const coordinator = bundle.pageResources(chat, rec, profile, ui);
     assert.equal(bundle.pageResources(chat, rec, profile, {}), coordinator);
     assert.equal(creations, 1);
+    assert.throws(() => resourceActions.chatCancel(), /planner cancel/);
+    assert.deepEqual(cleanupEvents, [['busy', false], 'chat-cancel', 'chat-log']);
+    cleanupEvents.length = 0;
+    assert.throws(() => resourceActions.chatDispose(), /planner cancel/);
+    assert.deepEqual(cleanupEvents, [['busy', false], 'chat-dispose', 'display-dispose', ['busy', false]]);
+    cleanupEvents.length = 0;
+    bundle.plannerTest.isRunning = () => false;
+    bundle.chatDisplay.dispose = () => { cleanupEvents.push('display-dispose'); throw new Error('display dispose'); };
+    assert.throws(() => resourceActions.chatDispose(), /display dispose/);
+    assert.deepEqual(cleanupEvents, ['chat-dispose', 'display-dispose', ['busy', false]]);
     assert.equal(await resourceActions.settleChat(), true);
     assert.equal(await resourceActions.settleAvatar(), true);
     assert.equal(await resourceActions.settleShare(), true);
+    let releasePlanner, plannerSettled = false;
+    chat.runState.settlePrevious = () => { throw new Error('chat cleanup failed'); };
+    bundle.plannerTest.settleCleanup = () => new Promise(resolve => { releasePlanner = resolve; });
+    const pendingCleanup = resourceActions.settleChat().then(value => { plannerSettled = true; return value; });
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(plannerSettled, false);
+    releasePlanner(true);
+    assert.equal(await pendingCleanup, false);
+    for (const [first, second, settle] of [
+      [bundle.avatar, bundle.avatarForeground, resourceActions.settleAvatar],
+      [profile, bundle.profileKnockShare, resourceActions.settleShare]
+    ]) {
+      let release, settled = false;
+      first.settleCleanup = async () => { throw new Error('cleanup failed'); };
+      second.settleCleanup = () => new Promise(resolve => { release = resolve; });
+      const pending = settle().then(value => { settled = true; return value; });
+      await Promise.resolve(); await Promise.resolve();
+      assert.equal(settled, false);
+      release(true);
+      assert.equal(await pending, false);
+      first.settleCleanup = clean; second.settleCleanup = clean;
+      assert.equal(await settle(), true);
+    }
     chat.runState.settlePrevious = async () => false;
+    bundle.plannerTest.settleCleanup = clean;
     assert.equal(await resourceActions.settleChat(), false);
     assert.equal(bundle.chatSystemPrompt, created.prompt);
     assert.equal(created.prompt.host, bootstrapContext);
@@ -2029,7 +2204,7 @@ const tests = [
     assert.ok(start >= 0 && end > start, 'chat bundle must be assembled centrally');
     const code = stripTypeScriptTypes('const MainCompositionRoot = globalThis.__chatBundleRoot;\n' +
       compositionSource.slice(start, end), { mode: 'strip' });
-    const dependencies = {}, encoder = {}, runState = {}, execution = {}, persistence = {}, chat = {};
+    const dependencies = {}, encoder = {}, runState = {}, execution = {}, persistence = {}, chat = {}, preflight = {};
     const sessions = [], received = [];
     const prompt = {}, bindings = { filesDir: () => '/files', initialMode: 'cloud', settings: () => ({}),
       onFlush() {}, onDisplay() {} };
@@ -2042,10 +2217,10 @@ const tests = [
       assert.equal(deps, dependencies); assert.equal(filesDir, bindings.filesDir); return execution;
     }, createChatRunState: () => runState, createMainChatViewModel: (...args) => { received.push(...args); return chat; } };
     const { MainChatBundle } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
-    const bundle = new MainChatBundle(model, dependencies, encoder, prompt, bindings);
+    const bundle = new MainChatBundle(model, dependencies, encoder, prompt, bindings, preflight);
     assert.equal(bundle.runState, runState); assert.equal(bundle.persistence, persistence); assert.equal(bundle.chat, chat);
     assert.equal(received[0], runState); assert.equal(received[1], persistence); assert.equal(received[3], execution);
-    assert.equal(received[5], prompt); assert.equal(received[6], encoder);
+    assert.equal(received[5], prompt); assert.equal(received[6], encoder); assert.equal(received[7], preflight);
     assert.doesNotMatch(indexConsentSource, /prompt:\s*this\.chatSystemPrompt/);
     assert.equal(bundle.sessions, sessions[0]);
     assert.deepEqual(bundle.initializeSessions('/files', 'local'), { dir: '/files', mode: 'local' });
@@ -2151,6 +2326,28 @@ const tests = [
     actions.openChat = () => { calls.push('open'); vm.dispose(); };
     await vm.receive(event, actions);
     assert.deepEqual(calls, ['open']);
+  }],
+  ['SHARE-VM-14 cancellation during stream begin never publishes active', async () => {
+    let vm, analyses = 0;
+    const active = [];
+    const analysis = { cancel() {}, analyze: async () => { analyses++; return 'report'; } };
+    const stream = { begin() { vm.cancel(); }, cancel() {}, dispose() {} };
+    vm = new ProfileShareViewModel(analysis, stream, value => active.push(value));
+    const result = await vm.run('session', 'message', () => ({ localProfile: '', remoteProfile: '', config: {} }));
+    assert.equal(result.status, 'cancelled');
+    assert.equal(analyses, 0);
+    assert.deepEqual(active, [false]);
+  }],
+  ['SHARE-VM-13 cancellation while reading local profile skips configuration and analysis', async () => {
+    let vm, configs = 0, analyses = 0;
+    vm = new ProfileShareViewModel({ cancel() {}, analyze: async () => { analyses++; return ''; } },
+      { begin() {}, cancel() {}, dispose() {} }, () => {}, null, () => { configs++; return {}; },
+      { nextId: () => 'id' }, { nowMs: () => 0 });
+    await vm.receive({ source: 'Inbox', sourceUri: '', profileText: 'remote' }, {
+      openChat() {}, createSession: () => 's', append() {}, plannerReady: () => true, update() {},
+      localProfile: () => { vm.cancel(); return 'local'; }, log() {} });
+    assert.equal(configs, 0);
+    assert.equal(analyses, 0);
   }],
   ['SHARE-VM-09 receive reads analysis configuration inside the model', async () => {
     let request;
@@ -2842,6 +3039,75 @@ const tests = [
     assert.equal(await pending, false);
     assert.deepEqual(reports, [['settle', 'sync', 'resource_cleanup_incomplete']]);
   }],
+  ['PAGE-RESOURCES-08 settleKnown follows cleanup queued while waiting', async () => {
+    let calls = 0, releaseFirst, releaseSecond, done = false;
+    const actions = new Proxy({ report() {}, settleChat() {
+      calls++;
+      return new Promise(resolve => { if (calls === 1) releaseFirst = resolve; else releaseSecond = resolve; });
+    }, async settleSync() { return true; }, async settleAvatar() { return true; }, async settleVoice() { return true; },
+    async settleShare() { return true; }, async settleHome() { return true; }, async settleRecommendation() { return true; },
+    async settleAgent() { return true; } }, { get(target, key) { return key in target ? target[key] : () => {}; } });
+    const resources = new PageResourceCoordinator(actions);
+    const observed = resources.settleKnown().then(value => { done = true; return value; });
+    await Promise.resolve(); await Promise.resolve();
+    resources.hide();
+    releaseFirst(false);
+    for (let i = 0; i < 12 && !releaseSecond; i++) await Promise.resolve();
+    assert.equal(typeof releaseSecond, 'function');
+    assert.equal(done, false);
+    releaseSecond(true);
+    assert.equal(await observed, true);
+  }],
+  ['PAGE-RESOURCES-07 pending observer follows cleanup queued while waiting', async () => {
+    let calls = 0, releaseFirst, releaseSecond, done = false;
+    const actions = new Proxy({ report() {}, settleChat() {
+      calls++;
+      return new Promise(resolve => { if (calls === 1) releaseFirst = resolve; else releaseSecond = resolve; });
+    }, async settleSync() { return true; }, async settleAvatar() { return true; }, async settleVoice() { return true; },
+    async settleShare() { return true; }, async settleHome() { return true; }, async settleRecommendation() { return true; },
+    async settleAgent() { return true; } }, { get(target, key) { return key in target ? target[key] : () => {}; } });
+    const resources = new PageResourceCoordinator(actions);
+    resources.hide();
+    const observed = resources.waitForPendingCleanup().then(value => { done = true; return value; });
+    resources.dispose();
+    await Promise.resolve(); await Promise.resolve();
+    releaseFirst(true);
+    for (let i = 0; i < 12 && !releaseSecond; i++) await Promise.resolve();
+    assert.equal(typeof releaseSecond, 'function');
+    assert.equal(done, false);
+    releaseSecond(true);
+    assert.equal(await observed, true);
+  }],
+  ['PAGE-RESOURCES-06 cleanup actions expose pending work to reentrant observers', async () => {
+    let resources, observed, release, done = false;
+    const actions = new Proxy({ report() {}, shareHide() {
+      observed = resources.waitForPendingCleanup().then(value => { done = true; return value; });
+    }, settleChat: () => new Promise(resolve => { release = resolve; }),
+    async settleSync() { return true; }, async settleAvatar() { return true; }, async settleVoice() { return true; },
+    async settleShare() { return true; }, async settleHome() { return true; }, async settleRecommendation() { return true; },
+    async settleAgent() { return true; } }, { get(target, key) { return key in target ? target[key] : () => {}; } });
+    resources = new PageResourceCoordinator(actions);
+    resources.hide();
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(done, false);
+    release(true);
+    assert.equal(await observed, true);
+  }],
+  ['PAGE-RESOURCES-05 synchronous settle reentry shares the pending batch', async () => {
+    let resources, calls = 0, nested;
+    const actions = new Proxy({ report() {}, settleChat() {
+      calls++;
+      if (calls === 1) nested = resources.settleKnown();
+      return Promise.resolve(true);
+    }, async settleSync() { return true; }, async settleAvatar() { return true; }, async settleVoice() { return true; },
+    async settleShare() { return true; }, async settleHome() { return true; }, async settleRecommendation() { return true; },
+    async settleAgent() { return true; } }, { get(target, key) { return key in target ? target[key] : () => {}; } });
+    resources = new PageResourceCoordinator(actions);
+    const outer = resources.settleKnown();
+    assert.equal(await outer, true);
+    assert.equal(await nested, true);
+    assert.equal(calls, 1);
+  }],
   ['PAGE-RESOURCES-03 lifecycle cleanup is tracked and subsequent cleanup is serialized', async () => {
     let release, active = 0, maxActive = 0, calls = 0;
     const actions = new Proxy({ report() {}, settleChat() {
@@ -3111,6 +3377,9 @@ const tests = [
     assert.match(indexConsentSource, /@State\s+@Watch\('onChatAppearanceChanged'\)\s+chatSessionState:\s*ChatSessionViewState/);
     assert.doesNotMatch(indexConsentSource, /@State[^\n]*(?:chatSessions|activeChatSessionId|activeChatMessages|chatMode):/);
   }],
+  ['MAIN-CHAT-BOUNDARY-04 index does not own chat persistence', () => {
+    assert.doesNotMatch(indexConsentSource, /ChatStreamPersistencePort|mainChatStreamService/);
+  }],
   ['MAIN-CHAT-BOUNDARY-03 chat mode is a read-only page input', async () => {
     const source = await fs.readFile(new URL('../entry/src/main/ets/pages/chat/ChatPage.ets', import.meta.url), 'utf8');
     assert.match(source, /@Prop\s+chatMode:\s*string/);
@@ -3244,6 +3513,42 @@ const tests = [
     allowed = false;
     release(true);
     await pending;
+  }],
+  ['MAIN-CHAT-VM-08 preflight blocks busy, denied and disposed sends', async () => {
+    let starts = 0, allowed = true, ready = true, busy = false;
+    const logs = [], state = { generation: 1, isDisposed: false, run: async () => { starts++; } };
+    const callbacks = { publishSession() {}, onAccepted() {}, onBusy() {}, onError() {}, log: value => logs.push(value) };
+    const gate = { isBusy: () => busy, authorize: () => allowed, configured: () => ready };
+    const vm = new TestMainChatViewModel(state, {}, () => ({}), () => ({}), () => ({}), gate);
+    busy = true; await vm.sendWithPreflight(() => 'ask', [], () => false, callbacks);
+    busy = false; allowed = false; await vm.sendWithPreflight(() => 'ask', [], () => false, callbacks);
+    allowed = true; ready = false; await vm.sendWithPreflight(() => 'ask', [], () => false, callbacks);
+    ready = true; gate.authorize = () => { state.isDisposed = true; return true; };
+    await vm.sendWithPreflight(() => 'ask', [], () => false, callbacks);
+    assert.equal(starts, 0);
+    assert.equal(logs.length, 1);
+  }],
+  ['MAIN-CHAT-VM-11 cancellation forwards the result of the run owner', () => {
+    let calls = 0;
+    const vm = new TestMainChatViewModel({ requestCancel: () => ++calls === 1 }, {}, () => ({}), () => ({}), () => ({}));
+    assert.equal(vm.cancel(), true);
+    assert.equal(vm.cancel(), false);
+    assert.equal(calls, 2);
+  }],
+  ['MAIN-CHAT-VM-10 planner starting during preflight prevents chat execution', async () => {
+    let busy = false, starts = 0;
+    const state = { generation: 1, isDisposed: false, run: async () => { starts++; } };
+    const preflight = { isBusy: () => busy, authorize: () => true, configured: () => { busy = true; return true; } };
+    const vm = new TestMainChatViewModel(state, {}, () => ({}), () => ({}), () => ({}), preflight);
+    await vm.sendWithPreflight(() => 'ask', [], () => false,
+      { publishSession() {}, onAccepted() {}, onBusy() {}, onError() {}, log() {} });
+    assert.equal(starts, 0);
+  }],
+  ['MAIN-CHAT-VM-09 missing preflight cannot start a request', async () => {
+    let starts = 0;
+    const vm = new TestMainChatViewModel({ run: async () => { starts++; } }, {}, () => ({}), () => ({}), () => ({}));
+    await assert.rejects(vm.sendWithPreflight(() => 'ask', [], () => false, {}), /preflight/);
+    assert.equal(starts, 0);
   }],
   ['MAIN-CHAT-VM-07 old run cannot clear busy or report error for a newer run', async () => {
     const events = [], state = { generation: 1, isDisposed: false,
@@ -3406,6 +3711,16 @@ const tests = [
     assert.equal(await prepare, null);
     assert.equal(await cleanup, true);
   }],
+  ['HOME-REPLY-VM-02 authorization refusal and invalidation do not start reply', async () => {
+    let starts = 0;
+    const access = { ensure: () => false };
+    const vm = new MainHomeViewModel({}, null, null, null, { nowMs: () => 0 }, null, access);
+    vm.replyToConcern = async () => { starts++; return { reply: 'ok', contextMessageCount: 0 }; };
+    await assert.rejects(vm.replyToCurrentConcern({}, []), /login required/);
+    access.ensure = () => { vm.invalidateAi(); return true; };
+    await assert.rejects(vm.replyToCurrentConcern({}, []), /取消/);
+    assert.equal(starts, 0);
+  }],
   ['HOME-REPLY-VM-01 drops a reply invalidated during generation', async () => {
     let finish;
     const ai = { ensureReady() {}, cancelAll() {}, reply: () => new Promise(resolve => { finish = resolve; }) };
@@ -3453,6 +3768,62 @@ const tests = [
     finish({ result: { updated: [], failed: [] }, enabled: true });
     assert.equal(await work, null);
     assert.deepEqual(events, ['current']);
+  }],
+  ['SYNC-MANUAL-COORDINATOR-01 commits and ends once, suppressing stale results', async () => {
+    let active = true, finish;
+    const events = [];
+    const lifecycle = { isActive: () => active };
+    const manual = { run: () => new Promise(resolve => { finish = resolve; }) };
+    const outcome = { success: true, failed: false, stage: 'done', message: 'ok', percent: 100 };
+    const vm = new MainDataSyncViewModel(null, lifecycle, null, null, null, { project: () => outcome },
+      null, null, null, manual);
+    vm.operationEpoch = 1;
+    const bindings = { filesDir: '/files', readCalendar: true, collectionOnly: false, fullCheck: false,
+      config: () => ({}), onStage() {}, onMessage() {}, onProgress() {}, onSourcesRead() {}, ensureLogin: () => true,
+      completed: () => events.push('completed'), failed: () => events.push('failed'), end: () => events.push('end') };
+    const work = vm.executeManualSync(1, bindings);
+    finish({});
+    assert.equal(await work, true);
+    assert.deepEqual(events, ['completed', 'end']);
+    events.length = 0;
+    const stale = vm.executeManualSync(1, bindings);
+    active = false;
+    finish({});
+    assert.equal(await stale, false);
+    assert.deepEqual(events, ['end']);
+  }],
+  ['SYNC-MANUAL-COORDINATOR-03 cancellation and reentrant invalidation still end once', async () => {
+    let active = true;
+    const events = [];
+    const lifecycle = { isActive: () => active };
+    const outcome = { success: true, failed: false, stage: 'done', message: 'ok', percent: 100 };
+    const manual = { run: async () => ({}) };
+    const vm = new MainDataSyncViewModel(null, lifecycle, null, null, null, { project: () => outcome },
+      null, null, null, manual);
+    vm.operationEpoch = 1;
+    const bindings = { filesDir: '/files', readCalendar: true, collectionOnly: false, fullCheck: false,
+      config: () => ({}), onStage() {}, onMessage() {}, onProgress() {}, onSourcesRead() {}, ensureLogin: () => true,
+      completed: () => { events.push('completed'); active = false; }, failed: () => events.push('failed'),
+      end: () => events.push('end') };
+    assert.equal(await vm.executeManualSync(1, bindings), false);
+    assert.deepEqual(events, ['completed', 'end']);
+    events.length = 0;
+    active = true;
+    manual.run = async () => { throw new SyncCancelledError(); };
+    assert.equal(await vm.executeManualSync(1, bindings), false);
+    assert.deepEqual(events, ['end']);
+  }],
+  ['SYNC-MANUAL-COORDINATOR-02 failure projects state and always ends', async () => {
+    const events = [];
+    const vm = new MainDataSyncViewModel(null, { isActive: () => true }, null, null, null, null,
+      null, null, null, { run: async () => { throw new Error('failed'); } });
+    vm.operationEpoch = 1;
+    const result = await vm.executeManualSync(1, { filesDir: '/files', readCalendar: true, collectionOnly: false,
+      fullCheck: false, config: () => ({}), onStage() {}, onMessage() {}, onProgress() {}, onSourcesRead() {},
+      ensureLogin: () => true, completed() {}, failed: (error, snapshot) => events.push([error.message, snapshot.failed]),
+      end: () => events.push('end') });
+    assert.equal(result, false);
+    assert.deepEqual(events, [['failed', true], 'end']);
   }],
   ['SYNC-MANUAL-VM-01 gates callbacks and outcome after invalidation', async () => {
     let finish, callbacks, active = true;
@@ -3513,6 +3884,48 @@ const tests = [
     assert.deepEqual(calls, [['owner', 'host'], 'toggle', ['release', 'owner']]);
     available = false;
     assert.throws(() => vm.toggleInput(), /owned by another page/);
+  }],
+  ['PLANNER-VM-05 cancel failure clears busy projection without clearing a newer run', async () => {
+    let vm, release, reenter = false;
+    const busy = [];
+    const runner = { run: () => new Promise(resolve => { release = resolve; }),
+      cancelAll: () => { if (reenter) vm.run(value => busy.push(['new', value]), () => {}); throw new Error('cancel failed'); } };
+    vm = new TestPlannerTestViewModel(runner, async () => 'ok');
+    let work = vm.run(value => busy.push(['old', value]), () => {});
+    assert.throws(() => vm.cancel(value => busy.push(['cancel', value])), /cancel failed/);
+    assert.deepEqual(busy, [['old', true], ['cancel', false]]);
+    release('late'); await work;
+    busy.length = 0;
+    work = vm.run(value => busy.push(['old', value]), () => {});
+    const finishOld = release;
+    reenter = true;
+    assert.throws(() => vm.cancel(value => busy.push(['cancel', value])), /cancel failed/);
+    assert.deepEqual(busy, [['old', true], ['new', true]]);
+    const finishNew = release;
+    finishOld('late'); finishNew('ok'); await work;
+  }],
+  ['PLANNER-VM-04 configured preflight runs and publishes ordered UI events', async () => {
+    const events = [];
+    const vm = new TestPlannerTestViewModel({ run: async action => action('op', () => true), cancelAll() {} },
+      async () => 'ok', { authorize: () => true, configured: () => true, isBusy: () => false, endpoint: () => 'endpoint' });
+    await vm.execute({ busy: value => events.push(['busy', value]), log: (value, replace) => events.push(['log', value, replace]) });
+    assert.deepEqual(events, [['log', '测试 Planner：endpoint', true], ['busy', true],
+      ['log', 'Planner 测试返回：\nok', false], ['busy', false]]);
+  }],
+  ['PLANNER-VM-03 preflight rejects denied, unconfigured and reentrant cancellation', async () => {
+    let vm, runs = 0, allowed = false, configured = true;
+    const logs = [];
+    const preflight = { authorize: () => allowed, configured: () => configured, isBusy: () => false,
+      endpoint: () => 'endpoint' };
+    vm = new TestPlannerTestViewModel({ run: async () => { runs++; return 'ok'; }, cancelAll() {} },
+      async () => 'ok', preflight);
+    const callbacks = { busy() {}, log: (value, replace) => logs.push([value, replace]) };
+    await vm.execute(callbacks);
+    allowed = true; configured = false; await vm.execute(callbacks);
+    configured = true; preflight.authorize = () => { vm.cancel(); return true; };
+    await vm.execute(callbacks);
+    assert.equal(runs, 0);
+    assert.equal(logs.length, 1);
   }],
   ['PLANNER-VM-02 result observer failure does not emit a second result', async () => {
     const events = [];
@@ -3662,6 +4075,42 @@ const tests = [
     vm.invalidate(); finish.reject(new Error('late'));
     assert.equal((await work).status, 'stale');
     assert.equal(calls, 3);
+  }],
+  ['AVATAR-VM-10 cancellation between generation completion and publication suppresses result', async () => {
+    let published = 0;
+    const vm = new TestMainAvatarViewModel(() => null, () => true, { prepare: async () => 'encoded' });
+    vm.generateWork = () => {
+      const result = Promise.resolve({ avatarVersionId: 'v' });
+      queueMicrotask(() => vm.cancel());
+      return result;
+    };
+    const result = await vm.runGeneration('image_to_image', 'source', () => false, async () => true,
+      () => ({ apiKey: 'key' }), () => {}, () => { published++; });
+    assert.equal(result.status, 'stale');
+    assert.equal(published, 0);
+    assert.equal(await vm.settleCleanup(), true);
+  }],
+  ['AVATAR-VM-09 cancel during image preparation prevents generation', async () => {
+    let finish, calls = 0;
+    const vm = new TestMainAvatarViewModel(() => ({ generateFromPort: async () => { calls++; return {}; },
+      settlePrevious: async () => true }), () => true,
+      { prepare: () => new Promise(resolve => { finish = resolve; }) });
+    const work = vm.runGeneration('image_to_image', 'source', () => false, async () => true,
+      () => ({ apiKey: 'key' }), () => {}, () => {});
+    await Promise.resolve(); await Promise.resolve();
+    vm.cancel();
+    finish('encoded');
+    assert.equal((await work).status, 'stale');
+    assert.equal(calls, 0);
+    assert.equal(await vm.settleCleanup(), true);
+  }],
+  ['AVATAR-VM-08 publication errors do not become generation failures', async () => {
+    const vm = new TestMainAvatarViewModel(() => ({ generateFromPort: async () => ({ avatarVersionId: 'v' }),
+      settlePrevious: async () => true }),
+      () => true, { prepare: async () => 'encoded' });
+    await assert.rejects(vm.runGeneration('image_to_image', 'source', () => false, async () => true,
+      () => ({ apiKey: 'key' }), () => {}, () => { throw new Error('publication failed'); }), /publication failed/);
+    assert.equal(await vm.settleCleanup(), true);
   }],
   ['AVATAR-VM-05 service acquisition invalidation prevents underlying operations', async () => {
     let vm, calls = 0;
@@ -4124,6 +4573,28 @@ const tests = [
     vm.setChatBusy(true); vm.setPlannerBusy(true);
     assert.equal(vm.isBusy(), false);
     assert.equal(vm.messages(messages, 's', 1), messages);
+  }],
+  ['CHAT-PROJECTION-07 display revisions belong to the view model and stop after disposal', () => {
+    const vm = new ChatDisplayViewModel();
+    const snapshot = { sessionId: 's', messageId: 'm', targetContentLength: 0, visibleContent: '',
+      visibleTrace: [], active: true, complete: false };
+    assert.equal(vm.updateCloud(snapshot), 1);
+    assert.equal(vm.updateShare(snapshot), 2);
+    assert.equal(vm.setShareRequestActive(true), 3);
+    vm.dispose();
+    assert.equal(vm.updateCloud(snapshot), 3);
+    assert.equal(vm.updateShare(snapshot), 3);
+    assert.equal(vm.setShareRequestActive(false), 3);
+  }],
+  ['CHAT-PROJECTION-06 busy commands return combined state and ignore updates after disposal', () => {
+    const vm = new ChatDisplayViewModel();
+    assert.equal(vm.setChatBusy(true), true);
+    assert.equal(vm.setPlannerBusy(true), true);
+    assert.equal(vm.setChatBusy(false), true);
+    assert.equal(vm.setPlannerBusy(false), false);
+    vm.dispose();
+    assert.equal(vm.setChatBusy(true), false);
+    assert.equal(vm.setPlannerBusy(true), false);
   }],
   ['CHAT-PROJECTION-04 combines chat and planner activity independently', () => {
     const vm = new ChatDisplayViewModel();
@@ -6024,6 +6495,51 @@ const tests = [
     assert.throws(() => parent.createChild('bad', { ...policy, maxAttempts: 0 }));
     await parent.abort();
   }],
+  ['SESSION-17 invalid candidate identities preserve current conversation', () => {
+    const storage = globalThis.__sessionControllerStorage;
+    const sessions = [{ id: '', mode: 'local_inference' }];
+    const currentRecord = { id: 'old', mode: 'cloud_agent', messages: [] };
+    let creates = 0;
+    storage.loadIndex = () => sessions;
+    storage.loadSession = (_dir, id) => id === 'candidate' ? { id: 'other', mode: 'local_inference', messages: [] } : null;
+    storage.createSession = () => { creates++; throw new Error('unexpected create'); };
+    const current = { sessions, activeSessionId: 'old', activeMessages: [], mode: 'cloud_agent', activeSession: currentRecord };
+    assert.equal(ChatSessionController.switchMode('/files', current, 'local_inference').activeSessionId, 'old');
+    sessions[0].id = 'candidate';
+    assert.equal(ChatSessionController.switchMode('/files', current, 'local_inference').activeSessionId, 'old');
+    assert.equal(creates, 0);
+  }],
+  ['SESSION-16 mode mismatch preserves current conversation without creating a replacement', () => {
+    const storage = globalThis.__sessionControllerStorage;
+    const sessions = [{ id: 'mismatch', mode: 'local_inference' }];
+    const wrong = { id: 'mismatch', mode: 'cloud_agent', messages: [] };
+    const currentRecord = { id: 'old', mode: 'cloud_agent', messages: [] };
+    let creates = 0;
+    storage.loadIndex = () => sessions;
+    storage.loadSession = () => wrong;
+    storage.createSession = () => { creates++; throw new Error('unexpected create'); };
+    const current = { sessions, activeSessionId: 'old', activeMessages: [], mode: 'cloud_agent', activeSession: currentRecord };
+    const result = ChatSessionController.switchMode('/files', current, 'local_inference');
+    assert.equal(result.activeSessionId, 'old');
+    assert.equal(result.activeSession, currentRecord);
+    assert.equal(creates, 0);
+  }],
+  ['SESSION-15 mode switch skips unreadable candidates without modifying them', () => {
+    const storage = globalThis.__sessionControllerStorage;
+    const sessions = [{ id: 'unreadable', mode: 'local_inference' }, { id: 'valid', mode: 'local_inference' }];
+    const valid = { id: 'valid', mode: 'local_inference', messages: [] };
+    let creates = 0, deletes = 0;
+    storage.loadIndex = () => sessions;
+    storage.loadSession = (_dir, id) => id === 'valid' ? valid : null;
+    storage.createSession = () => { creates++; throw new Error('unexpected create'); };
+    storage.deleteSession = () => { deletes++; };
+    const current = { sessions, activeSessionId: 'old', activeMessages: [], mode: 'cloud_agent', activeSession: null };
+    const result = ChatSessionController.switchMode('/files', current, 'local_inference');
+    assert.equal(result.activeSessionId, 'valid');
+    assert.equal(creates, 0);
+    assert.equal(deletes, 0);
+    assert.equal(result.sessions.length, 2);
+  }],
   ['SESSION-04 deleting a background session preserves the active conversation', async () => {
     const storage = globalThis.__sessionControllerStorage;
     const active = { id: 'active', mode: 'cloud', messages: [{ id: 'm', content: 'hello' }] };
@@ -6221,22 +6737,67 @@ const tests = [
     assert.equal(deletes, 1);
   }],
   ['SESSION-08 selection and mode commands report outcomes and isolate summaries', () => {
-    const record = { id: 's', title: 'session', mode: 'cloud', createdAt: 1, updatedAt: 1, messages: [] };
+    const record = { id: 's', title: 'session', mode: 'cloud_agent', createdAt: 1, updatedAt: 1, messages: [] };
     const state = { sessions: [{ id: 's', title: 'session' }], activeSessionId: 's', activeMessages: [],
-      mode: 'cloud', activeSession: record };
+      mode: 'cloud_agent', activeSession: record };
     let switches = 0;
     const port = { emptyState: () => state, selectSession: (_dir, current, id) =>
       id === 's' ? current : { ...current, activeSession: null },
-      switchMode: (_dir, current, mode) => { switches++; return { ...current, mode }; } };
+      switchMode: (_dir, current, mode) => { switches++; return { ...current, mode, activeSession: { ...record, mode } }; } };
     const vm = new MainChatSessionViewModel('/files', 'cloud', port, { nextId: () => 'test' }, { nowMs: () => 100 });
     const summary = vm.sessionSummary('s');
     summary.title = 'modified';
     assert.equal(vm.sessionSummary('s').title, 'session');
-    assert.equal(vm.switchModeChecked('cloud').status, 'unchanged');
+    assert.equal(vm.switchModeChecked('cloud_agent').status, 'unchanged');
     assert.equal(switches, 0);
     assert.equal(vm.selectChecked('missing').status, 'missing');
-    assert.equal(vm.switchModeChecked('local').status, 'switched');
+    assert.equal(vm.switchModeChecked('local_inference').status, 'switched');
     assert.equal(switches, 1);
+    port.switchMode = (_dir, current) => ({ ...current, mode: 'cloud_agent' });
+    assert.equal(vm.switchModeChecked('unknown').status, 'switched');
+  }],
+  ['SESSION-14 mode switch rejects missing active session record', () => {
+    const state = { sessions: [], activeSessionId: 's', activeMessages: [], mode: 'cloud_agent', activeSession: null };
+    let calls = 0;
+    const port = { emptyState: () => state, switchMode: () => { calls++; return state; } };
+    const vm = new MainChatSessionViewModel('/files', 'cloud_agent', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    assert.equal(vm.switchModeChecked('cloud_agent').status, 'failed');
+    assert.equal(calls, 1);
+  }],
+  ['SESSION-12 failed mode switch is not reported as successful', () => {
+    const state = { sessions: [], activeSessionId: 's', activeMessages: [], mode: 'cloud', activeSession: null };
+    const port = { emptyState: () => state, switchMode: () => state };
+    const vm = new MainChatSessionViewModel('/files', 'cloud', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    const result = vm.switchModeChecked('local');
+    assert.equal(result.status, 'failed');
+    assert.equal(result.state.mode, 'cloud');
+  }],
+  ['SESSION-13 creation requires a consistent nonempty active session identity', () => {
+    const record = { id: 'new', title: 'title', mode: 'cloud_agent', createdAt: 1, updatedAt: 1, messages: [] };
+    const state = { sessions: [], activeSessionId: '', activeMessages: [], mode: 'cloud_agent', activeSession: null };
+    let activeId = '';
+    const port = { emptyState: () => state,
+      createSession: () => ({ ...state, activeSessionId: activeId, activeSession: record }) };
+    const vm = new MainChatSessionViewModel('/files', 'cloud_agent', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    assert.equal(vm.createChecked('cloud_agent', () => false).status, 'failed');
+    activeId = 'other';
+    assert.equal(vm.createChecked('cloud_agent', () => false).status, 'failed');
+  }],
+  ['SESSION-11 failed creation does not rename existing conversation', () => {
+    const record = { id: 'existing', title: 'old', mode: 'cloud', createdAt: 1, updatedAt: 1, messages: [] };
+    const state = { sessions: [{ id: 'existing', title: 'old' }], activeSessionId: 'existing',
+      activeMessages: [], mode: 'cloud', activeSession: record };
+    let renames = 0;
+    const port = { emptyState: () => state, createSession: () => state,
+      renameSession: () => { renames++; return state; } };
+    const vm = new MainChatSessionViewModel('/files', 'cloud', port, { nextId: () => 'test' }, { nowMs: () => 100 });
+    assert.equal(vm.createChecked('cloud', () => false).status, 'failed');
+    assert.equal(vm.createNamed('cloud', 'report').session, null);
+    assert.equal(renames, 0);
+    state.sessions = [];
+    assert.equal(vm.createChecked('cloud', () => false).status, 'failed');
+    assert.equal(vm.createNamed('cloud', 'report').session, null);
+    assert.equal(renames, 0);
   }],
   ['SESSION-06 named creation returns created session if rename changes selection', () => {
     const empty = { sessions: [], activeSessionId: '', activeMessages: [], mode: 'cloud', activeSession: null };
@@ -9388,6 +9949,90 @@ const tests = [
     pending[1].resolve([{ id: 'new' }]);
     assert.equal((await second).concerns[0].id, 'new');
     assert.equal(states.at(-1).loading, false);
+  }],
+  ['HOME-BOUNDARY-02 raw home AI operations remain private', async () => {
+    const source = await fs.readFile(new URL('../entry/src/main/ets/services/home/MainHomeViewModel.ets', import.meta.url), 'utf8');
+    for (const name of ['runCurrentSuggestionRefresh', 'runCurrentComfortRefresh', 'refreshComfortConcerns',
+      'runSuggestionRefresh', 'runComfortRefresh', 'ensureAiReady', 'suggest', 'concerns', 'reply', 'replyToConcern',
+      'currentAiGeneration', 'acceptsAiResult', 'nextSuggestionBatchId', 'nextComfortBatchId']) {
+      assert.match(source, new RegExp('\\bprivate\\s+(?:async\\s+)?' + name + '\\s*\\('), name);
+    }
+  }],
+  ['HOME-VM-25 injected authorization is consulted for home commands', async () => {
+    const prompts = [];
+    const access = { ensure: show => { prompts.push(show); return false; } };
+    const vm = new MainHomeViewModel({}, null, null, null, { nowMs: () => 0 }, null, access);
+    let starts = 0;
+    vm.runCurrentSuggestionRefresh = async () => { starts++; return []; };
+    vm.runCurrentComfortRefresh = async () => { starts++; return null; };
+    const callbacks = { snapshot() {}, completed() {}, failed() {} };
+    await vm.executeSuggestionRefresh([], callbacks, true);
+    await vm.executeComfortRefresh('/user', false, callbacks, false);
+    await assert.rejects(vm.replyToCurrentConcern({}, []), /login required/);
+    assert.deepEqual(prompts, [true, false, true]);
+    assert.equal(starts, 0);
+  }],
+  ['HOME-VM-24 missing authorization cannot start home AI commands', async () => {
+    const vm = new MainHomeViewModel({}, null, null, null, { nowMs: () => 0 });
+    let starts = 0;
+    vm.runCurrentSuggestionRefresh = async () => { starts++; return []; };
+    vm.runCurrentComfortRefresh = async () => { starts++; return null; };
+    vm.replyToConcern = async () => { starts++; return {}; };
+    const callbacks = { snapshot() {}, completed() {}, failed() {} };
+    await vm.executeSuggestionRefresh([], callbacks, true);
+    await vm.executeComfortRefresh('/user', false, callbacks, true);
+    await assert.rejects(vm.replyToCurrentConcern({}, []), /login required/);
+    assert.equal(starts, 0);
+  }],
+  ['HOME-VM-23 authorization refusal or invalidation never starts home AI commands', async () => {
+    let vm;
+    const access = { ensure: () => false };
+    vm = new MainHomeViewModel({}, null, null, null, null, null, access);
+    let starts = 0;
+    vm.runCurrentSuggestionRefresh = async () => { starts++; return []; };
+    vm.runCurrentComfortRefresh = async () => { starts++; return null; };
+    const callbacks = { snapshot() {}, completed() {}, failed() {} };
+    await vm.executeSuggestionRefresh([], callbacks, true);
+    await vm.executeComfortRefresh('/user', false, callbacks, true);
+    access.ensure = () => { vm.invalidateAi(); return true; };
+    await vm.executeSuggestionRefresh([], callbacks, true);
+    await vm.executeComfortRefresh('/user', false, callbacks, true);
+    assert.equal(starts, 0);
+  }],
+  ['HOME-VM-21 suggestion command suppresses stale completion and failure', async () => {
+    const vm = new MainHomeViewModel({}, null, null, null, null, null, { ensure: () => true });
+    let resolve, reject;
+    const events = [];
+    const callbacks = { snapshot: () => {}, completed: items => events.push(items), failed: error => events.push(error.message) };
+    vm.runCurrentSuggestionRefresh = () => new Promise((ok, fail) => { resolve = ok; reject = fail; });
+    let work = vm.executeSuggestionRefresh([], callbacks, true);
+    vm.invalidateAi(); resolve([{ id: 'old' }]);
+    await work;
+    work = vm.executeSuggestionRefresh([], callbacks, true);
+    vm.invalidateAi(); reject(new Error('late'));
+    await work;
+    assert.deepEqual(events, []);
+  }],
+  ['HOME-VM-22 comfort command publishes current result and current error', async () => {
+    const vm = new MainHomeViewModel({}, null, null, null, null, null, { ensure: () => true });
+    const events = [];
+    const callbacks = { snapshot: () => {}, completed: result => events.push(result.source), failed: error => events.push(error.message) };
+    vm.runCurrentComfortRefresh = async () => ({ concerns: [], clearConversation: false, source: 'cache', eventCount: 0 });
+    await vm.executeComfortRefresh('/user', false, callbacks, true);
+    vm.runCurrentComfortRefresh = async () => { throw new Error('failed'); };
+    await vm.executeComfortRefresh('/user', false, callbacks, true);
+    assert.deepEqual(events, ['cache', 'failed']);
+  }],
+  ['HOME-VM-20 invalidation during conversation cleanup prevents stale publication', async () => {
+    let vm, published = 0;
+    const ai = { concerns: async () => [{ id: 'old' }], cancelAll() {} };
+    vm = new MainHomeViewModel({ queryEvents: () => [{ id: 'one' }] }, ai,
+      () => ({ load: () => null, save() {} }), { clear: () => vm.invalidateAi(), cancelPending() {} });
+    const result = await vm.runComfortRefresh('/user', new Date('2026-01-01T00:00:00Z'), '2026-01-01', true,
+      () => 'id', () => {}, () => { published++; }, () => {});
+    assert.equal(result, null);
+    assert.equal(published, 0);
+    assert.deepEqual(vm.aiSnapshot().concerns, []);
   }],
   ['HOME-VM-06 comfort state rejects overlap and isolates cancelled refreshes', async () => {
     const pending = [], states = [], saved = [];

@@ -33,7 +33,8 @@ export class PageResourceCoordinator implements PageResourcePort {
 
   private queueSettle(): Promise<boolean> {
     let prior = this.pendingSettle;
-    let pending = prior === null ? this.settleBatch() : prior.then((): Promise<boolean> => this.settleBatch());
+    let pending = prior === null ? Promise.resolve().then((): Promise<boolean> => this.settleBatch()) :
+      prior.then((): Promise<boolean> => this.settleBatch());
     this.pendingSettle = pending;
     pending.then((clean: boolean): void => {
       if (this.pendingSettle === pending) {
@@ -45,15 +46,24 @@ export class PageResourceCoordinator implements PageResourcePort {
   }
 
   settleKnown(): Promise<boolean> {
-    return this.pendingSettle === null ? this.queueSettle() : this.pendingSettle;
+    if (this.pendingSettle === null) this.queueSettle();
+    return this.waitForPendingCleanup();
   }
 
-  waitForPendingCleanup(): Promise<boolean> {
-    return this.pendingSettle === null ? Promise.resolve(this.lastSettleClean) : this.pendingSettle;
+  async waitForPendingCleanup(): Promise<boolean> {
+    let pending = this.pendingSettle;
+    if (pending === null) return this.lastSettleClean;
+    let clean = await pending;
+    while (this.pendingSettle !== null && this.pendingSettle !== pending) {
+      pending = this.pendingSettle;
+      clean = await pending;
+    }
+    return clean;
   }
 
   hide(): void {
     let a = this.actions;
+    this.queueSettle();
     this.run('hide', [
       { name: 'share-navigation', run: a.shareHide }, { name: 'recommendation', run: a.recommendationHide },
       { name: 'sync-readiness', run: a.readiness }, { name: 'sync-operation', run: a.syncInvalidate },
@@ -63,11 +73,11 @@ export class PageResourceCoordinator implements PageResourcePort {
       { name: 'agent', run: a.agentCancel },
       { name: 'status-bar', run: a.statusBar }, { name: 'home-timer', run: a.homeTimer }
     ]);
-    this.queueSettle();
   }
 
   dispose(): void {
     let a = this.actions;
+    this.queueSettle();
     this.run('dispose', [
       { name: 'share-navigation', run: a.shareDispose }, { name: 'sync-readiness', run: a.readiness },
       { name: 'avatar', run: a.avatar }, { name: 'recommendation', run: a.recommendationDispose },
@@ -78,11 +88,11 @@ export class PageResourceCoordinator implements PageResourcePort {
       { name: 'sync-timer', run: a.syncTimer }, { name: 'home-timer', run: a.homeTimer },
       { name: 'voice', run: a.voice }, { name: 'knock-share', run: a.knockShare }, { name: 'agent', run: a.agentDispose }
     ]);
-    this.queueSettle();
   }
 
   accountChanged(allowed: boolean): void {
     let a = this.actions;
+    if (!allowed) this.queueSettle();
     this.run('account', [{ name: 'sync-readiness', run: a.readiness }]);
     if (allowed) return;
     this.run('account', [
@@ -91,6 +101,5 @@ export class PageResourceCoordinator implements PageResourcePort {
       { name: 'home-ai', run: a.homeCancel }, { name: 'chat', run: a.chatCancel },
       { name: 'chat-revoke', run: a.chatRevoke }, { name: 'voice', run: a.voice }, { name: 'agent', run: a.agentCancel }
     ]);
-    this.queueSettle();
   }
 }

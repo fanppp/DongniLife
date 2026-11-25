@@ -47,13 +47,16 @@ export class MainAvatarViewModel {
     let validatedConfig: AvatarProviderConfig = config;
     let avatarConfig: AvatarConfigPort = { read: (): AvatarProviderConfig => validatedConfig,
       onOperationEvent: onOperationEvent };
+    let avatar: AvatarHomeViewModel | null;
     try {
-      let avatar = await this.generateWork(mode, sourceImage, avatarConfig, generation, onGenerated);
-      return { status: avatar === null ? 'stale' : 'generated', error: null };
+      avatar = await this.generateWork(mode, sourceImage, avatarConfig, generation);
     } catch (error) {
       if (generation !== this.generationValue) return { status: 'stale', error: null };
       return { status: 'failed', error: error as Error };
     }
+    if (avatar === null || generation !== this.generationValue) return { status: 'stale', error: null };
+    onGenerated(avatar);
+    return { status: 'generated', error: null };
   }
   async prepareGeneration(unchanged: () => boolean, confirm: () => Promise<boolean>,
     readConfig: () => AvatarProviderConfig): Promise<AvatarGenerationPreflight> {
@@ -74,7 +77,10 @@ export class MainAvatarViewModel {
     return { status: 'ready', generation: generation, config: config };
   }
   invalidate(): void { this.generationValue++; }
-  cancel(): void { if (this.service !== null) this.service.cancel(); }
+  cancel(): void {
+    this.invalidate();
+    if (this.service !== null) this.service.cancel();
+  }
   async settleCleanup(): Promise<boolean> {
     await Promise.all(this.pending.slice());
     let clean = this.service === null ? true : await this.service.settlePrevious();
