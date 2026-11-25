@@ -199,6 +199,9 @@ const { SyncProgressActions } = await import(`data:text/javascript;base64,${Buff
 let startupSyncActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/data/StartupSyncActions.ets', import.meta.url), 'utf8');
 startupSyncActionsSource = startupSyncActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { StartupSyncActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(startupSyncActionsSource, { mode: 'strip' })).toString('base64')}`);
+let sourceSyncPageActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/data/SourceSyncPageActions.ets', import.meta.url), 'utf8');
+sourceSyncPageActionsSource = sourceSyncPageActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { SourceSyncPageActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(sourceSyncPageActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -206,7 +209,7 @@ const calendarConsentStart = indexConsentSource.indexOf('  private async offerCa
 const calendarConsentEnd = indexConsentSource.indexOf('  private openCollectionReminderTask(', calendarConsentStart);
 assert.ok(calendarConsentStart >= 0 && calendarConsentEnd > calendarConsentStart);
 const calendarConsentCode = stripTypeScriptTypes(`const showCalendarConsentDialog = (...args) => globalThis.__calendarConsentTest.dialog(...args);\n` +
-  `class CalendarConsentTest { constructor(service) { this.mainSourceSyncService = service; this.filesDir = '/files'; this.pageLifecycleState = { visible: true }; this.pageLifecycle = { disposed: false, generation: 1, instance: 1 }; } getUIContext() { return {}; }\n` +
+  `class CalendarConsentTest { constructor(service) { this.mainSourceSyncService = service; this.sourceSyncActions = service; this.filesDir = '/files'; this.pageLifecycleState = { visible: true }; this.pageLifecycle = { disposed: false, generation: 1, instance: 1 }; } getUIContext() { return {}; }\n` +
   indexConsentSource.slice(calendarConsentStart, calendarConsentEnd) + `}\nexport { CalendarConsentTest };`, { mode: 'strip' });
 const { CalendarConsentTest } = await import(`data:text/javascript;base64,${Buffer.from(calendarConsentCode).toString('base64')}`);
 const syncCallbacksStart = indexConsentSource.indexOf('  private dataSyncLifecycleCallbacks(');
@@ -1450,6 +1453,15 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['SOURCE-SYNC-ACTIONS-01 delegates source settings and calendar authorization', async () => {
+    const events = [], source = { calendarEnabled: dir => { events.push(['calendar', dir]); return true; }, mailConfiguration: dir => { events.push(['mail', dir]); return { aiAllowed: true }; },
+      prepareCalendarConsent: dir => { events.push(['prepare', dir]); return true; }, setCalendarConsentReminder: (dir, skip) => { events.push(['reminder', dir, skip]); },
+      requestCalendarAccess: async () => { events.push('request'); }, enableCalendar: dir => { events.push(['enable', dir]); } };
+    const actions = new SourceSyncPageActions(source);
+    assert.equal(actions.calendarEnabled('/files'), true); assert.equal(actions.mailConfiguration('/files').aiAllowed, true);
+    assert.equal(actions.prepareCalendarConsent('/files'), true); actions.setCalendarConsentReminder('/files', false); await actions.requestCalendarAccess(); actions.enableCalendar('/files');
+    assert.deepEqual(events, [['calendar', '/files'], ['mail', '/files'], ['prepare', '/files'], ['reminder', '/files', false], 'request', ['enable', '/files']]);
   }],
   ['STARTUP-SYNC-ACTIONS-01 disables setting and reports persistence failures', async () => {
     const events = [], setting = { disable: dir => { events.push(['disable', dir]); } };
@@ -10290,6 +10302,7 @@ for (const [name, run] of tests) {
 }
 console.log(`${tests.length - failures}/${tests.length} contract checks passed`);
 if (failures) process.exitCode = 1;
+
 
 
 

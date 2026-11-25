@@ -94,6 +94,7 @@ import { DataSyncViewSnapshot, MainDataSyncViewModel, SyncProgressUpdate } from 
 import { StartupSyncSettingViewModel } from '../services/data/StartupSyncSettingViewModel';
 import { StartupSyncActions } from '../services/data/StartupSyncActions';
 import { DataManagerPageActions } from '../services/data/DataManagerPageActions';
+import { SourceSyncPageActions } from '../services/data/SourceSyncPageActions';
 import { SyncReminderViewModel, SyncReminderViewSnapshot } from '../services/data/SyncReminderViewModel';
 import { ProfileShareSnapshotInput } from '../ports/share/ProfileShareSnapshotPort';
 import { ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
@@ -219,6 +220,7 @@ struct Index {
   });
   private readonly mainDataSyncViewModel: MainDataSyncViewModel = this.dataBundle.syncViewModel;
   private readonly mainSourceSyncService: SourceSyncPort = this.dataBundle.sourceSync;
+  private readonly sourceSyncActions: SourceSyncPageActions = new SourceSyncPageActions(this.mainSourceSyncService);
   private readonly startupSyncSetting: StartupSyncSettingViewModel = this.pageBundle.startupSyncSetting;
   private readonly startupSyncActions: StartupSyncActions = new StartupSyncActions(this.startupSyncSetting, {
     filesDir: (): string => this.filesDir,
@@ -560,7 +562,7 @@ struct Index {
   }
 
   private reloadHomeViewModelIfDateChanged(): void {
-    let result = this.homeActions.refreshDate((): boolean => this.mainSourceSyncService.calendarEnabled(this.filesDir));
+    let result = this.homeActions.refreshDate((): boolean => this.sourceSyncActions.calendarEnabled(this.filesDir));
     if (result.status !== 'refreshed' || result.profile === null) return;
     this.publishHomeProjection();
   }
@@ -704,7 +706,7 @@ struct Index {
 
   private async syncMailReminders(): Promise<void> {
     if (this.dataSyncState.running) { throw new Error('正在同步，请稍候'); }
-    if (this.mainSourceSyncService.mailConfiguration(this.filesDir).aiAllowed && !this.ensureAiServiceLogin()) {
+    if (this.sourceSyncActions.mailConfiguration(this.filesDir).aiAllowed && !this.ensureAiServiceLogin()) {
       throw new Error('请登录后使用AI筛选；也可关闭AI筛选，仅在本机读取邮件');
     }
     let current = this.pageLifecycle.foregroundGuard();
@@ -878,7 +880,7 @@ struct Index {
       servicesReady: this.homeStartup.servicesReady(),
       dataReady: this.dataManagerActions.isReady()
     }, {
-      prepareCalendarConsent: (): boolean => this.mainSourceSyncService.prepareCalendarConsent(this.filesDir),
+      prepareCalendarConsent: (): boolean => this.sourceSyncActions.prepareCalendarConsent(this.filesDir),
       offerCalendarConsent: (): Promise<void> => this.offerCalendarConsent(generation),
       reportCalendarFailure: (): void => showToastSafely('日历未开启，可在“汇总 → 日历分析”重新授权。', 3000),
       offerReminder: (): Promise<boolean> => this.offerCollectionReminder(),
@@ -967,13 +969,13 @@ struct Index {
     let pageInstance = this.pageLifecycle.instance;
     let enable = await showCalendarConsentDialog(this.getUIContext(), (skip: boolean): void => {
       if (this.pageLifecycleState.visible && !this.pageLifecycle.disposed && generation === this.pageLifecycle.generation) {
-        this.mainSourceSyncService.setCalendarConsentReminder(this.filesDir, skip);
+        this.sourceSyncActions.setCalendarConsentReminder(this.filesDir, skip);
       }
     });
     if (!enable || !this.pageLifecycleState.visible || this.pageLifecycle.disposed || generation !== this.pageLifecycle.generation) { return; }
-    await this.mainSourceSyncService.requestCalendarAccess();
+    await this.sourceSyncActions.requestCalendarAccess();
     if (this.pageLifecycle.disposed || pageInstance !== this.pageLifecycle.instance) return;
-    this.mainSourceSyncService.enableCalendar(this.filesDir);
+    this.sourceSyncActions.enableCalendar(this.filesDir);
     // The startup coordinator performs the source-scoped daily update. Do not
     // turn calendar authorization into a full gallery/task memory sync.
   }
