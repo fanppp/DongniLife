@@ -154,6 +154,9 @@ let startupConsentBindingsSource = await fs.readFile(new URL('../entry/src/main/
 startupConsentBindingsSource = startupConsentBindingsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { StartupConsentBindings } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(startupConsentBindingsSource, { mode: 'strip' })).toString('base64')}`);
 const indexConsentSource = await fs.readFile(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+let chatVoiceActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatVoiceActions.ets', import.meta.url), 'utf8');
+chatVoiceActionsSource = chatVoiceActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { ChatVoiceActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatVoiceActionsSource, { mode: 'strip' })).toString('base64')}`);
 let chatSessionActionsSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatSessionActions.ets', import.meta.url), 'utf8');
 chatSessionActionsSource = chatSessionActionsSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatSessionActions } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatSessionActionsSource, { mode: 'strip' })).toString('base64')}`);
@@ -1411,6 +1414,19 @@ const tests = [
     vm.recoverResources = async () => { throw new Error('recovery failed'); };
     assert.equal(await vm.coordinateManualSync(options), false);
     assert.deepEqual(events, ['recovery failed']);
+  }],
+  ['CHAT-VOICE-ACTIONS-01 login gates input and delegates playback', async () => {
+    const events = [], voice = { async toggleInput() { events.push('toggle'); }, async stopInput() { events.push('stop'); },
+      async play(id, text) { events.push(['play', id, text]); }, async replay(id, text) { events.push(['replay', id, text]); } };
+    const actions = new ChatVoiceActions(voice, { ensureLogin: () => true, notifyFailure: error => events.push(error.message) });
+    await actions.toggle(); await actions.stop(); await actions.play('m', 'hello'); await actions.replay('m', 'hello');
+    assert.deepEqual(events, ['toggle', 'stop', ['play', 'm', 'hello'], ['replay', 'm', 'hello']]);
+  }],
+  ['CHAT-VOICE-ACTIONS-02 failed voice work is reported without leaking rejection', async () => {
+    const events = [], actions = new ChatVoiceActions({ async toggleInput() { throw new Error('failed'); }, async stopInput() {},
+      async play() {}, async replay() {} }, { ensureLogin: () => true, notifyFailure: error => events.push(error.message) });
+    await actions.toggle();
+    assert.deepEqual(events, ['failed']);
   }],
   ['CHAT-SESSION-ACTIONS-01 commands publish results and preserve busy and failure feedback', async () => {
     const events = [], state = { activeSessionId: 'one' };

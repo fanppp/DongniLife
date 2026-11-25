@@ -1,5 +1,6 @@
 import { AppTheme } from '../utils/AppTheme';
 import { ChatSessionActions } from '../services/chat/ChatSessionActions';
+import { ChatVoiceActions } from '../services/chat/ChatVoiceActions';
 import { PageBootstrapPort } from '../ports/home/PageBootstrapPort';
 import { SYNC_REMINDER_SUPPRESSED_KEY, SYNC_REMINDER_FIRST_OPENED_AT_KEY } from '../ports/platform/MainPageStorageKeys';
 import { ModelStreamActivity } from '../domain/data/ModelStreamActivity';
@@ -321,29 +322,11 @@ struct Index {
     });
   }
 
-  private async toggleVoiceInput(): Promise<void> {
-    if (!this.ensureAiServiceLogin()) {
-      return;
-    }
-    await this.mainVoice.toggleInput();
-  }
-
-  private async stopVoiceInput(): Promise<void> {
-    await this.mainVoice.stopInput();
-  }
-
-  private async playAssistantMessageVoice(messageId: string, text: string): Promise<void> {
-    if (!this.ensureAiServiceLogin()) {
-      return;
-    }
-    await this.mainVoice.play(messageId, text);
-  }
-
-  private async replayAssistantMessageVoice(messageId: string, text: string): Promise<void> {
-    if (!this.ensureAiServiceLogin()) {
-      return;
-    }
-    await this.mainVoice.replay(messageId, text);
+  private chatVoiceActions(): ChatVoiceActions {
+    return new ChatVoiceActions(this.mainVoice, {
+      ensureLogin: (): boolean => this.ensureAiServiceLogin(),
+      notifyFailure: (error: Error): void => showToastSafely(error.message, 1800)
+    });
   }
 
   private taskSessionId(fallbackId: string): string {
@@ -1472,13 +1455,13 @@ struct Index {
         onPickImageAttachment: async () => { await this.pickChatAlbumImageAttachment(); },
         onClearImageAttachment: () => { this.clearActivePendingChatImageUris(); },
         onClearCloudDebugImage: () => { this.clearCloudDebugImage(); },
-        onToggleVoiceInput: async () => { await this.toggleVoiceInput(); },
-        onStopVoiceInput: async () => { await this.stopVoiceInput(); },
+        onToggleVoiceInput: async () => { await this.chatVoiceActions().toggle(); },
+        onStopVoiceInput: async () => { await this.chatVoiceActions().stop(); },
         onPlayVoiceMessage: async (messageId: string, text: string) => {
-          await this.playAssistantMessageVoice(messageId, text);
+          await this.chatVoiceActions().play(messageId, text);
         },
         onReplayVoiceMessage: async (messageId: string, text: string) => {
-          await this.replayAssistantMessageVoice(messageId, text);
+          await this.chatVoiceActions().replay(messageId, text);
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
