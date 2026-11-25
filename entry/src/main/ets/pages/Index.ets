@@ -76,6 +76,7 @@ import { PlannerTestViewModel } from '../services/chat/PlannerTestViewModel';
 import { MainChatViewModel } from '../services/chat/MainChatViewModel';
 import { PageDialogService } from '../utils/PageDialogService';
 import { MainAvatarViewModel } from '../services/avatar/MainAvatarViewModel';
+import { AvatarPageActions } from '../services/avatar/AvatarPageActions';
 import { ChatAttachmentViewModel } from '../services/chat/ChatAttachmentViewModel';
 import { MainDataLifecyclePort } from '../ports/data/MainDataLifecyclePort';
 import { SourceSyncPort } from '../ports/data/SourceSyncPort';
@@ -260,6 +261,19 @@ struct Index {
   private profileKnockShareService: ProfileKnockSharePort = this.pageBundle.profileKnockShare;
   private readonly mainVoice: MainVoiceViewModel = this.pageBundle.voice;
   private readonly mainAvatar: MainAvatarViewModel = this.pageBundle.avatar;
+  private readonly avatarActions: AvatarPageActions = new AvatarPageActions(this.mainAvatar, {
+    filesDir: (): string => this.filesDir,
+    ready: (): boolean => this.mainDataManagerService.isReady(),
+    unchanged: (): boolean => this.mainDataManagerService.isAvatarProfileSnapshotUnchanged(),
+    confirmUnchanged: (): Promise<boolean> => this.confirmUnchangedAvatarRegeneration(),
+    config: (): AvatarProviderConfig => this.getAvatarProviderConfig(),
+    operation: (operationId: string, status: string): void => appLogOperation('Avatar.Operation', operationId, status),
+    generated: (avatar: AvatarHomeViewModel): void => {
+      this.mainHomeViewModel.applyAvatar(avatar, this.homeData.home);
+      this.publishHomeProjection();
+    },
+    failure: (message: string): void => { dataManagerError('generateHomeAvatar failed: ' + message); }
+  });
 
   private shouldDisplayFirstLaunchOnboarding(): boolean {
     return shouldShowFirstLaunchOnboarding(this.firstLaunchOnboardingVersion);
@@ -460,59 +474,19 @@ struct Index {
   }
 
   private async saveHomeAvatarReferencePhoto(sourceImage: string): Promise<string> {
-    if (!this.mainDataManagerService.isReady()) {
-      dataManagerWarn('saveHomeAvatarReferencePhoto skipped: facade is null');
-      throw new Error('数据管理服务未就绪');
-    }
-    let avatar = await this.mainAvatar.saveReferencePhoto(sourceImage, (saved: AvatarHomeViewModel): void => {
-      this.mainHomeViewModel.applyAvatar(saved, this.homeData.home);
-      this.publishHomeProjection();
-    });
+    let uri = await this.avatarActions.saveReferencePhoto(sourceImage);
     dataManagerInfo('saveHomeAvatarReferencePhoto success');
-    return avatar.avatarReferencePhotoUri;
+    return uri;
   }
 
   private async generateHomeAvatar(mode: AvatarGenerationMode, sourceImage: string): Promise<void> {
     if (!this.ensureAiServiceLogin()) {
       throw new Error(AI_LOGIN_REQUIRED_MESSAGE);
     }
-    let result = await this.mainAvatar.runGeneration(mode, sourceImage,
-      (): boolean => this.mainDataManagerService.isAvatarProfileSnapshotUnchanged(),
-      (): Promise<boolean> => this.confirmUnchangedAvatarRegeneration(),
-      (): AvatarProviderConfig => this.getAvatarProviderConfig(),
-      (operationId: string, status: string): void => { appLogOperation('Avatar.Operation', operationId, status); },
-      (avatar: AvatarHomeViewModel): void => {
-        this.mainHomeViewModel.applyAvatar(avatar, this.homeData.home);
-        this.publishHomeProjection();
-        this.reloadDataManagerViewModels();
-        showToastSafely('数字分身已生成', 1500);
-        dataManagerInfo(`generateHomeAvatar success: version=${avatar.avatarVersionId}`);
-      });
-    if (result.status === 'not_ready') {
-      dataManagerWarn('generateHomeAvatar skipped: facade is null');
-      showToastSafely('数据管理服务未就绪', 1500);
-      throw new Error('数据管理服务未就绪');
-    }
-    if (result.status === 'cancelled') {
-      dataManagerInfo('generateHomeAvatar cancelled: profile snapshot unchanged');
-      throw new Error('已取消生成');
-    }
-    if (result.status === 'missing_key') {
-      dataManagerWarn('generateHomeAvatar skipped: missing avatar api key');
-      showToastSafely('请先配置数字分身图片 API Key', 1800);
-      throw new Error('缺少数字分身图片 API Key');
-    }
-    if (result.status === 'failed') {
-      let message = avatarErrorMessage(result.error, '未知错误');
-      this.reloadDataManagerViewModels();
-      dataManagerError('generateHomeAvatar failed: ' + message);
-      this.appendCloudLog('Avatar generation failed: ' + message);
-      showToastSafely('数字分身生成失败：' + message, 2200);
-      throw new Error(message);
-    }
-    if (result.status === 'stale' && this.pageLifecycleState.visible && this.mainDataManagerService.isReady()) {
-      this.reloadDataManagerViewModels();
-    }
+    try { await this.avatarActions.generate(mode, sourceImage); }
+    catch (error) { let message = (error as Error).message; showToastSafely(message, 1800); throw error as Error; }
+    this.reloadDataManagerViewModels();
+    showToastSafely('数字分身已生成', 1500);
   }
 
   private initDataManager(): void {
