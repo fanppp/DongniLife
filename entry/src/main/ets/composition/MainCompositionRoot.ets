@@ -450,6 +450,7 @@ export class MainPageBundle {
   readonly aiAccess: AiAccessPort;
   readonly collectionReminder: CollectionReminderPort;
   readonly chatAttachments: ChatAttachmentViewModel;
+  readonly agentAttachments: ChatAttachmentViewModel;
   readonly profileKnockShare: ProfileKnockSharePort;
   readonly voice: MainVoiceViewModel;
   readonly avatar: MainAvatarViewModel;
@@ -567,6 +568,7 @@ export class MainPageBundle {
     this.mainSettings = MainCompositionRoot.createMainSettings();
     this.collectionReminder = MainCompositionRoot.createCollectionReminder();
     this.chatAttachments = MainCompositionRoot.createChatAttachmentViewModel(attachmentContext);
+    this.agentAttachments = MainCompositionRoot.createChatAttachmentViewModel(attachmentContext);
     this.profileKnockShare = MainCompositionRoot.createProfileKnockShare(context);
     this.voice = MainCompositionRoot.createMainVoiceViewModel(voiceHost);
     this.lifecycle = MainCompositionRoot.createMainPageViewModel(resources);

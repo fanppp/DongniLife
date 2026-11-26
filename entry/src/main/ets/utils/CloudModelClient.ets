@@ -712,6 +712,7 @@ export class CloudModelClient implements MainCloudGateway {
       let contentDeltaChars = 0;
       let reasoningDeltaChars = 0;
       let finishResultPending = false;
+      let streamEnded = false;
       let textDecoder = util.TextDecoder.create('utf-8');
       const MAX_RAW_RESPONSE_CHARS: number = 200000;
 
@@ -766,10 +767,11 @@ export class CloudModelClient implements MainCloudGateway {
         }
       };
       let httpStatusErrorMessage = (code: number): string => {
-        if (options.logResponseContent === false) { return 'Cloud HTTP ' + String(code); }
         let errorMessage = CloudModelClient.errorMessageFromNonSsePayload(rawResponseText.trim());
         if (errorMessage.length > 0) {
-          return 'Cloud HTTP ' + String(code) + ': ' + errorMessage;
+          // Surface provider validation failures to the caller without logging
+          // response bodies or embedding echoed image data in the UI.
+          return 'Cloud HTTP ' + String(code) + ': ' + errorMessage.replace(/data:image\/[^\s"']+/g, '[image]').substring(0, 500);
         }
         return 'Cloud HTTP ' + String(code);
       };
@@ -802,6 +804,10 @@ export class CloudModelClient implements MainCloudGateway {
           return;
         }
         finishResultPending = false;
+        if (responseCode < 200 || responseCode >= 300) {
+          finishWithError(httpStatusErrorMessage(responseCode));
+          return;
+        }
         if (sseLineCount === 0 && rawResponseText.trim().length > 0) {
           let fallbackResult: CloudChatCompletionResult;
           try {
@@ -940,11 +946,12 @@ export class CloudModelClient implements MainCloudGateway {
         let decodedText = decodeStreamData(data);
         appendRawResponseText(decodedText);
         textBuffer += decodedText;
-        processBufferedText(false);
+        if (responseCode < 0 || (responseCode >= 200 && responseCode < 300)) processBufferedText(false);
         if (!resolved) { reportProgress('receiving'); }
       });
       httpReq.on('dataEnd', () => {
-        processBufferedText(true);
+        streamEnded = true;
+        if (responseCode < 0 || (responseCode >= 200 && responseCode < 300)) processBufferedText(true);
         finishWithResult();
       });
       reportProgress('waiting');
@@ -954,7 +961,7 @@ export class CloudModelClient implements MainCloudGateway {
         reportProgress('receiving');
         AppLogger.info('CloudModel', 'chat stream response status: ' + diagnosticsForLog());
         if (code < 200 || code >= 300) {
-          finishWithError(httpStatusErrorMessage(code));
+          if (streamEnded) finishWithError(httpStatusErrorMessage(code));
           return;
         }
         if (finishResultPending) {

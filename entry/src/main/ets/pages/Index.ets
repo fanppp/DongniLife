@@ -495,6 +495,12 @@ struct Index {
       report: (message: string, error: Error): void => AppLogger.warnCause('Chat.Attachment', message, error)
     });
   }
+  private async selectAgentAttachments(source: string, current: string[]): Promise<string[]> {
+    const attachments = this.pageBundle.agentAttachments;
+    attachments.clear(); attachments.add(current);
+    const result = source === 'camera' ? await attachments.takePhoto(this.filesDir) : await attachments.pickPhotos();
+    return result === null ? current.slice() : result.uris;
+  }
 
   private async saveHomeAvatarReferencePhoto(sourceImage: string): Promise<string> {
     let uri = await this.avatarActions.saveReferencePhoto(sourceImage);
@@ -1334,6 +1340,7 @@ struct Index {
         pickImages: (maxCount: number): Promise<string[]> => {
           return this.agentPageActions.pickImages(maxCount);
         },
+        selectAttachments: (source: string, current: string[]): Promise<string[]> => this.selectAgentAttachments(source, current),
         sendChat: (agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string> => {
           return this.agentPageActions.sendChat(agentId, text, imageUris, onText);
         }

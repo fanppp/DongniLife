@@ -24,14 +24,28 @@ export class AgentImageEncoder implements ImageEncodingPort {
     try {
       imageFile = await fileIo.open(fileIoOpenTarget(uri), fileIo.OpenMode.READ_ONLY);
       imageSource = image.createImageSource(imageFile.fd);
-      pixelMap = await imageSource.createPixelMap();
+      const info = await imageSource.getImageInfo();
+      if (info.size.width <= 0 || info.size.height <= 0) throw new Error('图片尺寸无效，请重新选择');
+      const ratio = Math.min(1, 2048 / Math.max(info.size.width, info.size.height));
+      let width = Math.max(1, Math.round(info.size.width * ratio));
+      let height = Math.max(1, Math.round(info.size.height * ratio));
       packer = image.createImagePacker();
-      let data = await packer.packToData(pixelMap, {
-        format: 'image/jpeg',
-        quality: 90
-      });
-      let helper = new util.Base64Helper();
-      return 'data:image/jpeg;base64,' + helper.encodeToStringSync(new Uint8Array(data));
+      // Bound both decoded memory and transport size. Multiple full-resolution
+      // phone photos otherwise turn a small chat into tens of MB of base64.
+      for (let attempt = 0; attempt < 8; attempt++) {
+        pixelMap = await imageSource.createPixelMap({ desiredSize: { width, height } });
+        for (const quality of [80, 65, 50]) {
+          const data = await packer.packToData(pixelMap, { format: 'image/jpeg', quality });
+          if (data.byteLength <= 256 * 1024) {
+            const helper = new util.Base64Helper();
+            return 'data:image/jpeg;base64,' + helper.encodeToStringSync(new Uint8Array(data));
+          }
+        }
+        await pixelMap.release(); pixelMap = null;
+        width = Math.max(1, Math.round(width * 0.75));
+        height = Math.max(1, Math.round(height * 0.75));
+      }
+      throw new Error('图片压缩后仍过大，请裁剪后重试');
     } finally {
       if (packer !== null) {
         try {

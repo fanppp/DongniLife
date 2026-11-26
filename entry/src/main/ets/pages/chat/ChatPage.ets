@@ -600,10 +600,8 @@ export struct ChatPage {
           .alignItems(VerticalAlign.Center)
 
           Row() {
-            if (!this.standaloneAgent) {
-              this.AttachmentSourceAction(CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA)
-              Blank().width(12)
-            }
+            this.AttachmentSourceAction(CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA)
+            Blank().width(12)
             this.AttachmentSourceAction(CHAT_IMAGE_ATTACHMENT_SOURCE_ALBUM)
           }
           .width('100%')

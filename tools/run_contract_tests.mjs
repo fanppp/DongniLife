@@ -434,6 +434,7 @@ const streamHarnessSource = `const AiServiceAccess = { requireAllowed() {}, isAl
   `const AppRequests = { createHttp: () => globalThis.__streamTransportTest.request, destroyHttp: request => request.destroy(), onHttpCancel() {} };\n` +
   `class CloudModelClient { static buildChatRequestBody() { return {}; } static messageTextChars() { return 0; } static messagesContainImage() { return false; }\n` +
   `static compactStreamToolCalls(calls) { return calls; } static formatStreamDiagnosticsForLog() { return ''; } static previewTextForLog() { return ''; }\n` +
+  `static errorMessageFromNonSsePayload(text) { try { return JSON.parse(text).error.message; } catch { return ''; } }\n` +
   `static parseChatCompletionStreamDataLine(line) { return { done: false, finishReason: '', toolCallDeltas: [], reasoningDelta: '', contentDelta: line.startsWith('data:') ? line.slice(5) : '' }; }\n` +
   `static parseNonSseStreamFallbackResponse(text) { return { content: text, toolCalls: [], finishReason: 'stop', assistantMessage: {} }; }\n` +
   `normalizeChatUrl(url) { return url; } registerActiveRequest() {}\n` + cloudTransportSource.slice(streamMethodStart, streamMethodEnd) +
@@ -2854,6 +2855,22 @@ const tests = [
       if (body.startsWith('buffered')) handlers.dataEnd();
       await assert.rejects(pending, /checkpoint failure/);
       assert.ok(destroys >= 1);
+    }
+  }],
+  ['MODEL-HTTP-ERROR-01 error response body is read after HTTP status before reporting failure', async () => {
+    for (const bodyFirst of [true, false]) {
+      const handlers = {}; let resolveStatus;
+      const request = { on(name, cb) { handlers[name] = cb; }, off() {}, destroy() {},
+        requestInStream() { return new Promise(resolve => { resolveStatus = resolve; }); } };
+      globalThis.__streamTransportTest = { request };
+      const pending = new TestCloudTransport().chatCompletionStream({ baseUrl: 'https://example.test', apiKey: '',
+        messages: [], logResponseContent: false }, {});
+      const rejected = assert.rejects(pending, /Cloud HTTP 400: only one image is supported/);
+      if (!bodyFirst) { resolveStatus(400); await Promise.resolve(); }
+      handlers.dataReceive(new TextEncoder().encode('{"error":{"message":"only one image is supported"}}').buffer);
+      handlers.dataEnd();
+      if (bodyFirst) resolveStatus(400);
+      await rejected;
     }
   }],
   ['SYNC-STREAM-03 ordinary observer failure does not fail buffered transport', async () => {

@@ -7,6 +7,7 @@ import { AgentMemoryEntry } from '../../services/agent/AgentMemory';
 import { AgentOperationCancelledError } from '../../domain/agent/AgentOperationCancelledError';
 import { ChatPage } from '../chat/ChatPage';
 import { subAgentChatMessages } from './SubAgentChatMessages';
+import { CHAT_IMAGE_ATTACHMENT_MAX_COUNT } from '../../domain/chat/ChatImagePolicy';
 import {
   AgentAuditSummary,
   AgentChatTurn,
@@ -22,7 +23,6 @@ import {
 // 记忆/审计数据仍由 Index 经 AgentRegistry 只读提供，本页不做任何持久化写入。
 
 const AGENT_ICON_TEXT: Record<string, string> = { 'health': '健', 'travel': '游' };
-const SUB_AGENT_CHAT_IMAGE_MAX = 4;
 
 @Component
 export struct AgentsPage {
@@ -44,6 +44,8 @@ export struct AgentsPage {
   pickImages: (maxCount: number) => Promise<string[]> = (): Promise<string[]> => {
     return Promise.resolve([]);
   };
+  selectAttachments: (source: string, current: string[]) => Promise<string[]> =
+    async (_source: string, current: string[]): Promise<string[]> => current;
   // 与子智能体对话：发本轮文本（可带图 URI），多轮历史由底座持久化。
   sendChat: (agentId: string, text: string, imageUris: string[], onText?: (text: string) => void) => Promise<string> =
     (): Promise<string> => {
@@ -158,20 +160,23 @@ export struct AgentsPage {
     } finally { if (generation === this.chatGeneration) this.chatBusy = false; }
   }
 
-  private async pickChatImages(): Promise<void> {
+  private async pickChatImages(source: string = 'album'): Promise<void> {
     if (this.chatBusy) {
       return;
     }
-    let remaining = SUB_AGENT_CHAT_IMAGE_MAX - this.pendingImageUris.length;
+    let remaining = CHAT_IMAGE_ATTACHMENT_MAX_COUNT - this.pendingImageUris.length;
     if (remaining <= 0) {
-      showToastSafely('最多支持 ' + SUB_AGENT_CHAT_IMAGE_MAX.toString() + ' 张图片', 1600);
+      showToastSafely('最多支持 ' + CHAT_IMAGE_ATTACHMENT_MAX_COUNT.toString() + ' 张图片', 1600);
       return;
     }
     let generation = this.chatGeneration;
-    let uris = await this.pickImages(remaining);
-    if (generation !== this.chatGeneration) return;
-    if (uris.length > 0) {
-      this.pendingImageUris = this.pendingImageUris.concat(uris);
+    try {
+      let uris = source === 'camera' ? await this.selectAttachments('camera', this.pendingImageUris.slice()) :
+        await this.selectAttachments('album', this.pendingImageUris.slice());
+      if (generation !== this.chatGeneration) return;
+      this.pendingImageUris = uris;
+    } catch (error) {
+      if (generation === this.chatGeneration) showToastSafely('添加图片失败：' + (error as Error).message, 2500);
     }
   }
 
@@ -430,6 +435,7 @@ export struct AgentsPage {
         navigationBottomInset: this.navigationBottomInset,
         pendingImageAttachmentUris: this.pendingImageUris,
         onPickImageAttachment: async (): Promise<void> => { await this.pickChatImages(); },
+        onTakePhotoAttachment: async (): Promise<void> => { await this.pickChatImages('camera'); },
         onClearImageAttachment: (): void => { this.pendingImageUris = []; },
         onRunCloudPlanner: async (): Promise<void> => { await this.sendChatMessage(); },
         onBack: (): void => { this.closeAgent(); },
