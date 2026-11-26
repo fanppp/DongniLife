@@ -1,7 +1,10 @@
 {
   "package": "@personal-intelligence/core",
-  "version": "1.0.0+dongnilife.source-recorded",
-  "harSha256": "55c49f3a7161efa983c7e89d2cdc290be119d1c8d4d785058126e42365a0d324",
-  "sourceSha256": "c9ad513a3bb0b5ae16852064f88112b61e31f999a6b78bdb5b9e861bc61b6b06",
-  "patch": "tools/patches/personal-intelligence-source-recorded.patch"
+  "version": "1.0.2+dongnilife.feedback-undo",
+  "harSha256": "86afe6c50c7b22dd6e9394532d5689ac4e2b39aa2ba51299e8ab72745f296efc",
+  "sourceSha256": "0f7bdfd819fce42527d9d870f33dbe13e7e9005cded2f8aaf2cf0dfb3d10af15",
+  "patches": [
+    "tools/patches/personal-intelligence-source-recorded.patch",
+    "tools/patches/personal-intelligence-feedback-undo.patch"
+  ]
 }

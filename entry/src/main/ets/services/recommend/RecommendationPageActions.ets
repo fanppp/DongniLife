@@ -5,6 +5,6 @@ export class RecommendationPageActions {
   constructor(recommendation: MainRecommendationViewModel) { this.recommendation = recommendation; }
   initialize(filesDir: string): void { this.recommendation.initialize(filesDir); }
   refresh(): Promise<void> { return this.recommendation.refresh(); }
-  feedback(poolItemId: string, kind: string): void { this.recommendation.feedback(poolItemId, kind); }
+  feedback(poolItemId: string, kind: string): Promise<void> { return this.recommendation.feedback(poolItemId, kind); }
   expressDetected(): void { this.recommendation.expressDetected(); }
 }

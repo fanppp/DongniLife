@@ -8,7 +8,7 @@ export interface IntelligenceProposal {
   key: string; scenarioId: string; domain: string; title: string; desc: string; reason: string;
   evidenceIds: string[]; expiresAt: string;
 }
-export interface IntelligenceCard { id: string; proposal: IntelligenceProposal; createdAt: string; state: string; }
+export interface IntelligenceCard { id: string; proposal: IntelligenceProposal; createdAt: string; state: string; feedbackEpoch?: number; feedbackAt?: string; }
 interface IntelligenceJsonRow { document: string; }
 
 // Nested core operations share the outer transaction: core state and host UI projection commit together.
@@ -22,6 +22,7 @@ class IntelligenceScopedDatabase implements SqlDatabase {
 
 export class IntelligenceRecommendations {
   private cards: IntelligenceCard[] = [];
+  private historyCards: IntelligenceCard[] = [];
   private readonly unsubscribe: () => void;
   private readonly db: SqlDatabase;
   private readonly session: IntelligenceSession;
@@ -41,7 +42,7 @@ export class IntelligenceRecommendations {
     this.userId = userId;
     this.crypto = crypto;
     this.clock = clock;
-    this.unsubscribe = session.onInvalidate((): void => { this.cards = []; });
+    this.unsubscribe = session.onInvalidate((): void => { this.cards = []; this.historyCards = []; });
   }
   static async open(db: SqlDatabase, session: IntelligenceSession, crypto: IntelligenceCrypto,
     clock: () => string): Promise<IntelligenceRecommendations> {
@@ -101,12 +102,12 @@ export class IntelligenceRecommendations {
   async coreService(): Promise<RecommendationService> { this.session.assert(this.generation); return (await this.runtime(this.db)).recommendations; }
   private proposalKey(proposal: IntelligenceProposal): string {
     return JSON.stringify([proposal.scenarioId, proposal.key, this.crypto.hash(JSON.stringify([
-      proposal.domain, proposal.title, proposal.desc, proposal.reason, proposal.evidenceIds.slice().sort(), proposal.expiresAt]))]);
+      proposal.domain, proposal.title, proposal.desc, proposal.reason, proposal.evidenceIds.slice().sort()]))]);
   }
-  private async isCurrentProposal(tx: SqlSession, card: IntelligenceCard): Promise<boolean> {
+  private async currentProposal(tx: SqlSession, card: IntelligenceCard): Promise<IntelligenceProposal | undefined> {
     const rows = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_proposals WHERE user_id = ? AND item_key = ?',
       [this.userId, this.proposalKey(card.proposal)]);
-    return rows.length === 1;
+    return rows.length === 1 ? JSON.parse(rows[0].document) as IntelligenceProposal : undefined;
   }
 
   async evaluate(scenarioId: string, proposals: IntelligenceProposal[]): Promise<void> {
@@ -145,21 +146,28 @@ export class IntelligenceRecommendations {
   async feedback(id: string, kind: string): Promise<void> {
     this.session.assert(this.generation);
     const type = kind === 'useful' ? FeedbackType.Accepted : kind === 'dismissed' ? FeedbackType.Rejected :
-      kind === 'completed' ? FeedbackType.Completed : undefined;
+      kind === 'completed' ? FeedbackType.Completed : kind === 'undo' ? FeedbackType.Undone : undefined;
     if (type === undefined) throw new Error('Invalid feedback kind');
     await this.db.transaction(async (tx: SqlSession): Promise<void> => {
-      const previous = await tx.query<IntelligenceJsonRow>('SELECT kind AS document FROM dongni_pi_feedback_requests WHERE user_id = ? AND recommendation_id = ? AND kind = ?', [this.userId, id, kind]);
-      if (previous.length > 0) return;
       const rows = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_cards WHERE user_id = ? AND id = ?', [this.userId, id]);
       if (rows.length !== 1) throw new Error('Recommendation not found');
       const card = JSON.parse(rows[0].document) as IntelligenceCard;
-      if (!await this.isCurrentProposal(tx, card) || Date.parse(card.proposal.expiresAt) <= Date.parse(this.clock())) throw new Error('Recommendation is no longer current');
+      if (kind === 'undo' && card.state === '') return;
+      const epoch = card.feedbackEpoch ?? 0;
+      const action = epoch === 0 ? kind : kind + '@' + epoch.toString();
+      const previous = await tx.query<IntelligenceJsonRow>('SELECT kind AS document FROM dongni_pi_feedback_requests WHERE user_id = ? AND recommendation_id = ? AND kind = ?', [this.userId, id, action]);
+      if (previous.length > 0) return;
+      const current = await this.currentProposal(tx, card);
+      if (kind !== 'undo' && (current === undefined || Date.parse(current.expiresAt) <= Date.parse(this.clock()) ||
+        Date.parse(card.proposal.expiresAt) <= Date.parse(this.clock()))) throw new Error('推荐已更新，请刷新后重试');
       const runtime = await this.runtime(new IntelligenceScopedDatabase(tx));
       await runtime.recommendations.submitFeedback({ schemaVersion: CORE_SCHEMA_VERSION, userId: this.userId, recommendationId: id,
-        requestId: JSON.stringify(['dongni-feedback-v1', id, kind]), type, occurredAt: this.clock() });
-      card.state = kind;
+        requestId: JSON.stringify(['dongni-feedback-v1', id, action]), type, occurredAt: this.clock() });
+      card.state = kind === 'undo' ? '' : kind;
+      card.feedbackAt = this.clock();
+      if (kind === 'undo') card.feedbackEpoch = epoch + 1;
       await tx.execute('UPDATE dongni_pi_cards SET document = ? WHERE user_id = ? AND id = ?', [JSON.stringify(card), this.userId, id]);
-      await tx.execute('INSERT INTO dongni_pi_feedback_requests VALUES (?, ?, ?)', [this.userId, id, kind]);
+      await tx.execute('INSERT INTO dongni_pi_feedback_requests VALUES (?, ?, ?)', [this.userId, id, action]);
     });
     await this.refresh();
   }
@@ -168,22 +176,37 @@ export class IntelligenceRecommendations {
     this.session.assert(this.generation);
     const cards = await this.db.transaction(async (tx: SqlSession): Promise<IntelligenceCard[]> => {
       const rows = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_cards WHERE user_id = ?', [this.userId]);
-      const result: IntelligenceCard[] = []; const reader = new SqlRecommendationEvidenceReader();
+      const result: IntelligenceCard[] = [];
+      const runtime = await this.runtime(new IntelligenceScopedDatabase(tx));
+      const history: IntelligenceCard[] = [];
       for (const row of rows) {
         const card = JSON.parse(row.document) as IntelligenceCard;
+        if (card.state.length > 0) history.push(card);
         if (card.state === 'dismissed' || card.state === 'completed' || Date.parse(card.proposal.expiresAt) <= Date.parse(this.clock())) continue;
-        if (!await this.isCurrentProposal(tx, card)) continue;
-        const evidence = await reader.load(tx, this.userId, card.proposal.evidenceIds);
-        if (evidence.length === card.proposal.evidenceIds.length && evidence.every((item: EvidenceProjection): boolean => item.status === 'active')) result.push(card);
+        const current = await this.currentProposal(tx, card);
+        if (current === undefined || Date.parse(current.expiresAt) <= Date.parse(this.clock())) continue;
+        // A refresh may shorten this delivery, but must never renew an expired delivery ID.
+        card.proposal.expiresAt = new Date(Math.min(Date.parse(card.proposal.expiresAt), Date.parse(current.expiresAt))).toISOString();
+        const candidate: RecommendationCandidate = { userId: this.userId, domain: current.domain,
+          recommendationType: current.scenarioId, itemKey: this.proposalKey(current), title: current.title,
+          evidenceIds: current.evidenceIds, validUntil: current.expiresAt };
+        if (!await runtime.isEligible(candidate, this.clock())) continue;
+        result.push(card);
       }
+      this.session.assert(this.generation);
+      this.historyCards = history.sort((a: IntelligenceCard, b: IntelligenceCard): number => Date.parse(b.feedbackAt ?? b.createdAt) - Date.parse(a.feedbackAt ?? a.createdAt));
       return result;
     });
     this.session.assert(this.generation); this.cards = cards;
+  }
+  historyItems(): IntelligenceCard[] {
+    try { this.session.assert(this.generation); } catch (_) { this.historyCards = []; }
+    return this.historyCards.map((card: IntelligenceCard): IntelligenceCard => JSON.parse(JSON.stringify(card)) as IntelligenceCard);
   }
   items(): IntelligenceCard[] {
     try { this.session.assert(this.generation); } catch (_) { this.cards = []; }
     return this.cards.filter((card: IntelligenceCard): boolean => Date.parse(card.proposal.expiresAt) > Date.parse(this.clock()))
       .map((card: IntelligenceCard): IntelligenceCard => JSON.parse(JSON.stringify(card)) as IntelligenceCard);
   }
-  dispose(): void { this.cards = []; this.unsubscribe(); }
+  dispose(): void { this.cards = []; this.historyCards = []; this.unsubscribe(); }
 }

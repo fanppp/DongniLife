@@ -694,6 +694,7 @@ struct ShareResultPage {
   }
 
   @Builder ContentBuilder() {
+    Scroll(this.pageScroller) {
     Column() {
       if (this.analyzing) {
         this.AnalyzingView()
@@ -712,6 +713,11 @@ struct ShareResultPage {
       }
     }
     .width('100%')
+    .padding({ top: 12, bottom: 32 })
+    }
+    .width('100%')
+    .height('100%')
+    .scrollBar(BarState.Auto)
   }
 
   build() {

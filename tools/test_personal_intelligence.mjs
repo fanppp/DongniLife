@@ -54,6 +54,55 @@ test('real core Memory import is idempotent, updates retract old facts, deletion
   assert.equal((await db.query('SELECT * FROM pi_outbox', [])).length > 0, true);
   connection.close();
 });
+
+test('current proposal expiry hides an old card and prevents stale feedback', async () => {
+  const { db, connection } = sqlite(); const current = session();
+  const guarded = new GuardedIntelligenceDatabase(db, current, current.capture());
+  const memory = await IntelligenceMemory.open(guarded, current, crypto, () => now);
+  const source = await memory.ingest('events', observation());
+  const rec = await IntelligenceRecommendations.open(guarded, current, crypto, () => now);
+  const proposal = { key: 'expiry', scenarioId: 'express', domain: 'live', title: 'test', desc: '', reason: '', evidenceIds: [source], expiresAt: '2026-11-27T04:00:00.000Z' };
+  await rec.evaluate('express', [proposal]); const id = rec.items()[0].id;
+  await rec.evaluate('express', [{ ...proposal, expiresAt: '2026-11-26T03:59:00.000Z' }]);
+  assert.equal(rec.items().length, 0);
+  await assert.rejects(rec.feedback(id, 'completed'));
+  connection.close();
+});
+
+test('renewing an expired proposal displays only its new delivery and rejects feedback on the old card', async () => {
+  const { db, connection } = sqlite(); const current = session(); let clock = now;
+  const guarded = new GuardedIntelligenceDatabase(db, current, current.capture());
+  const memory = await IntelligenceMemory.open(guarded, current, crypto, () => clock);
+  const source = await memory.ingest('events', observation());
+  const rec = await IntelligenceRecommendations.open(guarded, current, crypto, () => clock);
+  const proposal = { key: 'renew', scenarioId: 'express', domain: 'live', title: 'test', desc: '', reason: '', evidenceIds: [source], expiresAt: '2026-11-26T04:01:00.000Z' };
+  await rec.evaluate('express', [proposal]); const oldId = rec.items()[0].id;
+  clock = '2026-11-26T04:02:00.000Z';
+  await rec.evaluate('express', [{ ...proposal, expiresAt: '2026-11-27T04:00:00.000Z' }]);
+  assert.equal(rec.items().length, 1); assert.notEqual(rec.items()[0].id, oldId);
+  await assert.rejects(rec.feedback(oldId, 'completed'));
+  connection.close();
+});
+
+test('repeated disinterest also hides already delivered cards, while unrelated scenarios stay visible', async () => {
+  const { db, connection } = sqlite(); const current = session();
+  const guarded = new GuardedIntelligenceDatabase(db, current, current.capture());
+  const memory = await IntelligenceMemory.open(guarded, current, crypto, () => now);
+  const source = await memory.ingest('events', observation());
+  let rec = await IntelligenceRecommendations.open(guarded, current, crypto, () => now);
+  const base = { scenarioId: 'express', domain: 'live', title: 'test', desc: '', reason: '', evidenceIds: [source], expiresAt: '2026-11-27T04:00:00.000Z' };
+  await rec.evaluate('express', ['a', 'b', 'c'].map(key => ({ ...base, key })));
+  const ids = rec.items().map(card => card.id);
+  await rec.feedback(ids[0], 'dismissed'); await rec.feedback(ids[1], 'dismissed');
+  assert.equal(rec.items().length, 0);
+  rec.dispose(); rec = await IntelligenceRecommendations.open(guarded, current, crypto, () => now);
+  assert.equal(rec.items().length, 0);
+  await rec.evaluate('meal', [{ ...base, scenarioId: 'meal', key: 'food' }]);
+  assert.deepEqual(rec.items().map(card => card.proposal.scenarioId), ['meal']);
+  await rec.feedback(ids[0], 'undo');
+  assert.equal(rec.items().filter(card => card.proposal.scenarioId === 'express').length, 2);
+  connection.close();
+});
 test('no identity, expiry, reserved IDs and logout deny access', () => {
   let time = Date.parse(now);
   const value = new IntelligenceSession(() => time);
@@ -245,5 +294,63 @@ test('Memory continuation cursors retain query time across real clock ticks and 
   const second = await memory.query([], 1, first.nextCursor);
   assert.equal(second.items.length, 1); assert.notEqual(first.items[0].id, second.items[0].id);
   await assert.rejects(memory.query(['live'], 1, first.nextCursor));
+  connection.close();
+});
+test('feedback can change useful to dismissed; history and undo survive restart without erasing core feedback', async () => {
+  const { db, connection } = sqlite(); const current = session();
+  const guarded = new GuardedIntelligenceDatabase(db, current, current.capture());
+  const memory = await IntelligenceMemory.open(guarded, current, crypto, () => now);
+  const source = await memory.ingest('events', observation());
+  let rec = await IntelligenceRecommendations.open(guarded, current, crypto, () => now);
+  const proposal = { key: 'reversible', scenarioId: 'meal', domain: 'eat', title: '补充蔬菜', desc: '', reason: '', evidenceIds: [source], expiresAt: '2026-11-27T04:00:00.000Z' };
+  await rec.evaluate('meal', [proposal]); const id = rec.items()[0].id;
+  await rec.feedback(id, 'useful'); await rec.feedback(id, 'dismissed');
+  assert.equal(rec.items().length, 0); assert.equal(rec.historyItems()[0].state, 'dismissed');
+  rec.dispose(); rec = await IntelligenceRecommendations.open(guarded, current, crypto, () => now);
+  await rec.feedback(id, 'undo'); assert.equal(rec.items()[0].state, '');
+  await rec.feedback(id, 'completed'); assert.equal(rec.historyItems()[0].state, 'completed');
+  await rec.feedback(id, 'undo'); await rec.feedback(id, 'completed');
+  assert.equal(rec.items().length, 0);
+  assert.ok((await db.query('SELECT * FROM pi_feedback', [])).length >= 6);
+  connection.close();
+});
+test('undo never resurrects expired or deleted evidence; feedback history remains available', async () => {
+  const { db, connection } = sqlite(); const current = session(); let clock = now;
+  const guarded = new GuardedIntelligenceDatabase(db, current, current.capture());
+  const memory = await IntelligenceMemory.open(guarded, current, crypto, () => clock);
+  const source = await memory.ingest('events', observation());
+  const rec = await IntelligenceRecommendations.open(guarded, current, crypto, () => clock);
+  const proposal = { key: 'expired-undo', scenarioId: 'meal', domain: 'eat', title: 'test', desc: '', reason: '', evidenceIds: [source], expiresAt: '2026-11-27T04:00:00.000Z' };
+  await rec.evaluate('meal', [proposal]); const id = rec.items()[0].id;
+  await rec.feedback(id, 'completed'); clock = '2026-11-28T04:00:00.000Z';
+  assert.equal(rec.historyItems().length, 1); await rec.feedback(id, 'undo'); assert.equal(rec.items().length, 0);
+  connection.close();
+});
+test('ordinary time refresh does not invalidate a displayed feedback target', async () => {
+  const { db, connection } = sqlite(); const current = session();
+  const guarded = new GuardedIntelligenceDatabase(db, current, current.capture());
+  const memory = await IntelligenceMemory.open(guarded, current, crypto, () => now);
+  const source = await memory.ingest('events', observation());
+  const rec = await IntelligenceRecommendations.open(guarded, current, crypto, () => now);
+  const proposal = { key: 'stable', scenarioId: 'express', domain: 'live', title: 'test', desc: '', reason: '', evidenceIds: [source], expiresAt: '2026-11-27T04:00:00.000Z' };
+  await rec.evaluate('express', [proposal]); const id = rec.items()[0].id;
+  await rec.evaluate('express', [{ ...proposal, expiresAt: '2026-11-27T05:00:00.000Z' }]);
+  assert.equal(rec.items()[0].id, id); await rec.feedback(id, 'dismissed'); assert.equal(rec.items().length, 0);
+  connection.close();
+});
+test('undoing a rejection removes it from future category suppression without deleting original feedback', async () => {
+  const { db, connection } = sqlite(); const current = session();
+  const guarded = new GuardedIntelligenceDatabase(db, current, current.capture());
+  const memory = await IntelligenceMemory.open(guarded, current, crypto, () => now);
+  const source = await memory.ingest('events', observation());
+  const rec = await IntelligenceRecommendations.open(guarded, current, crypto, () => now);
+  const base = { scenarioId: 'meal', domain: 'eat', title: 'test', desc: '', reason: '', evidenceIds: [source], expiresAt: '2026-11-27T04:00:00.000Z' };
+  await rec.evaluate('meal', [{ ...base, key: 'a' }, { ...base, key: 'b' }]);
+  const ids = rec.items().map(card => card.id);
+  await rec.feedback(ids[0], 'dismissed'); await rec.feedback(ids[1], 'dismissed');
+  await rec.evaluate('meal', [{ ...base, key: 'c' }]); assert.equal(rec.items().length, 0);
+  await rec.feedback(ids[0], 'undo');
+  await rec.evaluate('meal', [{ ...base, key: 'c' }]); assert.equal(rec.items().length, 1);
+  const count = (await db.query('SELECT * FROM pi_feedback', [])).length; assert.equal(count, 3);
   connection.close();
 });

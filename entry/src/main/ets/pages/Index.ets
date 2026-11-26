@@ -247,10 +247,12 @@ struct Index {
   @State agentOverviews: AgentOverview[] = [];
   private readonly recommendation: MainRecommendationViewModel = this.pageBundle.createRecommendation(
     (): string => configuredEndpointSecretOrDefault(this.galleryAmapWebKeyForRec, DEFAULT_GALLERY_AMAP_WEB_KEY),
-    (value: RecPoolItem[]): void => { this.momentRecommendations = value; },
+    (value: RecPoolItem[]): void => { this.momentRecommendations = value;
+      this.momentFeedbackHistory = this.recommendation.historySnapshot(); },
     (scope: string, error: Error): void => AppLogger.warnCause('RecService', scope, error));
   private readonly recommendationActions: RecommendationPageActions = MainCompositionRoot.createRecommendationActions(this.recommendation);
   @State momentRecommendations: RecPoolItem[] = [];
+  @State momentFeedbackHistory: RecPoolItem[] = [];
   @StorageLink('galleryAmapWebKey') galleryAmapWebKeyForRec: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
   private readonly homeStartup: HomeStartupViewModel = this.pageBundle.homeStartup;
   private readonly avatarForeground: AvatarForegroundViewModel = this.pageBundle.avatarForeground;
@@ -551,8 +553,8 @@ struct Index {
     await this.recommendationActions.refresh();
   }
 
-  private onMomentRecommendationFeedback(poolItemId: string, kind: string): void {
-    this.recommendationActions.feedback(poolItemId, kind);
+  private onMomentRecommendationFeedback(poolItemId: string, kind: string): Promise<void> {
+    return this.recommendationActions.feedback(poolItemId, kind);
   }
 
   private refreshAgentOverviews(): void {
@@ -1236,8 +1238,9 @@ struct Index {
           return await this.saveHomeAvatarReferencePhoto(sourceImage);
         },
         momentRecommendations: this.momentRecommendations,
-        onMomentFeedback: (poolItemId: string, kind: string): void => {
-          this.onMomentRecommendationFeedback(poolItemId, kind);
+        momentFeedbackHistory: this.momentFeedbackHistory,
+        onMomentFeedback: (poolItemId: string, kind: string): Promise<void> => {
+          return this.onMomentRecommendationFeedback(poolItemId, kind);
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])

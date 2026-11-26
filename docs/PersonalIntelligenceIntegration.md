@@ -1,13 +1,13 @@
 # PersonalIntelligence 接入
 
-分支：`feat/personal-intelligence-integration`。用户已确认身份验证接口暂无：先完成代码接入，缺少可信身份时服务保持不可用。
+分支：`feat/personal-intelligence-integration`。默认使用本地华为账号模式，身份验证服务接口后续接入。
 
 ## 数据链路
 
-- `entry/libs/personal_intelligence_core.har` 是固定本地依赖，应用构建不依赖外部源工程。首页经现有推荐端口使用 HAR 的评估、证据过滤、审计、投递和 Feedback；保留餐食、快递、出行的规则候选。
+- `entry/libs/personal_intelligence_core-1.0.2.har` 是固定本地依赖，应用构建不依赖外部源工程。首页经现有推荐端口使用 HAR 的评估、证据过滤、审计、投递和 Feedback；保留餐食、快递、出行的规则候选。
 - 完整事件索引快照经人物归属校验后导入 Source/Event/Memory。导入可重试；更新、删除、恢复记录会更新证据与推荐。人物不明确或属于他人的聊天记录不成为当前用户事实。
 - 场景中的有限餐食、信号、画像快照仅作为推荐证据，使用 upsert，不作为删除来源的依据，也不重复生成长期事实。餐饮事件复用主导入链路的来源。
-- 投递和卡片投影在同一事务提交。重复 Feedback 幂等；已拒绝/完成事项不再生成。候选撤回或变化后，旧卡片及旧反馈失效。
+- 投递和卡片投影在同一事务提交。重复 Feedback 幂等；已拒绝/完成事项在撤销前不再生成。候选撤回或变化后，旧卡片不能继续提交普通反馈，历史仍可查询和撤销。
 - 聊天新增 `query_personal_memory`，返回当前账号事实及证据；`query_events` 继续查原始事件与日历。Memory 分页固定查询时间，游标十分钟有效；授权、删除与实际过期检查仍然执行。
 - Outbox/Inbox 驱动推荐重评；失败保留事件，后续同步重试。
 
@@ -33,7 +33,7 @@ OpenID 只绑定 Account Kit 会话，不能作为 subject，也不能仅凭客�
 
 ## HAR 来源与验证
 
-源工程：`D:\0work\PersonalIntelligence\personal-intelligence-core`。为普通采集记录补充了 `MemoryEventType.SourceRecorded`，源文件已更新并重新构建 HAR。补丁保存在 `tools/patches/personal-intelligence-source-recorded.patch`。
+源工程：`D:\0work\PersonalIntelligence\personal-intelligence-core`。为普通采集记录补充了 `MemoryEventType.SourceRecorded`，补丁保存在 `tools/patches/personal-intelligence-source-recorded.patch`。1.0.2 另包含撤销、重复负反馈冷却和已投递候选资格查询，补丁保存在 `tools/patches/personal-intelligence-feedback-undo.patch`；先后应用两个补丁再构建 HAR。
 
 HAR 与源码树 SHA-256 记录在 `entry/libs/personal-intelligence-provenance.json`。Node 测试执行匹配的源码，不执行 HarmonyOS ABC；加载前验证两个指纹，不匹配时拒绝运行。可用 `PI_CORE_SOURCE` 指定同版本源码目录。
 
@@ -69,3 +69,11 @@ devecocli log --bundle-name com.dongni.pi.hostcheck --device <serial> --from 1m 
 ```
 
 通过标准是日志和页面出现 `PI_HOST_DEVICE_CHECK: PASS`，覆盖真实 RDB、HUKS 持久指纹、Memory、推荐投递、反馈抑制、Outbox 和退出失效。该结果也不能替代真实 GroupUnionID 服务端联调。
+
+## 分享结果与推荐反馈修复（2026-11-26）
+
+- 分享分析结果使用受页面高度约束的 Scroll，长内容和操作栏可上下滚动。
+- 首页「此刻推荐 → 反馈记录」可查看有用、不感兴趣和已完成的记录，并撤销误操作。核心反馈以追加方式保留；撤销不删除原始审计记录。过期、撤回或证据已删除的推荐不会因撤销而复活。
+- 取快递候选来自分享识别出的取件信号，使用端侧模板生成。7 天内同一账号、领域、场景累计两次明确负反馈后，同类推荐暂停 7 天，其他场景不受影响。持久化的 Rejected 同样计数，因此升级前已有反馈继续生效；撤销的反馈不计数。
+- 已投递卡片也重新通过核心资格检查，重启后仍执行冷却。刷新有效期不会使点击目标失效，但已过期投递不能续期复活或重复展示。
+- 验证：21 项真实 SQLite/核心集成测试、575 项原契约检查、10 项分享/聊天/同步回归检查通过，上游核心 254 项 Node 测试通过。分享页 Scroll 已在手机布局中确认；最终新版设备交互验收受手机锁屏阻挡。

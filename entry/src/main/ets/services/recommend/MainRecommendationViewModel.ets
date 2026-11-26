@@ -54,8 +54,11 @@ export class MainRecommendationViewModel {
   refresh(): Promise<void> {
     return this.disposed || this.coordinator === null ? Promise.resolve() : this.coordinator.refresh();
   }
-  feedback(poolItemId: string, kind: string): void {
-    if (!this.disposed && this.coordinator !== null) this.coordinator.recordFeedback(poolItemId, kind);
+  historySnapshot(): RecPoolItem[] {
+    return this.coordinator === null || this.coordinator.historyItems === undefined ? [] : this.coordinator.historyItems().map(copyItem);
+  }
+  async feedback(poolItemId: string, kind: string): Promise<void> {
+    if (!this.disposed && this.coordinator !== null) await this.coordinator.recordFeedback(poolItemId, kind);
   }
   expressDetected(): void {
     if (this.disposed || this.coordinator === null) return;

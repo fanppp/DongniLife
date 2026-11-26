@@ -1,0 +1,138 @@
+diff --git a/personal-intelligence-core/oh-package.json5 b/personal-intelligence-core/oh-package.json5
+index d8d3005..8763eac 100644
+--- a/personal-intelligence-core/oh-package.json5
++++ b/personal-intelligence-core/oh-package.json5
+@@ -1,6 +1,6 @@
+ {
+   "name": "@personal-intelligence/core",
+-  "version": "1.0.0",
++  "version": "1.0.2",
+   "description": "Portable personal intelligence core",
+   "main": "Index.ets",
+   "dependencies": {}
+diff --git a/personal-intelligence-core/src/main/ets/bootstrap/SqlRecommendationBootstrap.ts b/personal-intelligence-core/src/main/ets/bootstrap/SqlRecommendationBootstrap.ts
+index 3429c94..0c49e47 100644
+--- a/personal-intelligence-core/src/main/ets/bootstrap/SqlRecommendationBootstrap.ts
++++ b/personal-intelligence-core/src/main/ets/bootstrap/SqlRecommendationBootstrap.ts
+@@ -38,7 +38,10 @@ export interface SqlRecommendationRuntimeConfig {
+   decisionFingerprint?: PendingDecisionFingerprint;
+   audit: { nextId(): string; strategies: CandidateStrategyIdentity[]; access: RecommendationAuditAccess };
+ }
+-export interface SqlRecommendationRuntime { recommendations: RecommendationService; audit: RecommendationAuditService; }
++export interface SqlRecommendationRuntime {
++  recommendations: RecommendationService; audit: RecommendationAuditService;
++  isEligible(candidate: RecommendationCandidate, now: string): Promise<boolean>;
++}
+ 
+ export async function createSqlRecommendationRuntime(config: SqlRecommendationRuntimeConfig): Promise<SqlRecommendationRuntime> {
+   if (!config || !config.database || typeof config.database.transaction !== 'function' ||
+@@ -101,5 +104,11 @@ export async function createSqlRecommendationRuntime(config: SqlRecommendationRu
+       return audit.get(request.userId, request.id, auditConfig.access);
+     }
+   };
+-  return { recommendations, audit: auditService };
++  return { recommendations, audit: auditService,
++    isEligible: async (candidate: RecommendationCandidate, now: string): Promise<boolean> => {
++      const time = new Date(now); const expiry = new Date(candidate.validUntil);
++      if (!Number.isFinite(time.getTime()) || time.toISOString() !== now ||
++        !Number.isFinite(expiry.getTime()) || expiry.toISOString() !== candidate.validUntil || expiry.getTime() <= time.getTime()) return false;
++      return config.database.transaction(async (tx): Promise<boolean> => (await guard.checkCandidate(tx, candidate, now)).allowed);
++    } };
+ }
+diff --git a/personal-intelligence-core/src/main/ets/feedback/application/SubmitFeedback.ts b/personal-intelligence-core/src/main/ets/feedback/application/SubmitFeedback.ts
+index 053c31d..036acd7 100644
+--- a/personal-intelligence-core/src/main/ets/feedback/application/SubmitFeedback.ts
++++ b/personal-intelligence-core/src/main/ets/feedback/application/SubmitFeedback.ts
+@@ -5,7 +5,8 @@ export enum FeedbackType {
+   Completed = 'completed',
+   Ignored = 'ignored',
+   Deferred = 'deferred',
+-  Rejected = 'rejected'
++  Rejected = 'rejected',
++  Undone = 'undone'
+ }
+ 
+ export interface FeedbackInput {
+@@ -38,6 +39,7 @@ function feedbackTransition(type: FeedbackType): RecommendationTransition {
+     case FeedbackType.Ignored: return RecommendationTransition.Ignore;
+     case FeedbackType.Deferred: return RecommendationTransition.Defer;
+     case FeedbackType.Rejected: return RecommendationTransition.Reject;
++    case FeedbackType.Undone: return RecommendationTransition.Restore;
+   }
+   throw new Error('Invalid feedback type');
+ }
+@@ -56,6 +58,7 @@ export class SubmitFeedback {
+       (recommendation: Recommendation, associatedTaskId?: string): FeedbackMutation => {
+         if (recommendation.userId !== input.userId || recommendation.id !== input.recommendationId) throw new Error('Recommendation not found');
+         if (associatedTaskId !== undefined && !associatedTaskId.trim()) throw new Error('Invalid task association');
++        if (input.type === FeedbackType.Undone && associatedTaskId !== undefined) throw new Error('Task completion undo requires a task restore capability');
+         const feedback: FeedbackInput = { userId: input.userId, recommendationId: input.recommendationId,
+           requestId: input.requestId, type: input.type, occurredAt: input.occurredAt, scheduledAt: input.scheduledAt, reason: input.reason };
+         return { feedback, recommendation: recommendation.transition(action, input.occurredAt, input.scheduledAt),
+diff --git a/personal-intelligence-core/src/main/ets/recommendation/domain/FeedbackSuppressionPolicy.ts b/personal-intelligence-core/src/main/ets/recommendation/domain/FeedbackSuppressionPolicy.ts
+index ff86cdf..3ce7a5c 100644
+--- a/personal-intelligence-core/src/main/ets/recommendation/domain/FeedbackSuppressionPolicy.ts
++++ b/personal-intelligence-core/src/main/ets/recommendation/domain/FeedbackSuppressionPolicy.ts
+@@ -37,7 +37,8 @@ export class FeedbackSuppressionPolicy {
+       if (entry.kind === NegativeFeedbackKind.Rejected && entry.itemKey === candidate.itemKey) {
+         return { suppressed: true, reason: SuppressionReason.ItemRejected };
+       }
+-      if (entry.kind === NegativeFeedbackKind.NotInterested && at >= current - this.config.observationWindowMs && !seen.includes(entry.id)) {
++      // Explicit rejection also contributes to repeated disinterest in this category.
++      if (at >= current - this.config.observationWindowMs && !seen.includes(entry.id)) {
+         seen.push(entry.id); count++; latest = Math.max(latest, at);
+       }
+     }
+diff --git a/personal-intelligence-core/src/main/ets/recommendation/domain/RecommendationLifecycle.ts b/personal-intelligence-core/src/main/ets/recommendation/domain/RecommendationLifecycle.ts
+index c5bcc8e..bf4df90 100644
+--- a/personal-intelligence-core/src/main/ets/recommendation/domain/RecommendationLifecycle.ts
++++ b/personal-intelligence-core/src/main/ets/recommendation/domain/RecommendationLifecycle.ts
+@@ -13,6 +13,7 @@ export enum RecommendationStatus {
+ }
+ 
+ export enum RecommendationTransition {
++  Restore = 'restore',
+   Queue = 'queue',
+   Deliver = 'deliver',
+   Accept = 'accept',
+@@ -27,6 +28,10 @@ export enum RecommendationTransition {
+ }
+ 
+ export function transitionRecommendation(current: RecommendationStatus, action: RecommendationTransition): RecommendationStatus {
++  if (action === RecommendationTransition.Restore &&
++    [RecommendationStatus.Accepted, RecommendationStatus.Ignored, RecommendationStatus.Rejected, RecommendationStatus.Completed].includes(current)) {
++    return RecommendationStatus.Delivered;
++  }
+   switch (current) {
+     case RecommendationStatus.Candidate:
+       if (action === RecommendationTransition.Queue) return RecommendationStatus.Pending;
+@@ -48,6 +53,7 @@ export function transitionRecommendation(current: RecommendationStatus, action:
+       if (action === RecommendationTransition.Suppress) return RecommendationStatus.Suppressed;
+       break;
+     case RecommendationStatus.Accepted:
++      if (action === RecommendationTransition.Reject) return RecommendationStatus.Rejected;
+       if (action === RecommendationTransition.Start) return RecommendationStatus.InProgress;
+       if (action === RecommendationTransition.Complete) return RecommendationStatus.Completed;
+       if (action === RecommendationTransition.Expire) return RecommendationStatus.Expired;
+diff --git a/personal-intelligence-core/src/main/ets/recommendation/infrastructure/SqlNegativeFeedbackReader.ts b/personal-intelligence-core/src/main/ets/recommendation/infrastructure/SqlNegativeFeedbackReader.ts
+index 4b63e1f..a5e8d65 100644
+--- a/personal-intelligence-core/src/main/ets/recommendation/infrastructure/SqlNegativeFeedbackReader.ts
++++ b/personal-intelligence-core/src/main/ets/recommendation/infrastructure/SqlNegativeFeedbackReader.ts
+@@ -10,13 +10,15 @@ interface ScopeRow { domain: string; recommendationType: string; itemKey: string
+ 
+ export class SqlNegativeFeedbackReader {
+   async load(tx: SqlSession, candidate: RecommendationCandidate): Promise<NegativeFeedback[]> {
+-    const rows = await tx.query<FeedbackRow>('SELECT request_id AS requestId, feedback FROM pi_feedback WHERE user_id = ?', [candidate.userId]);
++    const rows = await tx.query<FeedbackRow>('SELECT request_id AS requestId, feedback FROM pi_feedback WHERE user_id = ? ORDER BY rowid DESC', [candidate.userId]);
+     const result: NegativeFeedback[] = [];
++    const undone = new Set<string>();
+     for (const row of rows) {
+       const feedback = JSON.parse(row.feedback) as FeedbackInput;
+       if (feedback.userId !== candidate.userId || feedback.requestId !== row.requestId ||
+         !Object.values(FeedbackType).includes(feedback.type)) throw new Error('Invalid feedback record');
+-      if (feedback.type !== FeedbackType.Rejected) continue;
++      if (feedback.type === FeedbackType.Undone) { undone.add(feedback.recommendationId); continue; }
++      if (feedback.type !== FeedbackType.Rejected || undone.has(feedback.recommendationId)) continue;
+       const scopes = await tx.query<ScopeRow>('SELECT domain, recommendation_type AS recommendationType, item_key AS itemKey FROM pi_recommendation_details WHERE recommendation_id = ? AND user_id = ?',
+         [feedback.recommendationId, candidate.userId]);
+       if (scopes.length !== 1) throw new Error('Missing feedback recommendation scope');

@@ -132,14 +132,18 @@ export class RecommendationCoordinatorService extends RecommendationCoordinatorP
     }
   }
 
-  recordFeedback(poolItemId: string, kind: string): void {
-    if (this.disposed) return;
+  historyItems(): RecPoolItem[] { return this.service.historyItems === undefined ? [] : this.service.historyItems(); }
+  recordFeedback(poolItemId: string, kind: string): Promise<void> {
+    if (this.disposed) return Promise.resolve();
     let generation = this.generation;
-    this.track(Promise.resolve().then(async (): Promise<void> => {
+    return this.track(Promise.resolve().then(async (): Promise<void> => {
       if (!this.isCurrent(generation)) return;
       await this.service.recordFeedback(poolItemId, kind);
       if (this.isCurrent(generation)) this.publishItems();
-    }).catch((e: Error): void => { if (this.isCurrent(generation)) this.logError('recommendation feedback failed', e); }));
+    }).catch((e: Error): void => {
+      if (this.isCurrent(generation)) this.logError('recommendation feedback failed', e);
+      throw e;
+    }));
   }
 
   trigger(trigger: RecTrigger): void {

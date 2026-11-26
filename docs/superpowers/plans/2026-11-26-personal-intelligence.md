@@ -18,7 +18,7 @@
 
 ## Tasks
 
-1. [x] Pin `entry/libs/personal_intelligence_core.har` and add its package dependency. Add a Node loader mapping the public core entry to the matching upstream source for integration verification. Record the source/artifact checksums.
+1. [x] Pin `entry/libs/personal_intelligence_core-1.0.2.har` and add its package dependency. Add a Node loader mapping the public core entry to the matching upstream source for integration verification. Record the source/artifact checksums.
 2. [x] Add failing tests in `tools/test_personal_intelligence.mjs` for missing identity, session change during transaction, isolation and cache invalidation. Implement `intelligence/IntelligenceSession.ets` and guarded database lifetime; run the tests.
 3. [x] Test idempotent source import, updated/deleted source retraction and real core Memory query. Implement `IntelligenceMemory.ets`, mapping and reconciliation through public bootstrap services. Run SQLite integration tests after each behavior.
 4. [x] Test evaluate/deliver/feedback via real core, rejecting foreign-user IDs and suppressing rejected candidates. Implement `IntelligenceRecommendations.ets` and preserve meal/express/trip generation in a port adapter.

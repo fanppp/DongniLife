@@ -56,7 +56,10 @@ export struct HomePage {
     async (concern: HomeComfortConcern, history: HomeComfortChatMessage[]): Promise<string> => '';
   onSetRecommendationCompleted: (id: string, completed: boolean) => void = (id: string, completed: boolean) => {};
   @Prop momentRecommendations: RecPoolItem[] = [];
-  onMomentFeedback: (poolItemId: string, kind: string) => void = (poolItemId: string, kind: string) => {};
+  @Prop momentFeedbackHistory: RecPoolItem[] = [];
+  @State momentHistoryVisible: boolean = false;
+  @State momentFeedbackBusy: boolean = false;
+  onMomentFeedback: (poolItemId: string, kind: string) => Promise<void> = async (_poolItemId: string, _kind: string): Promise<void> => {};
   @Prop avatarVersions: AvatarVersionViewModel[] = [];
   onGenerateAvatar: (mode: AvatarGenerationMode, sourceImage: string) => Promise<void> =
     async (mode: AvatarGenerationMode, sourceImage: string) => {};
@@ -1751,15 +1754,22 @@ export struct HomePage {
   }
 
   @Builder MomentFeedbackButton(poolItemId: string, label: string, kind: string) {
-    Text(label)
+    Button(label)
       .fontSize(12)
       .fontWeight(FontWeight.Medium)
       .fontColor(AppTheme.text('#6658D9'))
       .padding({ left: 12, right: 12, top: 6, bottom: 6 })
       .backgroundColor(AppTheme.background('#EEECFF'))
       .borderRadius(14)
-      .onClick(() => {
-        this.onMomentFeedback(poolItemId, kind);
+      .enabled(!this.momentFeedbackBusy)
+      .onClick(async (): Promise<void> => {
+        this.momentFeedbackBusy = true;
+        try {
+          await this.onMomentFeedback(poolItemId, kind);
+          showToastSafely(kind === 'undo' ? '已撤销；仍有效的推荐会恢复显示' : '反馈已保存，可在“反馈记录”中查看和撤销', 2200);
+        } catch (error) {
+          showToastSafely('反馈未保存：' + (error as Error).message, 3000);
+        } finally { this.momentFeedbackBusy = false; }
       })
   }
 
@@ -1797,7 +1807,7 @@ export struct HomePage {
       .margin({ top: 8 })
 
       Row({ space: 8 }) {
-        this.MomentFeedbackButton(item.candidate.id, '有用', REC_FEEDBACK_USEFUL)
+        this.MomentFeedbackButton(item.candidate.id, item.state === 'useful' ? '已标记有用' : '有用', REC_FEEDBACK_USEFUL)
         this.MomentFeedbackButton(item.candidate.id, '不感兴趣', REC_FEEDBACK_DISMISSED)
         this.MomentFeedbackButton(item.candidate.id, '已完成', REC_FEEDBACK_COMPLETED)
       }
@@ -1815,7 +1825,7 @@ export struct HomePage {
 
   // 「此刻推荐」section（设计稿 §9 P1）：空池时整块隐藏（§7.1 空池契约）。
   @Builder MomentRecommendationSection() {
-    if (this.momentRecommendations.length > 0) {
+    if (this.momentRecommendations.length > 0 || this.momentFeedbackHistory.length > 0) {
       Column() {
         Row() {
           Text('此刻推荐')
@@ -1823,12 +1833,31 @@ export struct HomePage {
             .fontWeight(FontWeight.Bold)
             .fontColor(AppTheme.text('#11182F'))
             .layoutWeight(1)
+          Button(this.momentHistoryVisible ? '收起记录' : '反馈记录（' + this.momentFeedbackHistory.length.toString() + '）')
+            .fontSize(12).height(32).fontColor(AppTheme.text('#6658D9'))
+            .backgroundColor(AppTheme.background('#EEECFF'))
+            .onClick((): void => { this.momentHistoryVisible = !this.momentHistoryVisible; })
         }
         .width('100%')
 
         ForEach(this.momentRecommendations, (item: RecPoolItem) => {
           this.MomentRecommendationCard(item)
         }, (item: RecPoolItem): string => item.candidate.id + '-' + item.state + '-' + item.createdAt)
+        if (this.momentHistoryVisible) {
+          Text('已完成、不感兴趣和有用的记录都保存在这里，误点可撤销。')
+            .fontSize(12).fontColor(AppTheme.text('#7B8290')).width('100%').margin({ top: 12 })
+          ForEach(this.momentFeedbackHistory, (item: RecPoolItem) => {
+            Column({ space: 8 }) {
+              Text(item.candidate.title).fontSize(15).fontWeight(FontWeight.Medium)
+                .fontColor(AppTheme.text('#11182F')).width('100%')
+              Text((item.state === 'completed' ? '已完成' : item.state === 'dismissed' ? '不感兴趣' : '有用') +
+                ' · ' + new Date(item.createdAt).toLocaleString())
+                .fontSize(12).fontColor(AppTheme.text('#7B8290')).width('100%')
+              this.MomentFeedbackButton(item.candidate.id, '撤销', 'undo')
+            }.width('100%').padding(14).backgroundColor(AppTheme.background(Color.White))
+              .borderRadius(14).alignItems(HorizontalAlign.Start).margin({ top: 10 })
+          }, (item: RecPoolItem): string => item.candidate.id + '-' + item.state + '-' + item.createdAt)
+        }
       }
       .alignItems(HorizontalAlign.Start)
       .width('92%')

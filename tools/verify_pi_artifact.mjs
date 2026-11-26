@@ -20,10 +20,10 @@ async function sourceDigest(root) {
   return digest(hashes.join('\n'));
 }
 export async function verifyPersonalIntelligenceArtifact(record = false) {
-  const actual = { package: '@personal-intelligence/core', version: '1.0.0+dongnilife.source-recorded',
-    harSha256: digest(await readFile(new URL('../entry/libs/personal_intelligence_core.har', import.meta.url))),
+  const actual = { package: '@personal-intelligence/core', version: '1.0.2+dongnilife.feedback-undo',
+    harSha256: digest(await readFile(new URL('../entry/libs/personal_intelligence_core-1.0.2.har', import.meta.url))),
     sourceSha256: await sourceDigest(coreSourceRoot),
-    patch: 'tools/patches/personal-intelligence-source-recorded.patch' };
+    patches: ['tools/patches/personal-intelligence-source-recorded.patch', 'tools/patches/personal-intelligence-feedback-undo.patch'] };
   if (record) await writeFile(manifestUrl, JSON.stringify(actual, null, 2) + '\n');
   else {
     const expected = JSON.parse(await readFile(manifestUrl, 'utf8'));

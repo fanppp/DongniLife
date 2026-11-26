@@ -5,6 +5,7 @@ import { IntelligenceObservation } from './IntelligenceMemory';
 import { IntelligenceProposal, IntelligenceCard } from './IntelligenceRecommendations';
 import { HarmonyIntelligenceRuntime } from './HarmonyIntelligenceRuntime';
 import { personalIntelligenceSession } from './IntelligenceSession';
+import { AppLogger } from '../utils/AppLogger';
 
 export class IntelligenceRecommendationAdapter implements RecommendationPort {
   private runtime: HarmonyIntelligenceRuntime | undefined;
@@ -72,25 +73,30 @@ export class IntelligenceRecommendationAdapter implements RecommendationPort {
   }
   poolItems(): RecPoolItem[] {
     if (this.runtime === undefined) return [];
-    return this.runtime.recommendations.items().map((card: IntelligenceCard): RecPoolItem => ({
+    return this.runtime.recommendations.items().map((card: IntelligenceCard): RecPoolItem => this.toPoolItem(card));
+  }
+  historyItems(): RecPoolItem[] {
+    if (this.runtime === undefined) return [];
+    return this.runtime.recommendations.historyItems().map((card: IntelligenceCard): RecPoolItem => this.toPoolItem(card));
+  }
+  private toPoolItem(card: IntelligenceCard): RecPoolItem {
+    return {
       candidate: { id: card.id, scenarioId: card.proposal.scenarioId, title: card.proposal.title, desc: card.proposal.desc,
         reason: card.proposal.reason, topic: card.proposal.key, category: card.proposal.domain, generatedBy: 'personal-intelligence',
         evidence: card.proposal.evidenceIds.map((id: string): RecEvidence => ({ ref: id, label: '相关个人记忆' })) },
-      score: 1, createdAt: card.createdAt, expiresAt: card.proposal.expiresAt, state: card.state }));
+      score: 1, createdAt: card.feedbackAt ?? card.createdAt, expiresAt: card.proposal.expiresAt, state: card.state };
   }
   recordFeedback(poolItemId: string, kind: string): Promise<void> {
     return this.serial(async (): Promise<void> => {
       const runtime = await HarmonyIntelligenceRuntime.open(this.context());
-      // Candidate IDs for the legacy signal hooks are proposal keys, not core recommendation IDs.
-      const candidate = this.poolItems().find((item: RecPoolItem): boolean => item.candidate.id === poolItemId);
       await runtime.recommendations.feedback(poolItemId, kind);
-      await runtime.events.flush();
-      if (candidate === undefined) return;
-      const scenario = this.scenarios.find((item: RecScenario): boolean => item.id === candidate.candidate.scenarioId);
-      if (scenario !== undefined && scenario.onFeedback !== undefined) {
-        const legacy: RecCandidate = candidate.candidate; legacy.id = legacy.topic;
-        scenario.onFeedback(kind, legacy);
+      try { await runtime.events.flush(); } catch (error) {
+        // Feedback is already committed. Durable events will retry on refresh;
+        // a downstream retry must not make a successful click appear to fail.
+        AppLogger.warnCause('PersonalIntelligence', 'Feedback saved; event processing will retry', error as Error);
       }
+      // Core feedback controls visibility. Do not destructively consume source
+      // signals: users must be able to undo a mistaken completion.
     });
   }
   dispose(): void { this.unsubscribe(); this.runtime = undefined; }
