@@ -4,6 +4,15 @@ import { util } from '@kit.ArkTS';
 import { AppTheme } from '../../utils/AppTheme';
 import { AppHeader } from '../../components/AppHeader';
 import { FrostedPage } from '../../components/FrostedPage';
+import { DuplicateRecordHost } from '../../components/DuplicateRecordHost';
+import { RunCancellationToken } from '../../agent-core/runtime/CancellationToken';
+import { HarmonyIntelligenceRuntime } from '../../intelligence/HarmonyIntelligenceRuntime';
+import { HealthMealService } from '../../services/health/HealthMealService';
+import { RecordSaveCancelledError } from '../../domain/records/RecordSaveCancelledError';
+import { ExpressRecordService } from '../../services/records/ExpressRecordService';
+import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
+import { personalIntelligenceSession } from '../../intelligence/IntelligenceSession';
+import { recordOwnerKey } from '../../domain/records/RecordOwnerKey';
 import { GalleryPreviewImage } from '../../components/GalleryPreviewImage';
 import { AiLoginGuard } from '../../components/AiLoginGuard';
 import { AiGeneratedBadge } from '../../components/AiGeneratedBadge';
@@ -105,7 +114,10 @@ struct ShareResultPage {
     applyPageStatusBar(this.getUIContext(), PAGE_BACKGROUND_COLOR);
   }
 
+  private readonly recordCancellation: RunCancellationToken = new RunCancellationToken();
+  @State private savingRecords: boolean = false;
   aboutToDisappear(): void {
+    this.recordCancellation.cancel();
     this.dismissWithoutSaving();
   }
 
@@ -273,6 +285,7 @@ struct ShareResultPage {
   }
 
   private dismissWithoutSaving(): void {
+    this.recordCancellation.cancel();
     if (this.dismissed) return;
     this.dismissed = true;
     if (this.analyzer !== null) this.analyzer.cancelLocationRequests();
@@ -310,20 +323,26 @@ struct ShareResultPage {
     });
   }
 
-  private doSave(asTodo: boolean): void {
-    this.dismissed = true;
+  private async doSave(asTodo: boolean): Promise<void> {
+    if (this.savingRecords) return;
+    this.savingRecords = true;
     let savedCount = 0;
     try {
+      const allowLegacyWrite = await this.prepareRecordServices();
       for (let i = 0; i < this.items.length; i++) {
-        ShareMemoryWriter.save(this.filesDir, this.items[i].result, this.items[i].insight, asTodo);
+        await ShareMemoryWriter.saveChecked(this.filesDir, this.items[i].result, this.items[i].insight, asTodo, this.recordCancellation, allowLegacyWrite);
         savedCount += 1;
       }
     } catch (e) {
+      this.savingRecords = false;
+      if (e instanceof RecordSaveCancelledError) { showToastSafely(e.message, 1800); return; }
       AppLogger.errorCause('Share', 'Save share memory failed', e as Error);
       showToastSafely('保存失败：' + (e as Error).message, 2500);
       this.dismissed = false;
       return;
     }
+    this.dismissed = true;
+    this.savingRecords = false;
     // 通知 Index 触发采集同步：daily-log 新条目由索引管线提取事实/待办并更新推荐。
     AppStorage.setOrCreate(SHARE_MEMORY_SAVE_REQUEST_KEY, this.token.length > 0 ? this.token : String(Date.now()));
     ShareImageBridge.clearRequestIfMatches(this.requestRaw);
@@ -379,14 +398,27 @@ struct ShareResultPage {
   private async runIntent(proposal: ShareIntentProposal): Promise<void> {
     this.executingUid = proposal.uid;
     try {
-      let message = await ShareIntentRouter.execute(this.filesDir, proposal);
+      const allowLegacyWrite = await this.prepareRecordServices();
+      if (proposal.intentType === 'trip' && !allowLegacyWrite) throw new Error('本机旧行程归属于另一个账号，未写入公共行程目录。');
+      let message = await ShareIntentRouter.execute(this.filesDir, proposal, this.recordCancellation);
       this.executedUids = this.executedUids.concat(proposal.uid);
       showToastSafely(message, 2000);
     } catch (e) {
+      if (e instanceof RecordSaveCancelledError) { showToastSafely(e.message, 1800); this.executingUid = ''; return; }
       AppLogger.errorCause('Share', 'Execute share intent failed', e as Error);
       showToastSafely('执行失败：' + (e as Error).message, 2500);
     }
     this.executingUid = '';
+  }
+  private async prepareRecordServices(): Promise<boolean> {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    await HarmonyIntelligenceRuntime.open(context);
+    const allowLegacy = HarmonyIntelligenceRuntime.mayImportLocalData(context);
+    if (allowLegacy) {
+      HealthMealService.authorizeLegacyMigration(this.filesDir);
+      ExpressRecordService.importLegacy(this.filesDir, new DataManagerStorage(), recordOwnerKey(personalIntelligenceSession.require()));
+    }
+    return allowLegacy;
   }
 
   private dismissIntent(proposal: ShareIntentProposal): void {
@@ -722,6 +754,7 @@ struct ShareResultPage {
 
   build() {
     Stack() {
+      DuplicateRecordHost()
       FrostedPage({
         pageBackgroundColor: PAGE_BACKGROUND_COLOR,
         scrollers: [this.pageScroller],

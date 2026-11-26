@@ -3,6 +3,8 @@ import { parseNumberedEntries } from '../datamanager/DataManagerUtils';
 import { NumberedEntry } from '../datamanager/DataManagerTypes';
 import { ShareInsight } from './ShareInsightService';
 import { GalleryAnalysisResult } from './gallery/GalleryTypes';
+import { ShareIntentRouter, ShareIntentProposal } from './ShareIntentRouter';
+import { CancellationToken } from '../agent-core/runtime/CancellationToken';
 
 // 分享确认内容写入个人记忆（PRD 8.5 步骤 8）：
 // 以编号条目追加到 daily-log 的分享命名空间文件，标记 daily 变更，
@@ -11,6 +13,35 @@ import { GalleryAnalysisResult } from './gallery/GalleryTypes';
 // 用户在结果页点「添加取件提醒」才写 express 信号）。
 export class ShareMemoryWriter {
   private static readonly RELATIVE_PREFIX: string = 'app-share__manual__';
+  static async saveChecked(filesDir: string, result: GalleryAnalysisResult, insight: ShareInsight,
+    asTodo: boolean, cancellation?: CancellationToken, allowLegacyWrite: boolean = true): Promise<string> {
+    if (cancellation !== undefined) cancellation.throwIfCancelled();
+    if (asTodo && insight.todo !== null && insight.todo.type === 'pickup') {
+      let express = ShareIntentRouter.buildProposals(result, insight).find((proposal: ShareIntentProposal): boolean => proposal.intentType === 'express');
+      // Model output may describe a pickup task without a separate express intent.
+      // Keep that path behind the same original-image comparison and confirmation.
+      if (express === undefined && /快递|取件|驿站|运单/.test(insight.todo.text + result.title + result.summary)) {
+        const fields: Record<string, string> = {};
+        fields['station'] = insight.structured.place.length > 0 ? insight.structured.place : insight.todo.text;
+        fields['pickup_code'] = '';
+        fields['tracking_number'] = insight.structured.order;
+        express = { uid: result.id + '#express#fallback', intentType: 'express', title: '快递取件', summary: insight.todo.text,
+          actionLabel: '添加取件提醒', fields, imageUri: result.uri };
+      }
+      if (express !== undefined) {
+        await ShareIntentRouter.execute(filesDir, express, cancellation);
+        // The express signal is the actionable pickup record. Do not also create
+        // an independent daily-log pickup task for the same confirmed operation.
+        return 'express:' + express.uid;
+      }
+    }
+    if (!allowLegacyWrite) throw new Error('本机采集记录归属于另一个账号，未写入公共记录目录。');
+    const storage = new DataManagerStorage();
+    const relativePath = ShareMemoryWriter.todayKey() + '/' + ShareMemoryWriter.RELATIVE_PREFIX + (asTodo ? 'todo' : 'fact') + '.md';
+    const existing = storage.readText(storage.join(filesDir, 'workflows', 'daily-log', relativePath), '');
+    if (existing.includes('，' + result.id + '）')) return relativePath;
+    return ShareMemoryWriter.save(filesDir, result, insight, asTodo);
+  }
 
   static save(filesDir: string, result: GalleryAnalysisResult, insight: ShareInsight,
     asTodo: boolean): string {

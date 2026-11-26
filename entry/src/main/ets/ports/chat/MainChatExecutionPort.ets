@@ -10,6 +10,7 @@ export interface MainChatExecutionRequest {
   messages: CloudChatMessage[];
   requestText: string;
   imageDataUrls: string[];
+  imagePaths?: string[];
   onPluginError: (message: string) => void;
   onEvent: (event: ChatOrchestratorEvent) => void;
 }

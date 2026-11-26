@@ -138,8 +138,8 @@ export class ShareInsightService {
       '- todo：如果截图里有明确要办的事，给 {"type":"attend","deadline":"YYYY-MM-DD 或空","text":"要做的事"}；没有给 null。type 只能从 buy、pay、pickup、order、renew、book、repair、appointment、attend、plan、depart、check_in、reimburse、other 中选；\n' +
       '- intents：截图里可执行的结构化意图，数组，最多 3 条，按把握程度降序。每条：{"type":"trip|express|food","confidence":0.9,"detail":"一句话","fields":{...}}。' +
       'type=trip（车票/机票/酒店确认单/行程单）时 fields 给 {"destination":"标准城市名，如：杭州，不要区县或景点名","start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD 或空"}；' +
-      'type=express（快递单/取件通知）时 fields 给 {"station":"驿站或地点","pickup_code":"取件码或空","picked_up":"true 或 false"}，已取件的不输出此意图；' +
-      'type=food（外卖订单/餐厅小票/食物照片）时 fields 给 {"meal":"早餐|午餐|晚餐|宵夜 或空","foods":"食物简述","time":"YYYY-MM-DD HH:mm 或空"}；' +
+      'type=express（快递单/取件通知）时 fields 给 {"station":"驿站或地点","pickup_code":"取件码或空","tracking_number":"运单号或空","picked_up":"true 或 false"}，已取件的不输出此意图；' +
+      'type=food（外卖订单/餐厅小票/食物照片）时 fields 给 {"meal":"早餐|午餐|晚餐|夜宵|闲时 或空","foods":"食物简述","time":"YYYY-MM-DD HH:mm 或空","foods_json":"JSON数组编码为字符串"}。foods_json每项包含name食物名、portion份量说明、可选calories热量kcal/protein蛋白质g/fat脂肪g/carbs碳水g，以及nutritionSource为user（明确标注数值）、estimate（估算）或unknown（无法判断，省略数值）。数值是该份食物总量，不把未知值填0，估算必须标estimate；' +
       '没有可执行意图给空数组。不确定就降低 confidence，不要编造字段；\n' +
       '- time/place/persons/amount/order/travel：从内容中提取的时间、地点、人物、金额、订单号、行程信息，字符串，没有给空字符串。';
   }

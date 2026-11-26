@@ -6,6 +6,8 @@ import { showToastSafely } from '../../utils/PromptSafe';
 import { AgentMemoryEntry } from '../../services/agent/AgentMemory';
 import { AgentOperationCancelledError } from '../../domain/agent/AgentOperationCancelledError';
 import { ChatPage } from '../chat/ChatPage';
+import { HealthMealPanel } from '../../components/health/HealthMealPanel';
+import { MealDraft, MealRecord } from '../../domain/health/MealModels';
 import { subAgentChatMessages } from './SubAgentChatMessages';
 import { CHAT_IMAGE_ATTACHMENT_MAX_COUNT } from '../../domain/chat/ChatImagePolicy';
 import {
@@ -26,6 +28,13 @@ const AGENT_ICON_TEXT: Record<string, string> = { 'health': '健', 'travel': '�
 
 @Component
 export struct AgentsPage {
+  loadMeals: () => Promise<MealRecord[]> = async (): Promise<MealRecord[]> => [];
+  saveMeal: (id: string, draft: MealDraft, images: string[], canContinue?: () => boolean) => Promise<void> = async (): Promise<void> => {};
+  deleteMeal: (id: string, canContinue?: () => boolean) => Promise<void> = async (): Promise<void> => {};
+  @State private mealRecords: MealRecord[] = [];
+  @State private mealLoadError: string = '';
+  @Prop @Watch('onMealRevisionChanged') mealRecordsRevision: number = 0;
+  onCancelPending: () => void = (): void => {};
   @Prop overviews: AgentOverview[] = [];
   @Prop navigationBottomInset: number = 0;
   @Prop @Watch('onInitialAgentIdChanged') initialAgentId: string = '';
@@ -47,7 +56,7 @@ export struct AgentsPage {
   selectAttachments: (source: string, current: string[]) => Promise<string[]> =
     async (_source: string, current: string[]): Promise<string[]> => current;
   // 与子智能体对话：发本轮文本（可带图 URI），多轮历史由底座持久化。
-  sendChat: (agentId: string, text: string, imageUris: string[], onText?: (text: string) => void) => Promise<string> =
+  sendChat: (agentId: string, text: string, imageUris: string[], onText?: (text: string) => void, canContinue?: () => boolean) => Promise<string> =
     (): Promise<string> => {
       return Promise.resolve('');
     };
@@ -67,7 +76,7 @@ export struct AgentsPage {
   aboutToAppear(): void {
     if (this.isActive) this.onActiveChanged();
   }
-  aboutToDisappear(): void { this.chatGeneration++; this.streamActive = false; }
+  aboutToDisappear(): void { this.onCancelPending(); this.chatGeneration++; this.streamActive = false; }
 
   private onInitialAgentIdChanged(): void {
     if (this.initialAgentId.length === 0) { this.handledInitialAgentId = ''; return; }
@@ -79,6 +88,8 @@ export struct AgentsPage {
 
   private onActiveChanged(): void {
     if (!this.isActive) {
+      this.onCancelPending();
+      this.mealRecords = [];
       this.chatGeneration++;
       this.chatBusy = false;
       this.streamActive = false;
@@ -89,7 +100,11 @@ export struct AgentsPage {
       this.openAgent(this.initialAgentId);
     } else if (this.selectedAgentId.length > 0) {
       this.reloadVisibleHistory();
+      if (this.selectedAgentId === 'health' && this.detailVisible) this.openDetails();
     }
+  }
+  private onMealRevisionChanged(): void {
+    if (this.isActive && this.selectedAgentId === 'health' && this.detailVisible) this.openDetails();
   }
 
   private async reloadVisibleHistory(): Promise<void> {
@@ -112,6 +127,8 @@ export struct AgentsPage {
   }
 
   private async openAgent(agentId: string): Promise<void> {
+    if (this.selectedAgentId.length > 0) this.onCancelPending();
+    this.mealRecords = [];
     this.detailVisible = false;
     this.streamActive = false;
     let generation = ++this.chatGeneration;
@@ -133,6 +150,7 @@ export struct AgentsPage {
   }
 
   private closeAgent(): void {
+    this.onCancelPending();
     this.streamActive = false;
     this.chatGeneration++;
     this.selectedAgentId = '';
@@ -141,6 +159,17 @@ export struct AgentsPage {
     this.chatInput = '';
     this.pendingImageUris = [];
     this.chatBusy = false;
+    this.mealRecords = [];
+  }
+  private async openDetails(): Promise<void> {
+    this.detailVisible = true;
+    if (this.selectedAgentId !== 'health') return;
+    const generation = this.chatGeneration;
+    this.mealLoadError = '';
+    try {
+      const records = await this.loadMeals();
+      if (generation === this.chatGeneration && this.selectedAgentId === 'health') this.mealRecords = records;
+    } catch (error) { this.mealLoadError = (error as Error).message; }
   }
 
   private async clearChatHistory(): Promise<void> {
@@ -205,7 +234,7 @@ export struct AgentsPage {
         const turns = this.chatTurns.slice(0, replyIndex);
         turns.push({ role: 'assistant', text: content });
         this.chatTurns = turns; this.streamActive = true;
-      });
+      }, (): boolean => generation === this.chatGeneration && this.isActive && this.selectedAgentId === agentId);
       if (generation !== this.chatGeneration) return;
       this.chatTurns = this.chatTurns.slice(0, replyIndex).concat([{ role: 'assistant', text: reply } as AgentChatTurn]);
       this.streamActive = false;
@@ -393,10 +422,31 @@ export struct AgentsPage {
       .width('92%')
       .margin({ top: 12 })
 
-    this.SectionLabel('记忆条目')
-    this.MemoryList(detail.memoryEntries)
-    this.SectionLabel('任务记录（审计）')
-    this.AuditList(detail.audits)
+    if (detail.id === 'health') {
+      if (this.mealLoadError.length > 0) {
+        Text('读取用餐历史失败：' + this.mealLoadError).fontSize(13).fontColor(AppTheme.text('#E5484D')).width('92%')
+        Button('重新读取').onClick((): void => { this.openDetails(); })
+      } else {
+        HealthMealPanel({ records: this.mealRecords,
+          onSave: async (id: string, draft: MealDraft, imageUris: string[]): Promise<void> => {
+            const generation = this.chatGeneration;
+            await this.saveMeal(id, draft, imageUris, (): boolean => this.isActive && this.detailVisible && generation === this.chatGeneration);
+            if (generation === this.chatGeneration) this.mealRecords = await this.loadMeals();
+          },
+          onDelete: async (id: string): Promise<void> => {
+            const generation = this.chatGeneration;
+            await this.deleteMeal(id, (): boolean => this.isActive && this.detailVisible && generation === this.chatGeneration);
+            if (generation === this.chatGeneration) this.mealRecords = await this.loadMeals();
+          },
+          onPickImages: (): Promise<string[]> => this.pickImages(1)
+        })
+      }
+    } else {
+      this.SectionLabel('记忆条目')
+      this.MemoryList(detail.memoryEntries)
+      this.SectionLabel('任务记录（审计）')
+      this.AuditList(detail.audits)
+    }
   }
 
   @Builder PageContent() {
@@ -439,7 +489,7 @@ export struct AgentsPage {
         onClearImageAttachment: (): void => { this.pendingImageUris = []; },
         onRunCloudPlanner: async (): Promise<void> => { await this.sendChatMessage(); },
         onBack: (): void => { this.closeAgent(); },
-        onDetails: (): void => { this.detailVisible = true; }
+        onDetails: (): void => { this.openDetails(); }
       })
     } else {
     FrostedPage({

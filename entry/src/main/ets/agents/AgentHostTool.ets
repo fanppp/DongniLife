@@ -124,6 +124,7 @@ export function createAskAgentTool(registry: AgentTargetRegistry): ChatTool {
         let images: AgentImageAttachments | undefined = undefined;
         if (dataUrls.length > 0) {
           let attachments: AgentImageAttachments = { dataUrls: dataUrls };
+          if (ctx.imagePaths !== undefined && ctx.imagePaths.length > 0) attachments.originalPaths = ctx.imagePaths.slice();
           images = attachments;
         }
         let ownedTarget: AgentExecutionTarget = target;

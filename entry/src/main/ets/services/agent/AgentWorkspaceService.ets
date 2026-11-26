@@ -9,6 +9,9 @@ import { CHAT_MESSAGE_KIND_CHAT } from '../../domain/chat/ChatSessionTypes';
 import { PhotoPickerPort } from '../../ports/platform/PhotoPickerPort';
 import { AppLogger } from '../../utils/AppLogger';
 import { AgentWorkspacePort } from '../../ports/agent/AgentWorkspacePort';
+import { MealDraft, MealRecord } from '../../domain/health/MealModels';
+import { HealthMealService } from '../health/HealthMealService';
+import { RunCancellationToken } from '../../agent-core/runtime/CancellationToken';
 
 export interface AgentWorkspaceConfig {
   filesDir: string;
@@ -22,6 +25,7 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
   private config: AgentWorkspaceConfig;
   private photoPicker: PhotoPickerPort;
   private disposed: boolean = false;
+  private recordCancellation: RunCancellationToken | undefined;
   private ownedTargets: AgentExecutionTarget[] = [];
   private cleanupTargets: AgentExecutionTarget[] = [];
   private pendingSends: Promise<void>[] = [];
@@ -37,6 +41,18 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
   }
 
   overviews(): AgentOverview[] { return this.directory.overviews(this.config.filesDir); }
+  mealRecords(): Promise<MealRecord[]> { return HealthMealService.forDirectory(this.config.filesDir).list(); }
+  async saveMeal(id: string, draft: MealDraft, imageUris: string[]): Promise<void> {
+    if (this.disposed) throw new Error('页面已关闭');
+    this.recordCancellation = new RunCancellationToken();
+    const saved = await HealthMealService.forDirectory(this.config.filesDir).save(draft, imageUris, [], id.length === 0 ? undefined : id, this.recordCancellation);
+    if (saved === null) throw new Error('已取消本次记录，原记录保持不变');
+  }
+  deleteMeal(id: string): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error('页面已关闭'));
+    this.recordCancellation = new RunCancellationToken();
+    return HealthMealService.forDirectory(this.config.filesDir).remove(id, this.recordCancellation);
+  }
 
   memoryEntries(agentId: string): AgentMemoryEntry[] {
     return this.directory.readMemory(agentId, this.config.filesDir);
@@ -128,6 +144,7 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
   }
 
   cancelActive(): void {
+    this.recordCancellation?.cancel();
     let targets = this.ownedTargets.slice();
     for (let i = 0; i < targets.length; i++) {
       try { targets[i].abort(); } catch (error) { AppLogger.warnCause('Agent.Workspace', 'cancel failed', error as Error); }

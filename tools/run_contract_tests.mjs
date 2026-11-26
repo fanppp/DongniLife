@@ -557,7 +557,7 @@ const agentPageMethodsEnd = agentsPageSource.indexOf('  @Builder PageHeader()', 
 assert.ok(agentPageMethodsStart >= 0 && agentPageMethodsEnd > agentPageMethodsStart);
 const { AgentPageLifecycleTest } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
   `const AGENT_ICON_TEXT = {}, SUB_AGENT_CHAT_IMAGE_MAX = 4, showToastSafely = () => {};\n` +
-  `class AgentPageLifecycleTest { constructor() { this.initialAgentId = ''; this.handledInitialAgentId = ''; this.isActive = true; this.selectedAgentId = 'health'; this.chatGeneration = 0; this.chatBusy = false; this.chatTurns = []; this.chatInput = 'draft'; this.pendingImageUris = ['image']; this.pageScroller = { scrollTo() {} }; }\n` +
+  `class AgentPageLifecycleTest { constructor() { this.initialAgentId = ''; this.handledInitialAgentId = ''; this.isActive = true; this.selectedAgentId = 'health'; this.chatGeneration = 0; this.chatBusy = false; this.chatTurns = []; this.chatInput = 'draft'; this.pendingImageUris = ['image']; this.onCancelPending = () => {}; this.pageScroller = { scrollTo() {} }; }\n` +
   agentsPageSource.slice(agentPageMethodsStart, agentPageMethodsEnd) + '\n} export { AgentPageLifecycleTest };',
   { mode: 'strip' })).toString('base64')}`);
 workspaceSource = workspaceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
@@ -879,7 +879,7 @@ const { CopyFileTest } = await import(`data:text/javascript;base64,${Buffer.from
 chatImagePolicySource = chatImagePolicySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 chatImageSource = chatImageSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatImageContextUseCase } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
-  `const chatMessageImagePaths = message => message.imagePaths || [];\n` + chatImagePolicySource + chatImageSource, { mode: 'strip' })).toString('base64')}`);
+  `const chatMessageImagePaths = message => message.imagePaths || (message.imagePath ? [message.imagePath] : []);\n` + chatImagePolicySource + chatImageSource, { mode: 'strip' })).toString('base64')}`);
 avatarImageSource = avatarImageSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { PrepareAvatarImageUseCase } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(avatarImageSource, { mode: 'strip' })).toString('base64')}`);
 projectionSource = projectionSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
@@ -4733,6 +4733,15 @@ const tests = [
     assert.equal(normalized.messages[0].content[0].text, '请分析这张图片。');
     assert.equal(normalized.messages[0].content.length, 10);
   }],
+  ['CHAT-IMAGE-02 original paths stay paired with deduplicated payloads and legacy single images', async () => {
+    const useCase = new ChatImageContextUseCase({ async encodeUri() { return 'data:image/jpeg;base64,same'; } });
+    const messages = [{ role: 'user', content: '食物' }];
+    const paired = await useCase.prepare(messages, { content: '食物', imagePaths: ['original-a', 'original-b'] }, () => {});
+    assert.deepEqual(paired.imageDataUrls, ['data:image/jpeg;base64,same']);
+    assert.deepEqual(paired.imagePaths, ['original-a']);
+    const legacy = await useCase.prepare(messages, { content: '食物', imagePath: 'legacy-original' }, () => {});
+    assert.deepEqual(legacy.imagePaths, ['legacy-original']);
+  }],
   ['AVATAR-IMAGE-01 prepares reference images through the injected encoder', async () => {
     const calls = [];
     const useCase = new PrepareAvatarImageUseCase({ async encodeUri(uri) { calls.push(uri); return 'encoded'; } });
@@ -5484,6 +5493,13 @@ const tests = [
     assert.deepEqual(page.pendingImageUris, ['image']);
     assert.equal(page.chatBusy, false);
   }],
+  ['AGENT-PAGE-02 closing an agent cancels its pending work before returning to the list', async () => {
+    const page = new AgentPageLifecycleTest(); let cancelled = 0;
+    page.onCancelPending = () => { cancelled++; };
+    const before = page.chatGeneration;
+    page.closeAgent();
+    assert.equal(cancelled, 1); assert.equal(page.selectedAgentId, ''); assert.ok(page.chatGeneration > before);
+  }],
   ['AGENT-WORKSPACE-02 history waits for its own run and busy clear is rejected', async () => {
     let release, reads = 0, clears = 0, historyDone = false;
     const target = { isBusy: false, prompt() { this.isBusy = true; return new Promise(resolve => { release = () => {
@@ -5549,6 +5565,29 @@ const tests = [
       assert.deepEqual(deleted, ['file:///sandbox/assets/a.jpg']);
       assert.equal(target.isBusy, false);
     } finally { delete globalThis.__agentTargetTest; }
+  }],
+  ['AGENT-ATTACHMENT-04 main handoff preserves original images without recompressing model payloads', async () => {
+    let adopted, request;
+    globalThis.__agentTargetTest = { encode() { assert.fail('Forwarded model payload must not be recompressed'); } };
+    const store = { async adoptImages(paths) { adopted = paths; return ['file:///health/assets/original.jpg']; } };
+    const runtime = { setEventSink() {}, async retryResourceCleanup() {}, async prompt(input) { request = input; return { content: 'ok' }; } };
+    const target = new TestRuntimeAgentTarget({ id: 'health', displayName: 'Health', description: '', sessionStore: store }, { model: 'm', tools: [] }, runtime, { create: input => input });
+    const tool = createAskAgentTool({ list: () => [target], get: () => target });
+    const adapter = new TestChatToolRuntimeAdapter(tool, { filesDir: '/files', sessionId: 's', userMessage: '记录用餐' });
+    adapter.setContext({ filesDir: '/files', sessionId: 's', userMessage: '记录用餐', imageDataUrls: ['data:image/jpeg;base64,AA'], imagePaths: ['file:///main/original.jpg'] });
+    try {
+      await adapter.execute('handoff', '{"agent_id":"health","task":"记录用餐"}', new LoopCancellationToken());
+      assert.deepEqual(adopted, ['file:///main/original.jpg']);
+      assert.deepEqual(request.imagePaths, ['file:///health/assets/original.jpg']);
+      assert.deepEqual(request.imageDataUrls, ['data:image/jpeg;base64,AA']);
+    } finally { delete globalThis.__agentTargetTest; }
+  }],
+  ['AGENT-TOOL-ID-01 runtime passes the actual tool call identity to record tools', async () => {
+    const received = [];
+    const adapter = new TestChatToolRuntimeAdapter({ name: 'record', description: '', parameters: {}, async execute(_args, context) { received.push(context.toolCallId); return '{}'; } }, { filesDir: '', sessionId: 's', userMessage: '' });
+    await adapter.execute('one', '{}', new LoopCancellationToken());
+    await adapter.execute('two', '{}', new LoopCancellationToken());
+    assert.deepEqual(received, ['one', 'two']);
   }],
   ['AGENT-ATTACHMENT-02 cleanup stays within the agent assets directory', async () => {
     const files = new Set(['/sandbox/assets/a.jpg', '/sandbox/other.jpg']);

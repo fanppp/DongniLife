@@ -6,6 +6,8 @@ import { AppLogger } from '../../utils/AppLogger';
 import { AgentSandbox } from '../../services/agent/AgentSandbox';
 import { AgentMemory } from '../../services/agent/AgentMemory';
 import { createMemoryTools } from '../../services/agent/AgentMemoryTools';
+import { createHealthMealTools } from '../../agents/health/HealthMealTools';
+import { HealthMealService } from '../../services/health/HealthMealService';
 import { SandboxSessionStore } from './AgentSessionStore';
 import { AuditEventSubscriber } from './AuditEventSubscriber';
 import { AuditWriter, SandboxAuditWriter } from './AuditWriter';
@@ -131,6 +133,11 @@ function createModuleAdapter(subSpec: ModuleAdapterDefinition, moduleTools: Runt
     userMessage: ''
   };
   let memoryTools = createMemoryTools(memory);
+  if (subSpec.id === 'health') {
+    // Legacy health memory is global. The structured service alone decides
+    // whether the verified original owner may migrate those records.
+    memoryTools = createHealthMealTools((): HealthMealService => HealthMealService.forDirectory(filesDir));
+  }
   for (let i = 0; i < memoryTools.length; i++) {
     runtimeTools.push(new ChatToolRuntimeAdapter(memoryTools[i], runtimeToolContext));
   }

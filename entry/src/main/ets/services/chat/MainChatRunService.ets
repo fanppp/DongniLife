@@ -33,7 +33,7 @@ export class MainChatRunService extends MainChatRunPort {
     return this.orchestrator.run({ modelClient: options.client, config: options.config,
       messages: cloudMessagesToRuntime(options.messages), requestText: options.requestText, scope: scope,
       cancellation: options.cancellation,
-      imageDataUrls: options.imageDataUrls, fileStore: fileStore, spec: spec,
+      imageDataUrls: options.imageDataUrls, imagePaths: options.imagePaths, fileStore: fileStore, spec: spec,
       onPluginError: options.onPluginError, onEvent: options.onEvent });
   }
 }

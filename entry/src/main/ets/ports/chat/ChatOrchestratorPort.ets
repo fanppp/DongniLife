@@ -20,6 +20,7 @@ export interface ChatOrchestratorRunOptions {
   scope: AgentScope;
   cancellation?: ManagedCancellationToken;
   imageDataUrls?: string[];
+  imagePaths?: string[];
   spec: AgentRuntimeSpec;
   onEvent: (event: ChatOrchestratorEvent) => void;
   onPluginError?: (message: string) => void;

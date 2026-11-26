@@ -177,6 +177,12 @@ import { CHAT_MODE_CLOUD_AGENT } from '../domain/chat/ChatMode';
 import { ChatMessage } from '../domain/chat/ChatSessionTypes';
 import { CloudChatMessage, CloudModelPort } from '../ports/model/CloudModelPort';
 import { AppLogger } from '../utils/AppLogger';
+import { HealthMealService } from '../services/health/HealthMealService';
+import { HarmonyIntelligenceRuntime } from '../intelligence/HarmonyIntelligenceRuntime';
+import { MealRecord, MealFood } from '../domain/health/MealModels';
+import { ExpressRecordService } from '../services/records/ExpressRecordService';
+import { personalIntelligenceSession } from '../intelligence/IntelligenceSession';
+import { recordOwnerKey } from '../domain/records/RecordOwnerKey';
 import { ChatVoiceOrchestrator } from '../services/voice/ChatVoiceOrchestrator';
 import { ChatVoiceOrchestratorHost, ChatVoiceTtsConfig, VoiceConfigPort, VoiceConversationPort, VoiceEventPort, VoiceHostPort, VoiceRuntimePort } from '../ports/voice/VoiceHostPort';
 import { MainVoicePort } from '../ports/voice/MainVoicePort';
@@ -340,7 +346,11 @@ export class MainPageDependencies {
   createRecommendationCoordinator(filesDir: string, dataManager: MainDataManagerService,
     context: () => common.UIAbilityContext, healthMemory: () => AgentMemoryEntry[], key: () => string,
     setItems: (items: RecPoolItem[]) => void, logError: (scope: string, error: Error) => void): RecommendationCoordinatorPort {
-    let scenarios = this.createRecommendationScenarios(filesDir, dataManager, context, healthMemory);
+    let scenarios = this.createRecommendationScenarios(filesDir, dataManager, context,
+      (): AgentMemoryEntry[] => HealthMealService.forDirectory(filesDir).snapshot().map((meal: MealRecord): AgentMemoryEntry => ({
+        id: meal.id, text: '吃了 ' + meal.foods.map((food: MealFood): string => food.name).join('、'),
+        createdAt: meal.eatenAt, source: 'structured-meal:' + meal.category
+      })));
     let service = new IntelligenceRecommendationAdapter(context,
       [new MealScenario(this.storage), new ExpressScenario(this.storage, (): string => filesDir), new TripScenario(this.storage, (): string => filesDir)],
       (scenarioId: string): RecScenarioDeps => scenarios.forScenario(scenarioId), (): void => setItems([]),
@@ -427,6 +437,14 @@ export interface MainPageVoiceBindings {
 }
 
 export class MainPageBundle {
+  async prepareHealthRecords(filesDir: string): Promise<void> {
+    const context = this.recommendationContext();
+    await HarmonyIntelligenceRuntime.open(context);
+    if (HarmonyIntelligenceRuntime.mayImportLocalData(context)) {
+      HealthMealService.authorizeLegacyMigration(filesDir);
+      ExpressRecordService.importLegacy(filesDir, new DataManagerStorage(), recordOwnerKey(personalIntelligenceSession.require()));
+    }
+  }
   readonly model: MainModelBundle;
   readonly data: MainDataBundle;
   readonly dependencies: MainPageDependencies;
@@ -808,7 +826,9 @@ export class MainCompositionRoot {
   static createRecommendationScenarios(filesDir: string, storage: DataManagerStorage,
     dataManager: MainDataManagerService, context: () => common.Context,
     healthMemory: () => AgentMemoryEntry[]): RecommendationScenarioPort {
-    return new RecommendationScenarioAdapter(filesDir, storage, new HomeDataQueryAdapter(dataManager), context, healthMemory);
+    return new RecommendationScenarioAdapter(filesDir, storage, new HomeDataQueryAdapter(dataManager), context, healthMemory,
+      (): boolean => HarmonyIntelligenceRuntime.mayImportLocalData(context()),
+      (): string => ExpressRecordService.dataDirectory(filesDir, storage, recordOwnerKey(personalIntelligenceSession.require())));
   }
   static createTripProbe(filesDir: string, storage: DataManagerStorage,
     context: () => common.UIAbilityContext, key: () => string): TripProbeService {

@@ -2,7 +2,7 @@ import { ChatMessage, ChatSessionRecord } from '../../domain/chat/ChatSessionTyp
 import { CloudChatMessage } from '../model/CloudModelPort';
 import { CloudChatContextPreparation } from '../../domain/chat/ChatPageViewModelTypes';
 
-export interface ChatImageContextResult { messages: CloudChatMessage[]; imageDataUrls: string[]; }
+export interface ChatImageContextResult { messages: CloudChatMessage[]; imageDataUrls: string[]; imagePaths?: string[]; }
 export interface ChatContextCompositionPort {
   compose(session: ChatSessionRecord, message: ChatMessage): Promise<CloudChatContextPreparation>;
 }

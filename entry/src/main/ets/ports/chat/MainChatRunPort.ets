@@ -15,6 +15,7 @@ export interface MainChatRunOptions {
   messages: CloudChatMessage[];
   requestText: string;
   imageDataUrls: string[];
+  imagePaths?: string[];
   tools: ChatTool[];
   toolContext: ChatToolExecutionContext;
   fileStore?: FileStorePort;

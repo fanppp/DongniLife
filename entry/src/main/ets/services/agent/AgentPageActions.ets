@@ -1,5 +1,6 @@
 import { AgentDetail, AgentChatTurn, AgentOverview } from './AgentTypes';
 import { MainAgentViewModel } from './MainAgentViewModel';
+import { MealDraft, MealRecord } from '../../domain/health/MealModels';
 
 export class AgentPageActions {
   private readonly agent: MainAgentViewModel;
@@ -8,6 +9,9 @@ export class AgentPageActions {
   overviews(): AgentOverview[] { return this.agent.overviews(); }
   cancelActive(): void { this.agent.cancelActive(); }
   detail(agentId: string): AgentDetail { return this.agent.detail(agentId); }
+  mealRecords(): Promise<MealRecord[]> { return this.agent.mealRecords(); }
+  saveMeal(id: string, draft: MealDraft, images: string[]): Promise<void> { return this.agent.saveMeal(id, draft, images); }
+  deleteMeal(id: string): Promise<void> { return this.agent.deleteMeal(id); }
   async history(agentId: string): Promise<AgentChatTurn[]> { return await this.agent.history(agentId); }
   async clearChat(agentId: string): Promise<void> { await this.agent.clear(agentId); }
   pickImages(maxCount: number): Promise<string[]> { return this.agent.pickImages(maxCount); }

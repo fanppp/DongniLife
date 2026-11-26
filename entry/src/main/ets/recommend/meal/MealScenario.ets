@@ -1,6 +1,6 @@
 import { summarizeText } from '../../datamanager/DataManagerUtils';
 import { AgentMemoryEntry } from '../../services/agent/AgentMemory';
-import { recBusinessDate, recGuessMealSlot, recIsMealSlot, recSlotEnd, recTimeSlotOf,
+import { recBusinessDate, recLocalDateKey, recGuessMealSlot, recIsMealSlot, recSlotEnd, recTimeSlotOf,
   REC_SLOT_BREAKFAST, REC_SLOT_DINNER, REC_SLOT_LATE, REC_SLOT_LUNCH } from '../RecTime';
 import { recExtractNutritionTags } from '../RecTags';
 import { REC_EVIDENCE_MEAL_PREFIX, REC_EVIDENCE_PROFILE_PREFIX } from '../RecEvidence';
@@ -99,7 +99,7 @@ export class MealScenario implements RecScenario {
           id: entry.id,
           text: entry.text.trim(),
           createdAt: entry.createdAt,
-          slotGuess: recGuessMealSlot(entry.createdAt)
+          slotGuess: entry.source.startsWith('structured-meal:') ? entry.source.substring('structured-meal:'.length) : recGuessMealSlot(entry.createdAt)
         });
       } catch (e) {
         continue; // 逐条失败丢弃
@@ -192,7 +192,7 @@ export class MealScenario implements RecScenario {
     title: string, desc: string, reason: string, evidenceRefs: string[]): RecCandidate {
     let evidence = this.buildEvidence(ctx, evidenceRefs);
     return {
-      id: 'meal-' + topic,
+      id: 'meal-' + topic + '-' + ctx.businessDate + '-' + ctx.timeSlot,
       scenarioId: MEAL_SCENARIO_ID,
       title: summarizeText(title, 20),
       desc: summarizeText(desc, 60),
@@ -250,7 +250,7 @@ export class MealScenario implements RecScenario {
 
   private hasCurrentSlotMeal(ctx: RecContext): boolean {
     for (let i = 0; i < ctx.meals.length; i++) {
-      if (ctx.meals[i].slotGuess === ctx.timeSlot) { return true; }
+      if (ctx.meals[i].slotGuess === ctx.timeSlot && recLocalDateKey(new Date(ctx.meals[i].createdAt)) === recLocalDateKey(new Date(ctx.now))) { return true; }
     }
     return false;
   }

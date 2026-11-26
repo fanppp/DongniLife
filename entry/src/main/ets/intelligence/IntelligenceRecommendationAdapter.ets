@@ -6,6 +6,11 @@ import { IntelligenceProposal, IntelligenceCard } from './IntelligenceRecommenda
 import { HarmonyIntelligenceRuntime } from './HarmonyIntelligenceRuntime';
 import { personalIntelligenceSession } from './IntelligenceSession';
 import { AppLogger } from '../utils/AppLogger';
+import { HealthMealService } from '../services/health/HealthMealService';
+import { RecSignals } from '../recommend/RecSignals';
+import { DataManagerStorage } from '../datamanager/DataManagerStorage';
+import { ExpressRecordService } from '../services/records/ExpressRecordService';
+import { recordOwnerKey } from '../domain/records/RecordOwnerKey';
 
 export class IntelligenceRecommendationAdapter implements RecommendationPort {
   private runtime: HarmonyIntelligenceRuntime | undefined;
@@ -28,8 +33,13 @@ export class IntelligenceRecommendationAdapter implements RecommendationPort {
     return this.serial(async (): Promise<void> => {
       if (!canContinue()) return;
       const runtime = await HarmonyIntelligenceRuntime.open(this.context());
-      HarmonyIntelligenceRuntime.assertLocalDataOwner(this.context());
-      await this.prepare();
+      const ownsLegacy = HarmonyIntelligenceRuntime.mayImportLocalData(this.context());
+      if (ownsLegacy) {
+        HealthMealService.authorizeLegacyMigration(this.context().filesDir);
+        ExpressRecordService.importLegacy(this.context().filesDir, new DataManagerStorage(), recordOwnerKey(personalIntelligenceSession.require()));
+      }
+      await HealthMealService.forDirectory(this.context().filesDir).list();
+      if (ownsLegacy) await this.prepare();
       this.runtime = runtime;
       const scenario = this.scenarios.find((item: RecScenario): boolean => item.match(trigger) !== null);
       if (scenario === undefined) { await runtime.recommendations.refresh(); return; }
@@ -89,7 +99,17 @@ export class IntelligenceRecommendationAdapter implements RecommendationPort {
   recordFeedback(poolItemId: string, kind: string): Promise<void> {
     return this.serial(async (): Promise<void> => {
       const runtime = await HarmonyIntelligenceRuntime.open(this.context());
+      const before = runtime.recommendations.items().concat(runtime.recommendations.historyItems())
+        .find((card: IntelligenceCard): boolean => card.id === poolItemId);
       await runtime.recommendations.feedback(poolItemId, kind);
+      if (before !== undefined && before.proposal.scenarioId === 'express') {
+        try {
+          const signalId = before.proposal.key.startsWith('express-') ? before.proposal.key.substring('express-'.length) : before.proposal.key;
+          const storage = new DataManagerStorage();
+          new RecSignals(ExpressRecordService.dataDirectory(this.context().filesDir, storage, recordOwnerKey(personalIntelligenceSession.require())), storage).setExpressRecordStatus(signalId,
+            kind === 'completed' ? '已完成' : kind === 'dismissed' ? '不感兴趣' : '待取件');
+        } catch (error) { AppLogger.warnCause('PersonalIntelligence', 'Pickup history status update will retry', error as Error); }
+      }
       try { await runtime.events.flush(); } catch (error) {
         // Feedback is already committed. Durable events will retry on refresh;
         // a downstream retry must not make a successful click appear to fail.

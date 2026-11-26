@@ -1,4 +1,7 @@
 import { AppTheme } from '../utils/AppTheme';
+import { MealDraft, MealRecord } from '../domain/health/MealModels';
+import { DuplicateRecordHost } from '../components/DuplicateRecordHost';
+import { AgentOperationCancelledError } from '../domain/agent/AgentOperationCancelledError';
 import { ChatSessionActions } from '../services/chat/ChatSessionActions';
 import { ChatVoiceActions } from '../services/chat/ChatVoiceActions';
 import { ChatAttachmentActions } from '../services/chat/ChatAttachmentActions';
@@ -253,6 +256,7 @@ struct Index {
   private readonly recommendationActions: RecommendationPageActions = MainCompositionRoot.createRecommendationActions(this.recommendation);
   @State momentRecommendations: RecPoolItem[] = [];
   @State momentFeedbackHistory: RecPoolItem[] = [];
+  @StorageLink('healthMealRecordsRevision') @Watch('onHealthMealsChanged') private healthMealsRevision: number = 0;
   @StorageLink('galleryAmapWebKey') galleryAmapWebKeyForRec: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
   private readonly homeStartup: HomeStartupViewModel = this.pageBundle.homeStartup;
   private readonly avatarForeground: AvatarForegroundViewModel = this.pageBundle.avatarForeground;
@@ -551,6 +555,13 @@ struct Index {
    */
   private async refreshMomentRecommendations(): Promise<void> {
     await this.recommendationActions.refresh();
+  }
+  private onHealthMealsChanged(): void {
+    this.recommendationActions.invalidate();
+    this.refreshMomentRecommendations();
+  }
+  private async prepareHealthRecords(): Promise<void> {
+    await this.pageBundle.prepareHealthRecords(this.filesDir);
   }
 
   private onMomentRecommendationFeedback(poolItemId: string, kind: string): Promise<void> {
@@ -1329,6 +1340,23 @@ struct Index {
   @Builder AgentsTabContent() {
     TabContent() {
       AgentsPage({
+        mealRecordsRevision: this.healthMealsRevision,
+        onCancelPending: (): void => { this.agentPageActions.cancelActive(); },
+        loadMeals: async (): Promise<MealRecord[]> => {
+          await this.prepareHealthRecords(); return this.agentPageActions.mealRecords();
+        },
+        saveMeal: async (id: string, draft: MealDraft, images: string[], canContinue?: () => boolean): Promise<void> => {
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          await this.prepareHealthRecords();
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          await this.agentPageActions.saveMeal(id, draft, images);
+        },
+        deleteMeal: async (id: string, canContinue?: () => boolean): Promise<void> => {
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          await this.prepareHealthRecords();
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          await this.agentPageActions.deleteMeal(id);
+        },
         overviews: this.agentOverviews,
         isActive: this.pageLifecycleState.visible && this.currentTab === MainTabIndex.Agents,
         initialAgentId: this.agentRouteTargetId,
@@ -1344,7 +1372,10 @@ struct Index {
           return this.agentPageActions.pickImages(maxCount);
         },
         selectAttachments: (source: string, current: string[]): Promise<string[]> => this.selectAgentAttachments(source, current),
-        sendChat: (agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string> => {
+        sendChat: async (agentId: string, text: string, imageUris: string[], onText?: (text: string) => void, canContinue?: () => boolean): Promise<string> => {
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          if (agentId === 'health') await this.prepareHealthRecords();
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
           return this.agentPageActions.sendChat(agentId, text, imageUris, onText);
         }
       })
@@ -1392,6 +1423,7 @@ struct Index {
 
   build() {
     Stack() {
+      DuplicateRecordHost()
       if (this.shouldDisplayFirstLaunchOnboarding()) {
         FirstLaunchOnboarding({
           onComplete: () => {

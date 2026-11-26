@@ -1,5 +1,5 @@
 import { buildAssistantStreamingRenderContent, createChatStreamThinkingState, parseChatStreamThinkingDelta,
-  ChatStreamThinkingState, ChatMessage, ChatSessionRecord } from '../../domain/chat/ChatSessionTypes';
+  ChatStreamThinkingState, ChatMessage, ChatSessionRecord, chatMessageImagePaths } from '../../domain/chat/ChatSessionTypes';
 import { ChatStreamPersistencePort } from '../../ports/chat/ChatStreamPersistencePort';
 import { ChatOrchestratorEvent } from '../../ports/chat/ChatOrchestratorPort';
 import { cancelledChatContent } from './ChatRunProjection';
@@ -45,7 +45,7 @@ export class MainChatStreamRun implements ChatTurnPort {
       callbacks.append('');
       messageCreated = true;
       callbacks.log('ReAct 云端聊天开始，Think：' + (thinkingEnabled ? '开启' : '关闭') + '，任务：' + task);
-      await this.execute(context.messages, task, context.imageDataUrls, callbacks.log);
+      await this.execute(context.messages, task, context.imageDataUrls, callbacks.log, context.imagePaths ?? chatMessageImagePaths(userMessage));
     } catch (error) {
       if (!this.runState.isDisposed) {
         this.finishFailure(this.runState.cancelRequested, this.runState.timedOut, error as Error, messageCreated, callbacks);
@@ -55,11 +55,12 @@ export class MainChatStreamRun implements ChatTurnPort {
     }
   }
   async execute(messages: CloudChatMessage[], requestText: string, imageDataUrls: string[],
-    log: (message: string) => void): Promise<AgentRunResult> {
+    log: (message: string) => void, imagePaths: string[] = []): Promise<AgentRunResult> {
     this.runState.requireActive(this.generation);
     let result = await this.execution.run({
       sessionId: this.sessionId, operationId: this.runState.operationId, cancellation: this.runState,
       messages: messages, requestText: requestText, imageDataUrls: imageDataUrls,
+      imagePaths: imagePaths.slice(),
       onPluginError: (message: string): void => {
         if (this.runState.acceptsEvents(this.generation)) log('主 Agent Plugin 错误：' + message);
       },

@@ -118,6 +118,8 @@ export type AgentEventListener = (event: AgentEvent) => void;
 export interface AgentImageAttachments {
   uris?: string[];
   dataUrls?: string[];
+  // Actual per-turn originals for persistence; dataUrls remain the model payload.
+  originalPaths?: string[];
 }
 
 export interface AgentRunResult {

@@ -21,16 +21,22 @@ export class RecommendationScenarioAdapter implements RecommendationScenarioPort
   private readonly dataQuery: HomeDataQueryPort;
   private readonly context: () => common.Context;
   private readonly healthMemory: () => AgentMemoryEntry[];
+  private readonly legacyReadable: () => boolean;
+  private readonly expressDirectory: () => string;
   constructor(filesDir: string, storage: DataManagerStorage, dataQuery: HomeDataQueryPort,
-    context: () => common.Context, healthMemory: () => AgentMemoryEntry[]) {
+    context: () => common.Context, healthMemory: () => AgentMemoryEntry[],
+    legacyReadable: () => boolean = (): boolean => true, expressDirectory?: () => string) {
     this.filesDir = filesDir;
     this.storage = storage;
     this.dataQuery = dataQuery;
     this.context = context;
     this.healthMemory = healthMemory;
+    this.legacyReadable = legacyReadable;
+    this.expressDirectory = expressDirectory ?? ((): string => filesDir);
   }
 
   private profileLines(): string[] {
+    if (!this.legacyReadable()) return [];
     let lines: string[] = [];
     try {
       let values: UserProfileValues = UserProfileStore.load(this.context());
@@ -46,6 +52,7 @@ export class RecommendationScenarioAdapter implements RecommendationScenarioPort
   }
 
   private eatEvents(days: number, limit: number): RecEventSummary[] {
+    if (!this.legacyReadable()) return [];
     let today = new Date();
     let options: QueryOptions = { keywords: [], domains: ['eat'], entities: [], date: '', month: '',
       startDate: formatLocalDateKey(offsetLocalDate(today, -days)), endDate: formatLocalDateKey(today),
@@ -71,8 +78,9 @@ export class RecommendationScenarioAdapter implements RecommendationScenarioPort
     return { filesDir: this.filesDir, readHealthMemory: (): AgentMemoryEntry[] => this.healthMemory(),
       queryEatEvents: (days: number, limit: number): RecEventSummary[] => this.eatEvents(days, limit),
       readSignals: (): RecSignal[] => {
+        if (scenarioId === TRIP_SCENARIO_ID && !this.legacyReadable()) return [];
         let fileName = scenarioId === TRIP_SCENARIO_ID ? REC_SIGNALS_FILE_TRIP : REC_SIGNALS_FILE_EXPRESS;
-        return new RecSignals(this.filesDir, this.storage, fileName).load(Date.now());
+        return new RecSignals(scenarioId === TRIP_SCENARIO_ID ? this.filesDir : this.expressDirectory(), this.storage, fileName).load(Date.now());
       },
       profileLines: (): string[] => this.profileLines(), locationLabel: (): string => RecLocationService.cachedLabel(),
       now: (): Date => new Date() };

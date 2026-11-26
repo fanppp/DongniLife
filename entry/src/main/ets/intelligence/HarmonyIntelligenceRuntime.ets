@@ -35,6 +35,15 @@ export class HarmonyIntelligenceRuntime {
     new IntelligenceDataOwnership((): string => store.getSync('owner', '') as string,
       (owner: string): void => { store.putSync('owner', owner); store.flushSync(); }).claim(scope);
   }
+  static mayImportLocalData(context: common.Context): boolean {
+    const identity = personalIntelligenceSession.require();
+    const scope = intelligenceHash(JSON.stringify([identity.subjectGroupId, identity.subjectId]));
+    const store = preferences.getPreferencesSync(context, { name: 'personal-intelligence-data-owner' });
+    const previous = store.getSync('owner', '') as string;
+    if (previous.length > 0 && previous !== scope) return false;
+    HarmonyIntelligenceRuntime.assertLocalDataOwner(context);
+    return true;
+  }
   private static verifier: IntelligenceIdentityVerifier | undefined;
   private static opening: Promise<HarmonyIntelligenceRuntime> | undefined;
   private static current: HarmonyIntelligenceRuntime | undefined;

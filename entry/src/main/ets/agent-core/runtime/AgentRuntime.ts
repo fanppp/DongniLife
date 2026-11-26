@@ -131,7 +131,8 @@ export class AgentRuntime {
         filesDir: request.scope.sessionNamespace,
         sessionId: request.scope.sessionNamespace,
         userMessage: input.text, runId: request.scope.runId, traceId: request.scope.traceId, userId: request.scope.userId,
-        imageDataUrls: request.imageDataUrls === undefined ? [] : request.imageDataUrls.slice()
+          imageDataUrls: request.imageDataUrls === undefined ? [] : request.imageDataUrls.slice(),
+          imagePaths: request.imagePaths === undefined ? [] : request.imagePaths.slice()
       };
       for (let i = 0; i < effectiveSpec.tools.length; i++) {
         if (effectiveSpec.tools[i].setContext !== undefined) {
@@ -192,7 +193,8 @@ export class AgentRuntime {
         filesDir: request.scope.sessionNamespace,
         sessionId: request.scope.sessionNamespace,
         userMessage: request.text, runId: request.scope.runId, traceId: request.scope.traceId, userId: request.scope.userId,
-        imageDataUrls: request.imageDataUrls === undefined ? [] : request.imageDataUrls.slice()
+          imageDataUrls: request.imageDataUrls === undefined ? [] : request.imageDataUrls.slice(),
+          imagePaths: request.imagePaths === undefined ? [] : request.imagePaths.slice()
       };
       for (let i = 0; i < effectiveSpec.tools.length; i++) {
         if (effectiveSpec.tools[i].setContext !== undefined) {

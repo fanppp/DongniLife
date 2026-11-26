@@ -166,15 +166,16 @@ export class ChatToolRuntimeAdapter implements RuntimeTool {
       filesDir: context.filesDir,
       sessionId: context.sessionId,
       userMessage: context.userMessage,
-      imageDataUrls: context.imageDataUrls, runId: context.runId, traceId: context.traceId, userId: context.userId
+        imageDataUrls: context.imageDataUrls, imagePaths: context.imagePaths,
+        runId: context.runId, traceId: context.traceId, userId: context.userId
     };
   }
 
-  async execute(_callId: string, argumentsText: string, token: CancellationToken): Promise<RuntimeToolResult> {
+    async execute(callId: string, argumentsText: string, token: CancellationToken): Promise<RuntimeToolResult> {
     token.throwIfCancelled();
     let context: ChatToolExecutionContext = { filesDir: this.context.filesDir, sessionId: this.context.sessionId,
-      userMessage: this.context.userMessage, imageDataUrls: this.context.imageDataUrls, cancellation: token,
-      runId: this.context.runId, traceId: this.context.traceId, userId: this.context.userId };
+        userMessage: this.context.userMessage, imageDataUrls: this.context.imageDataUrls, imagePaths: this.context.imagePaths, cancellation: token,
+        runId: this.context.runId, traceId: this.context.traceId, userId: this.context.userId, toolCallId: callId };
     let content = await this.tool.execute(argumentsText, context);
     token.throwIfCancelled();
     let terminal = this.tool.terminalResultMessage !== undefined &&

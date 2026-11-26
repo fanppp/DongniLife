@@ -49,7 +49,7 @@ export class ChatOrchestrator extends ChatOrchestratorPort {
     });
     if (options.cancellation !== undefined && options.cancellation.cancelled) throw new Error('已取消本次回复。');
     let pending = this.runService.runPrepared(runtime, options.messages,
-      { text: options.requestText, scope: options.scope, imageDataUrls: options.imageDataUrls }, options.spec);
+      { text: options.requestText, scope: options.scope, imageDataUrls: options.imageDataUrls, imagePaths: options.imagePaths }, options.spec);
     let unsubscribe: () => void = (): void => {};
     if (options.cancellation !== undefined) unsubscribe = options.cancellation.subscribe((): void => runtime.cancel());
     try { return await pending; } finally { unsubscribe(); }

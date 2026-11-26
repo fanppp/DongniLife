@@ -59,6 +59,10 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
     if (hasUris && hasDataUrls) {
       throw new Error('图片附件 uris 与 dataUrls 不能同时提供。');
     }
+    const originals = images?.originalPaths ?? [];
+    if (originals.length > 0 && (!hasDataUrls || hasUris || originals.length !== images?.dataUrls?.length)) {
+      throw new Error('原图引用必须与当前图片载荷一一对应。');
+    }
     if (images !== undefined) {
       let uriValues = images.uris === undefined ? [] : images.uris;
       let dataValues = images.dataUrls === undefined ? [] : images.dataUrls;
@@ -98,9 +102,10 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
       await this.runtime.retryResourceCleanup();
       if (this.cancelRequested) throw new Error('Agent run cancelled.');
       let dataUrls: string[] = images === undefined || images.dataUrls === undefined ? [] : images.dataUrls.slice();
-      if (images !== undefined && images.uris !== undefined && images.uris.length > 0) {
-        imagePaths = await this.spec.sessionStore.adoptImages(images.uris);
-        for (let i = 0; i < imagePaths.length; i++) {
+      const sourceUris = hasUris ? images?.uris ?? [] : originals;
+      if (sourceUris.length > 0) {
+        imagePaths = await this.spec.sessionStore.adoptImages(sourceUris);
+        for (let i = 0; i < imagePaths.length && !hasDataUrls; i++) {
           if (this.cancelRequested) throw new Error('Agent run cancelled.');
           dataUrls.push(await AgentImageEncoder.encodeUri(imagePaths[i]));
         }

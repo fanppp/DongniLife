@@ -2,6 +2,7 @@ import { AgentAuditSummary, AgentChatTurn, AgentDetail, AgentOverview, AgentTool
 import { AgentMemoryEntry } from '../../domain/agent/AgentMemoryEntry';
 import { AgentWorkspacePort } from '../../ports/agent/AgentWorkspacePort';
 import { AgentOperationCancelledError } from '../../domain/agent/AgentOperationCancelledError';
+import { MealDraft, MealRecord, copyMeal } from '../../domain/health/MealModels';
 
 function copyMemory(value: AgentMemoryEntry): AgentMemoryEntry {
   return { id: value.id, text: value.text, createdAt: value.createdAt, source: value.source };
@@ -47,6 +48,21 @@ export class MainAgentViewModel {
     }
   }
   routingPromptBlock(): string { return this.disposed || this.workspace === null ? '' : this.workspace.routingPromptBlock(); }
+  async mealRecords(): Promise<MealRecord[]> {
+    const workspace = this.workspace;
+    if (this.disposed || workspace === null) return [];
+    const records = await workspace.mealRecords();
+    if (this.disposed || this.workspace !== workspace) throw new AgentOperationCancelledError();
+    return records.map(copyMeal);
+  }
+  async saveMeal(id: string, draft: MealDraft, images: string[]): Promise<void> {
+    if (this.disposed || this.workspace === null) throw new AgentOperationCancelledError();
+    await this.workspace.saveMeal(id, draft, images.slice());
+  }
+  async deleteMeal(id: string): Promise<void> {
+    if (this.disposed || this.workspace === null) throw new AgentOperationCancelledError();
+    await this.workspace.deleteMeal(id);
+  }
   targetCount(): number { return this.disposed || this.workspace === null ? 0 : this.workspace.targetCount(); }
   overviews(): AgentOverview[] {
     return this.disposed || this.workspace === null ? [] : this.workspace.overviews().map((value: AgentOverview): AgentOverview =>

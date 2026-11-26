@@ -20,7 +20,8 @@ test('subagent conversation renders the actual main ChatPage, without a duplicat
 });
 test('workspace forwards incremental text only during its own send and unsubscribes after completion', async () => {
   const source = (await readFile(new URL('../entry/src/main/ets/services/agent/AgentWorkspaceService.ets', import.meta.url), 'utf8')).replace(/import[^;]+;\s*/g, '');
-  const { AgentWorkspaceService } = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes('class AgentWorkspacePort {}\n' + source)).toString('base64'));
+  const cancellation = await readFile(new URL('../entry/src/main/ets/agent-core/runtime/CancellationToken.ts', import.meta.url), 'utf8');
+  const { AgentWorkspaceService } = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes('class AgentWorkspacePort {}\n' + cancellation + '\n' + source)).toString('base64'));
   let listener; let detached = false; const chunks = [];
   const target = { isBusy: false, subscribe(fn) { listener = fn; return () => { detached = true; }; }, async prompt() {
     listener({ kind: 'turn_start' }); listener({ kind: 'message_update', delta: '你' }); listener({ kind: 'message_update', delta: '好' });

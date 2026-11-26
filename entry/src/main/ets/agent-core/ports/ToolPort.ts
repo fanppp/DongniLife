@@ -6,6 +6,7 @@ export interface AgentToolContext {
   sessionId: string;
   userMessage: string;
   imageDataUrls: string[];
+  imagePaths?: string[];
   runId?: string;
   traceId?: string;
   userId?: string;

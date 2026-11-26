@@ -17,11 +17,12 @@ export class MainChatExecutionAdapter implements MainChatExecutionPort {
   }
   run(request: MainChatExecutionRequest): Promise<AgentRunResult> {
     let toolContext: ChatToolExecutionContext = { filesDir: this.filesDir(), sessionId: request.sessionId,
-      userMessage: request.requestText, imageDataUrls: request.imageDataUrls.slice() };
+      userMessage: request.requestText, imageDataUrls: request.imageDataUrls.slice(), imagePaths: request.imagePaths?.slice() };
     let options: MainChatRunOptions = {
       client: this.client, config: this.config(), sessionId: request.sessionId, operationId: request.operationId,
       cancellation: request.cancellation, messages: request.messages, requestText: request.requestText,
       imageDataUrls: request.imageDataUrls, tools: this.registry().listTools(), toolContext: toolContext,
+      imagePaths: request.imagePaths,
       onPluginError: request.onPluginError, onEvent: request.onEvent
     };
     return this.runner.run(options);
