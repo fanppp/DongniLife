@@ -6,7 +6,7 @@
 
 ## 第一版范围
 
-PersonalIntelligence HAR 接入分支已接入 Memory、推荐与 Feedback 服务。身份验证接口暂无，核心数据运行时在取得服务端验证的账号身份前保持不可用；接入方式与验证结果见 [接入说明](docs/PersonalIntelligenceIntegration.md)。
+PersonalIntelligence HAR 接入分支已接入 Memory、推荐与 Feedback 服务。当前直接使用已登录的华为账号作为本地稳定身份；服务端身份验证后续再接入。接入方式与验证结果见 [接入说明](docs/PersonalIntelligenceIntegration.md)。
 
 - 本地个人记忆（`entry/src/main/ets/datamanager`）：事件采集、索引、整合、推荐、数字分身
 - 个人记忆 Agent 扩展能力（`entry/src/main/ets/agent`，`PersonalMemoryAgentAbility`）：按授权查询本机记忆

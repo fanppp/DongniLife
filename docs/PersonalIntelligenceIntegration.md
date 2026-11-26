@@ -13,7 +13,9 @@
 
 ## 身份、存储与旧数据归属
 
-正式应用没有配置 `IntelligenceIdentityVerifier`。设置页显示服务状态；未取得可信身份时，不打开数据库，不使用临时用户，不回退旧推荐反馈存储。
+正式应用默认使用本地华为账号模式：已有 Account Kit 登录且账号状态校验通过时，使用 `SHA-256("dongni-life-local-openid-v1:" + openID)` 作为本机稳定 subject，数据库与 HUKS 密钥按该 subject 隔离。设置页显示服务状态；没有华为账号登录时，不打开数据库，不使用临时用户，不回退旧推荐反馈存储。
+
+本地模式的 subject 只用于当前应用的本地数据隔离，不代表服务端认证，也不能直接用于跨设备同步。退出账号、账号切换或 Account Kit 状态失效会立即关闭运行时。后续配置 `IntelligenceIdentityVerifier` 后，服务端返回的身份会替代本地 subject，成为新的数据命名空间。
 
 服务端就绪后，在应用启动的组合入口调用 `HarmonyIntelligenceRuntime.configureIdentityVerifier(serverVerifiedIdentityAdapter)`。适配器实现 `verify(context, session)`：取得当前 Account Kit 授权凭据，经已认证的服务端验证后，返回 `VerifiedIntelligenceIdentity`：
 

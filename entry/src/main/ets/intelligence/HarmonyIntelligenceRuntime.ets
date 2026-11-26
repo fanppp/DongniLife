@@ -22,7 +22,9 @@ export interface IntelligenceIdentityVerifier {
 }
 
 export class HarmonyIntelligenceRuntime {
-  static isConfigured(): boolean { return HarmonyIntelligenceRuntime.verifier !== undefined; }
+  // Local Huawei-account mode is available without a backend. A configured verifier
+  // upgrades the same runtime to server-verified identity when one is provided.
+  static isConfigured(): boolean { return true; }
   static markUnavailable(): void { AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, INTELLIGENCE_IDENTITY_REQUIRED); }
   static assertLocalDataOwner(context: common.Context): void {
     const identity = personalIntelligenceSession.require();
@@ -78,19 +80,61 @@ export class HarmonyIntelligenceRuntime {
       personalIntelligenceSession.assert(active.generation);
       return active;
     }
-    const verifier = HarmonyIntelligenceRuntime.verifier;
-    if (verifier === undefined) {
-      AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, INTELLIGENCE_IDENTITY_REQUIRED);
-      throw new Error(INTELLIGENCE_IDENTITY_REQUIRED);
-    }
     if (HarmonyIntelligenceRuntime.opening !== undefined) return HarmonyIntelligenceRuntime.opening;
-    const pending = HarmonyIntelligenceRuntime.openVerified(context, verifier);
+    const verifier = HarmonyIntelligenceRuntime.verifier;
+    const pending = verifier === undefined ? HarmonyIntelligenceRuntime.openLocal(context) :
+      HarmonyIntelligenceRuntime.openVerified(context, verifier);
     HarmonyIntelligenceRuntime.opening = pending;
     try { return await pending; }
     catch (error) {
       AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, '个人记忆服务暂不可用，请稍后重试');
       throw error as Error;
     } finally { if (HarmonyIntelligenceRuntime.opening === pending) HarmonyIntelligenceRuntime.opening = undefined; }
+  }
+  private static async openLocal(context: common.Context): Promise<HarmonyIntelligenceRuntime> {
+    const revision = personalIntelligenceSession.revision();
+    if (!await HuaweiAccountSession.refresh(context)) throw new Error(INTELLIGENCE_IDENTITY_REQUIRED);
+    const before = HuaweiAccountSession.snapshot(context);
+    if (!before.openId || !before.revision) throw new Error(INTELLIGENCE_IDENTITY_REQUIRED);
+    const subjectId = intelligenceHash('dongni-life-local-openid-v1:' + before.openId);
+    const identity: VerifiedIntelligenceIdentity = {
+      subjectId, subjectGroupId: 'dongni-life-local', keyVersion: 1, sessionRevision: before.revision,
+      expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
+    };
+    const after = HuaweiAccountSession.snapshot(context);
+    if (before.openId !== after.openId || before.revision !== after.revision || revision !== personalIntelligenceSession.revision()) {
+      throw new Error(INTELLIGENCE_IDENTITY_REQUIRED);
+    }
+    personalIntelligenceSession.bind((trusted: VerifiedIntelligenceIdentity): boolean => {
+      const current = HuaweiAccountSession.snapshot(context);
+      return current.openId === before.openId && current.revision === trusted.sessionRevision &&
+        AppStorage.get<boolean>(HUAWEI_ACCOUNT_SESSION_KEY) === true;
+    });
+    return HarmonyIntelligenceRuntime.openWithIdentity(context, identity);
+  }
+  private static async openWithIdentity(context: common.Context, identity: VerifiedIntelligenceIdentity): Promise<HarmonyIntelligenceRuntime> {
+    personalIntelligenceSession.establish(identity);
+    const generation = personalIntelligenceSession.capture();
+    const scope = intelligenceHash(JSON.stringify([identity.subjectGroupId, identity.subjectId]));
+    const store = await relationalStore.getRdbStore(context, { name: 'personal-intelligence-' + scope + '.db', securityLevel: relationalStore.SecurityLevel.S3 });
+    const raw = new HarmonySqlDatabase(new HarmonyRdbTransactionFactory(store));
+    const database = new GuardedIntelligenceDatabase(raw, personalIntelligenceSession, generation);
+    let recommendations: IntelligenceRecommendations | undefined;
+    try {
+      const crypto = await HarmonyIntelligenceKeys.open(database, identity, personalIntelligenceSession);
+      const clock = (): string => new Date().toISOString();
+      const memory = await IntelligenceMemory.open(database, personalIntelligenceSession, crypto, clock);
+      recommendations = await IntelligenceRecommendations.open(database, personalIntelligenceSession, crypto, clock);
+      const events = await IntelligenceEventPump.open(database, personalIntelligenceSession, crypto, await recommendations.coreService(), clock);
+      personalIntelligenceSession.assert(generation);
+      const runtime = new HarmonyIntelligenceRuntime(memory, recommendations, events, database, store, raw, generation);
+      HarmonyIntelligenceRuntime.current = runtime;
+      AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, '个人记忆服务已就绪（本地华为账号）');
+      return runtime;
+    } catch (error) {
+      if (recommendations !== undefined) recommendations.dispose();
+      await raw.settle(); await store.close(); throw error as Error;
+    }
   }
   private static async openVerified(context: common.Context, verifier: IntelligenceIdentityVerifier): Promise<HarmonyIntelligenceRuntime> {
     const revision = personalIntelligenceSession.revision();
