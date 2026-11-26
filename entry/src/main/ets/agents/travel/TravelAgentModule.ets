@@ -69,7 +69,7 @@ export class TravelAgentModule implements AgentModule {
       maxTokens: 4096,
       temperature: 0,
       maxIterations: 10,
-      stream: false,
+      stream: true,
       tools: [saveTripTool()],
       plugins: []
     };

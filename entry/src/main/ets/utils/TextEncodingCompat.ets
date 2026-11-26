@@ -13,7 +13,8 @@ export function encodeUtf8Compat(value: string): Uint8Array {
 export function decodeUtf8Compat(bytes: Uint8Array): string {
   // 解码同样保留系统实现优先，避免真机可用能力被本地单测兼容逻辑绕过。
   try {
-    return util.TextDecoder.create('utf-8').decodeWithStream(bytes);
+    const decoded = util.TextDecoder.create('utf-8').decodeWithStream(bytes);
+    if (typeof decoded === 'string') return decoded;
   } catch (e) {
   }
   let output: string[] = [];

@@ -9,7 +9,7 @@ export abstract class AgentWorkspacePort {
   abstract detail(agentId: string): AgentDetail;
   abstract history(agentId: string): Promise<AgentChatTurn[]>;
   abstract clear(agentId: string): Promise<void>;
-  abstract send(agentId: string, text: string, imageUris: string[]): Promise<string>;
+  abstract send(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string>;
   abstract pickImages(maxCount: number): Promise<string[]>;
   abstract cancelActive(): void;
   abstract dispose(): void;

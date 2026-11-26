@@ -4,7 +4,7 @@ import { AgentScopeFactory } from '../../agent-core/module/AgentScopeFactory';
 import { AgentRuntimeSpec } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { AgentImageEncoder } from './AgentImageEncoder';
 import { AgentEvent, AgentEventListener, AgentTargetDescriptor } from './AgentAdapterTypes';
-import { makeAgentEnd, makeAgentError, makeAgentStart, makeToolEnd, makeToolStart,
+import { makeMessageUpdate, makeAgentEnd, makeAgentError, makeAgentStart, makeToolEnd, makeToolStart,
   makeTurnEnd, makeTurnStart } from './AgentEvents';
 import { RuntimeEvent } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { ClockPort } from '../../agent-core/ports/AgentPorts';
@@ -152,7 +152,11 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
     if (event.kind === 'tool_start') {
       this.lastToolCallCount += 1;
     }
-    if (event.kind === 'turn_start') {
+    if (event.kind === 'message_update') {
+      const projected = makeMessageUpdate(this.spec.id, event.scope.runId, this.now(), event.content ?? '');
+      this.copyEnvelope(projected, event);
+      this.emit(projected);
+    } else if (event.kind === 'turn_start') {
       let projected = makeTurnStart(this.spec.id, event.scope.runId, this.now());
       this.copyEnvelope(projected, event);
       this.emit(projected);

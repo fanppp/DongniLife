@@ -96,11 +96,13 @@ export class MainAgentViewModel {
       throw error as Error;
     }
   }
-  async send(agentId: string, text: string, imageUris: string[]): Promise<string> {
+  async send(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string> {
     let workspace = this.workspace;
     if (this.disposed || workspace === null) throw new Error('Agent workspace is not initialized.');
     try {
-      let reply = await workspace.send(agentId, text, imageUris.slice());
+      let reply = await workspace.send(agentId, text, imageUris.slice(), (content: string): void => {
+        if (!this.disposed && this.workspace === workspace && onText !== undefined) onText(content);
+      });
       if (this.disposed || this.workspace !== workspace) throw new AgentOperationCancelledError();
       return reply;
     } catch (error) {

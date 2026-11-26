@@ -1,9 +1,12 @@
 import { AppTheme } from '../../utils/AppTheme';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FrostedPage } from '../../components/FrostedPage';
 import { APP_HEADER_CONTENT_GAP, AppHeader } from '../../components/AppHeader';
 import { showToastSafely } from '../../utils/PromptSafe';
 import { AgentMemoryEntry } from '../../services/agent/AgentMemory';
 import { AgentOperationCancelledError } from '../../domain/agent/AgentOperationCancelledError';
+import { ChatPage } from '../chat/ChatPage';
+import { subAgentChatMessages } from './SubAgentChatMessages';
 import {
   AgentAuditSummary,
   AgentChatTurn,
@@ -42,7 +45,7 @@ export struct AgentsPage {
     return Promise.resolve([]);
   };
   // 与子智能体对话：发本轮文本（可带图 URI），多轮历史由底座持久化。
-  sendChat: (agentId: string, text: string, imageUris: string[]) => Promise<string> =
+  sendChat: (agentId: string, text: string, imageUris: string[], onText?: (text: string) => void) => Promise<string> =
     (): Promise<string> => {
       return Promise.resolve('');
     };
@@ -51,6 +54,9 @@ export struct AgentsPage {
   @State private chatTurns: AgentChatTurn[] = [];
   @State private chatInput: string = '';
   @State private chatBusy: boolean = false;
+  @State private detailVisible: boolean = false;
+  @State private thinkingEnabled: boolean = false;
+  @State private streamActive: boolean = false;
   @State private pendingImageUris: string[] = [];
   private pageScroller: Scroller = new Scroller();
   private chatGeneration: number = 0;
@@ -59,7 +65,7 @@ export struct AgentsPage {
   aboutToAppear(): void {
     if (this.isActive) this.onActiveChanged();
   }
-  aboutToDisappear(): void { this.chatGeneration++; }
+  aboutToDisappear(): void { this.chatGeneration++; this.streamActive = false; }
 
   private onInitialAgentIdChanged(): void {
     if (this.initialAgentId.length === 0) { this.handledInitialAgentId = ''; return; }
@@ -73,6 +79,7 @@ export struct AgentsPage {
     if (!this.isActive) {
       this.chatGeneration++;
       this.chatBusy = false;
+      this.streamActive = false;
       return;
     }
     if (this.initialAgentId.length > 0 && this.initialAgentId !== this.handledInitialAgentId) {
@@ -103,6 +110,8 @@ export struct AgentsPage {
   }
 
   private async openAgent(agentId: string): Promise<void> {
+    this.detailVisible = false;
+    this.streamActive = false;
     let generation = ++this.chatGeneration;
     this.detail = this.loadDetail(agentId);
     this.selectedAgentId = agentId;
@@ -122,6 +131,7 @@ export struct AgentsPage {
   }
 
   private closeAgent(): void {
+    this.streamActive = false;
     this.chatGeneration++;
     this.selectedAgentId = '';
     this.detail = null;
@@ -182,21 +192,36 @@ export struct AgentsPage {
     this.chatInput = '';
     this.pendingImageUris = [];
     this.chatBusy = true;
+    this.streamActive = false;
     try {
-      let reply = await this.sendChat(agentId, text.length > 0 ? text : displayText, images);
+      const replyIndex = this.chatTurns.length;
+      let reply = await this.sendChat(agentId, text.length > 0 ? text : displayText, images, (content: string): void => {
+        if (generation !== this.chatGeneration || !this.isActive) return;
+        const turns = this.chatTurns.slice(0, replyIndex);
+        turns.push({ role: 'assistant', text: content });
+        this.chatTurns = turns; this.streamActive = true;
+      });
       if (generation !== this.chatGeneration) return;
-      this.chatTurns = this.chatTurns.concat([{ role: 'assistant', text: reply } as AgentChatTurn]);
+      this.chatTurns = this.chatTurns.slice(0, replyIndex).concat([{ role: 'assistant', text: reply } as AgentChatTurn]);
+      this.streamActive = false;
       // 聊天可能写入扩展 Agent 记忆，刷新详情投影；并以持久化会话为准回读（含归档图路径）。
-      this.detail = this.loadDetail(agentId);
-      let turns = await this.loadChatHistory(agentId);
-      if (generation === this.chatGeneration) this.chatTurns = turns;
+      try {
+        this.detail = this.loadDetail(agentId);
+        let turns = await this.loadChatHistory(agentId);
+        if (generation === this.chatGeneration) this.chatTurns = turns;
+      } catch (refreshError) {
+        if (generation === this.chatGeneration && !(refreshError instanceof AgentOperationCancelledError)) {
+          showToastSafely('回复已完成，历史或详情刷新未完成，可重新进入查看', 2500);
+        }
+      }
     } catch (e) {
       let err = e as Error;
+      hilog.error(0xD003D00, 'DongniAgent', 'Subagent send failed: %{public}s', err.stack || err.message);
       if (!(e instanceof AgentOperationCancelledError) && generation === this.chatGeneration) {
-        showToastSafely('对话失败：' + err.message, 2000);
+        showToastSafely('对话失败：' + err.message, 2500);
       }
     } finally {
-      if (generation === this.chatGeneration) this.chatBusy = false;
+      if (generation === this.chatGeneration) { this.chatBusy = false; this.streamActive = false; }
     }
   }
 
@@ -207,7 +232,7 @@ export struct AgentsPage {
       AppHeader({
         title: this.detail === null ? '智能体' : this.detail.displayName,
         showBackButton: true,
-        onBackClick: (): void => { this.closeAgent(); }
+        onBackClick: (): void => { this.detailVisible = false; }
       })
     }
   }
@@ -355,148 +380,14 @@ export struct AgentsPage {
     }, (audit: AgentAuditSummary) => audit.runId)
   }
 
-  @Builder BubbleImages(paths: string[]) {
-    Row({ space: 6 }) {
-      ForEach(paths, (path: string, index: number) => {
-        Image(path)
-          .width(64)
-          .height(64)
-          .borderRadius(10)
-          .objectFit(ImageFit.Cover)
-          .alt($r('app.media.chat_card_image'))
-      }, (path: string, index: number) => index.toString() + '_' + path)
-    }
-    .margin({ bottom: 6 })
-  }
-
-  @Builder ChatBubble(turn: AgentChatTurn) {
-    Row() {
-      if (turn.role === 'user') {
-        Blank()
-      }
-      Column() {
-        if (turn.imagePaths !== undefined && turn.imagePaths.length > 0) {
-          this.BubbleImages(turn.imagePaths)
-        }
-        if (turn.text.length > 0) {
-          Text(turn.text)
-            .fontSize(14)
-            .fontColor(turn.role === 'user' ? Color.White : AppTheme.text('#11182F'))
-        }
-      }
-      .alignItems(turn.role === 'user' ? HorizontalAlign.End : HorizontalAlign.Start)
-      .backgroundColor(turn.role === 'user' ? AppTheme.filledBackground('#4F68FF') : AppTheme.background(Color.White))
-      .borderRadius(14)
-      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-      .constraintSize({ maxWidth: '78%' })
-      if (turn.role !== 'user') {
-        Blank()
-      }
-    }
-    .width('92%')
-    .margin({ top: 8 })
-  }
-
-  @Builder ChatSection() {
-    Row() {
-      Text('和它聊聊')
-        .fontSize(14)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(AppTheme.text('#7B8290'))
-        .layoutWeight(1)
-      if (this.chatTurns.length > 0) {
-        Text('清空对话')
-          .fontSize(13)
-          .fontColor(AppTheme.text('#9AA1AE'))
-          .onClick(() => { this.clearChatHistory(); })
-      }
-    }
-    .width('92%')
-    .margin({ top: 22, bottom: 2 })
-    if (this.chatTurns.length === 0) {
-      Text('直接发消息给这个助手，比如让健康助手记一餐、让旅游助手排行程；也可以点「+」发图片（如饮食照片）。对话会保存在这个助手的记忆里，下次进来还能接着聊。')
-        .fontSize(13)
-        .fontColor(AppTheme.text('#9AA1AE'))
-        .width('92%')
-        .margin({ top: 8 })
-    }
-    ForEach(this.chatTurns, (turn: AgentChatTurn, index: number) => {
-      this.ChatBubble(turn)
-    }, (turn: AgentChatTurn, index: number) => index.toString() + '_' + turn.role)
-    if (this.chatBusy) {
-      Row() {
-        LoadingProgress()
-          .width(20)
-          .height(20)
-          .color(AppTheme.text('#7B8290'))
-        Text('思考中…')
-          .fontSize(13)
-          .fontColor(AppTheme.text('#9AA1AE'))
-          .margin({ left: 8 })
-      }
-      .width('92%')
-      .margin({ top: 8 })
-    }
-    if (this.pendingImageUris.length > 0) {
-      Row({ space: 8 }) {
-        ForEach(this.pendingImageUris, (uri: string, index: number) => {
-          Stack({ alignContent: Alignment.TopEnd }) {
-            Image(uri)
-              .width(56)
-              .height(56)
-              .borderRadius(10)
-              .objectFit(ImageFit.Cover)
-            Text('✕')
-              .fontSize(12)
-              .fontColor(Color.White)
-              .backgroundColor('#80000000')
-              .borderRadius(8)
-              .padding({ left: 4, right: 4, top: 1, bottom: 1 })
-              .onClick(() => {
-                this.pendingImageUris = this.pendingImageUris.filter((_item: string, i: number): boolean => i !== index);
-              })
-          }
-        }, (uri: string, index: number) => index.toString() + '_' + uri)
-      }
-      .width('92%')
-      .margin({ top: 8 })
-    }
-    Row() {
-      Button('+')
-        .fontSize(20)
-        .width(42)
-        .height(42)
-        .backgroundColor(AppTheme.background(Color.White))
-        .fontColor(AppTheme.text('#5B6472'))
-        .enabled(!this.chatBusy)
-        .onClick(() => { this.pickChatImages(); })
-      TextInput({ text: this.chatInput, placeholder: '发消息…' })
-        .fontSize(14)
-        .layoutWeight(1)
-        .height(42)
-        .margin({ left: 8 })
-        .backgroundColor(AppTheme.background(Color.White))
-        .borderRadius(21)
-        .onChange((value: string) => { this.chatInput = value; })
-        .onSubmit(() => { this.sendChatMessage(); })
-      Button(this.chatBusy ? '…' : '发送')
-        .fontSize(14)
-        .height(42)
-        .margin({ left: 8 })
-        .enabled(!this.chatBusy)
-        .onClick(() => { this.sendChatMessage(); })
-    }
-    .width('92%')
-    .margin({ top: 10 })
-  }
-
   @Builder DetailView(detail: AgentDetail) {
+    Button('清空对话').onClick((): void => { this.clearChatHistory(); })
     Text(detail.description)
       .fontSize(13)
       .fontColor(AppTheme.text('#7B8290'))
       .width('92%')
       .margin({ top: 12 })
-    this.ChatSection()
+
     this.SectionLabel('记忆条目')
     this.MemoryList(detail.memoryEntries)
     this.SectionLabel('任务记录（审计）')
@@ -524,11 +415,33 @@ export struct AgentsPage {
   }
 
   build() {
+    if (this.selectedAgentId.length > 0 && !this.detailVisible) {
+      ChatPage({
+        standaloneAgent: true,
+        conversationTitle: this.detail === null ? '智能体' : this.detail.displayName,
+        conversationLabel: this.detail === null ? '助手' : this.detail.displayName,
+        chatMode: 'cloud_agent',
+        chatDeepThinkingEnabled: $thinkingEnabled,
+        cloudUserInput: this.chatInput,
+        onInputChange: (value: string): void => { this.chatInput = value; },
+        messages: subAgentChatMessages(this.selectedAgentId, this.chatTurns, this.streamActive),
+        activeSessionId: this.selectedAgentId,
+        cloudThinking: this.chatBusy,
+        navigationBottomInset: this.navigationBottomInset,
+        pendingImageAttachmentUris: this.pendingImageUris,
+        onPickImageAttachment: async (): Promise<void> => { await this.pickChatImages(); },
+        onClearImageAttachment: (): void => { this.pendingImageUris = []; },
+        onRunCloudPlanner: async (): Promise<void> => { await this.sendChatMessage(); },
+        onBack: (): void => { this.closeAgent(); },
+        onDetails: (): void => { this.detailVisible = true; }
+      })
+    } else {
     FrostedPage({
       pageBackgroundColor: '#F7FAFE',
       scrollers: [this.pageScroller],
       headerBuilder: (): void => { this.PageHeader(); },
       contentBuilder: (): void => { this.PageContent(); }
     })
+    }
   }
 }

@@ -31,7 +31,7 @@ export class HealthAgentModule implements AgentModule {
       maxTokens: 4096,
       temperature: 0,
       maxIterations: 10,
-      stream: false,
+      stream: true,
       tools: [],
       plugins: []
     };

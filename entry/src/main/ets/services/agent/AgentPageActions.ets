@@ -11,7 +11,7 @@ export class AgentPageActions {
   async history(agentId: string): Promise<AgentChatTurn[]> { return await this.agent.history(agentId); }
   async clearChat(agentId: string): Promise<void> { await this.agent.clear(agentId); }
   pickImages(maxCount: number): Promise<string[]> { return this.agent.pickImages(maxCount); }
-  sendChat(agentId: string, text: string, imageUris: string[]): Promise<string> {
-    return this.agent.send(agentId, text, imageUris);
+  sendChat(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string> {
+    return this.agent.send(agentId, text, imageUris, onText);
   }
 }

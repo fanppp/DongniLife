@@ -232,11 +232,9 @@ export class DataManagerStorage {
   }
 
   readJson<T>(path: string, fallback: T): T {
-    let content = this.readText(path, '');
-    if (content.length === 0) {
-      return fallback;
-    }
     try {
+      let content = this.readText(path, '');
+      if (typeof content !== 'string' || content.length === 0) return fallback;
       return parseJsonCompat<T>(content);
     } catch (e) {
       return fallback;

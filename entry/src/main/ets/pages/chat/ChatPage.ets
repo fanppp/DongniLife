@@ -44,6 +44,11 @@ import { DEBUG_ENABLED_STORAGE_KEY } from '../../utils/DebugSettings';
 
 @Component
 export struct ChatPage {
+  @Prop conversationTitle: string = 'MobiAgent';
+  @Prop conversationLabel: string = '';
+  @Prop standaloneAgent: boolean = false;
+  onBack: () => void = (): void => {};
+  onDetails: () => void = (): void => {};
   private pageScroller: Scroller = new Scroller();
   @StorageProp(DEBUG_ENABLED_STORAGE_KEY) private debugEnabled: boolean = false;
   @Prop chatMode: string = '';
@@ -145,6 +150,7 @@ export struct ChatPage {
   }
 
   private primaryButtonText(): string {
+    if (this.standaloneAgent && this.cloudThinking) return '处理中';
     if (this.cloudThinking) {
       return '停止';
     }
@@ -152,7 +158,7 @@ export struct ChatPage {
   }
 
   private canCancelPrimaryInference(): boolean {
-    return this.cloudThinking;
+    return this.cloudThinking && !this.standaloneAgent;
   }
 
   private primaryActionRole(): string {
@@ -170,7 +176,7 @@ export struct ChatPage {
   }
 
   private startPrimaryButtonVoiceInput(): void {
-    if (this.isBusy()) {
+    if (this.isBusy() || this.standaloneAgent) {
       return;
     }
     this.onToggleVoiceInput().catch((e: Error) => {
@@ -380,7 +386,7 @@ export struct ChatPage {
         thinking: this.showConversationThinkingRow(),
         autoScrollKey: chatMessagesAutoScrollKey(this.activeSessionId, this.messages, this.showConversationThinkingRow()),
         streamFollowKey: chatMessagesStreamFollowKey(this.activeSessionId, this.messages, this.showConversationThinkingRow()),
-        modeLabel: chatModeLabel(this.chatMode),
+        modeLabel: this.conversationLabel || chatModeLabel(this.chatMode),
         modeMark: '云',
         bottomOverlayInset: this.bottomOverlayInset(),
         onToggleTaskTrace: (id: string) => { this.onToggleTaskTrace(id); },
@@ -403,7 +409,7 @@ export struct ChatPage {
               debugSource: 'empty-conversation mode=' + this.chatMode
             })
             Column() {
-              Text(chatModeLabel(this.chatMode))
+              Text(this.conversationLabel || chatModeLabel(this.chatMode))
                 .fontSize(13)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(AppTheme.text('#111827'))
@@ -445,7 +451,7 @@ export struct ChatPage {
 
   private async runPrimaryAction(): Promise<void> {
     if (this.isBusy()) {
-      this.onCancelCloudChat();
+      if (!this.standaloneAgent) this.onCancelCloudChat();
       return;
     }
     if (!chatCanSendMessageWithImages(this.activeInput(), this.pendingImageAttachmentList())) {
@@ -594,9 +600,10 @@ export struct ChatPage {
           .alignItems(VerticalAlign.Center)
 
           Row() {
-            this.AttachmentSourceAction(CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA)
-            Blank()
-              .width(12)
+            if (!this.standaloneAgent) {
+              this.AttachmentSourceAction(CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA)
+              Blank().width(12)
+            }
             this.AttachmentSourceAction(CHAT_IMAGE_ATTACHMENT_SOURCE_ALBUM)
           }
           .width('100%')
@@ -694,17 +701,18 @@ export struct ChatPage {
 
   @Builder PageHeader() {
     Row() {
-      Text('☰')
+      Text(this.standaloneAgent ? '‹' : '☰')
         .fontSize(28)
         .fontColor(AppTheme.text('#111827'))
         .width(44)
         .height(40)
         .textAlign(TextAlign.Center)
         .onClick(() => {
-          this.onOpenSessionDrawer();
+          if (this.standaloneAgent) this.onBack();
+          else this.onOpenSessionDrawer();
         })
       Row() {
-        Text('MobiAgent')
+        Text(this.conversationTitle)
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppTheme.text('#111827'))
@@ -716,6 +724,10 @@ export struct ChatPage {
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
       .layoutWeight(1)
+      if (this.standaloneAgent) {
+        Text('详情').fontSize(14).fontColor(AppTheme.text('#5B6472'))
+          .padding(10).onClick((): void => this.onDetails())
+      }
     }
     .width('100%')
     .height(APP_HEADER_HEIGHT)
@@ -753,6 +765,7 @@ export struct ChatPage {
       Column() {
         this.PendingImageAttachmentPreview()
 
+        if (!this.standaloneAgent) {
         Row() {
           if (chatDeepThinkingToggleVisible(this.chatMode)) {
             Text(this.chatDeepThinkingEnabled ? '深度思考 开' : '深度思考 关')
@@ -780,6 +793,7 @@ export struct ChatPage {
         .width('100%')
         .padding({ left: 24, right: 24 })
         .margin({ bottom: 8 })
+        }
 
         this.VoiceStatusBar()
 
@@ -819,10 +833,12 @@ export struct ChatPage {
                   .fontColor(AppTheme.text(Color.White))
                   .fontWeight(FontWeight.Bold)
               } else {
+                if (!this.standaloneAgent) {
                 Image($r('app.media.voice_microphone_light'))
                   .width(15)
                   .height(15)
                   .margin({ right: 5 })
+                }
                 Text(this.primaryButtonText())
                   .fontSize(14)
                   .fontColor(AppTheme.text(Color.White))

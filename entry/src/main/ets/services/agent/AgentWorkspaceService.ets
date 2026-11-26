@@ -2,7 +2,7 @@ import { AgentDirectory } from './AgentDirectory';
 import { AgentAuditRecord, AgentAuditSummary, AgentChatTurn, AgentDetail, AgentOverview } from './AgentTypes';
 import { AgentMemoryEntry } from './AgentMemory';
 import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
-import { AgentExecutionTarget, AgentImageAttachments, AgentRunResult } from '../../adapters/agent/AgentAdapterTypes';
+import { AgentEvent, MessageUpdateEvent, AgentExecutionTarget, AgentImageAttachments, AgentRunResult } from '../../adapters/agent/AgentAdapterTypes';
 import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
 import { buildAgentRoutingPromptBlock, createAskAgentTool } from '../../agents/AgentHostTool';
 import { CHAT_MESSAGE_KIND_CHAT } from '../../domain/chat/ChatSessionTypes';
@@ -92,7 +92,7 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
     if (target !== null && target.getSessionStore().clear !== undefined) await target.getSessionStore().clear!();
   }
 
-  async send(agentId: string, text: string, imageUris: string[]): Promise<string> {
+  async send(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string> {
     if (this.disposed) throw new Error('Agent workspace is disposed.');
     let target = this.targets.get(agentId);
     if (target === null) throw new Error('智能体未注册：' + agentId);
@@ -103,8 +103,15 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
     this.ownedTargets.push(target);
     if (this.cleanupTargets.indexOf(target) < 0) this.cleanupTargets.push(target);
     let work: Promise<AgentRunResult>;
+    let content = '';
+    const unsubscribe = onText === undefined || target.subscribe === undefined ? (): void => {} : target.subscribe((event: AgentEvent): void => {
+      if (this.disposed) return;
+      if (event.kind === 'turn_start') { content = ''; onText(''); }
+      if (event.kind === 'message_update') { content += (event as MessageUpdateEvent).delta; onText(content); }
+    });
     try { work = images === undefined ? target.prompt(text) : target.prompt(text, images); }
     catch (error) {
+      unsubscribe();
       this.ownedTargets = this.ownedTargets.filter((item: AgentExecutionTarget): boolean => item !== target);
       throw error as Error;
     }
@@ -113,6 +120,7 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
     this.pendingByTarget.set(target, tracked);
     try { return (await work).content; }
     finally {
+      unsubscribe();
       this.ownedTargets = this.ownedTargets.filter((item: AgentExecutionTarget): boolean => item !== target);
       this.pendingSends = this.pendingSends.filter((item: Promise<void>): boolean => item !== tracked);
       if (this.pendingByTarget.get(target) === tracked) this.pendingByTarget.delete(target);

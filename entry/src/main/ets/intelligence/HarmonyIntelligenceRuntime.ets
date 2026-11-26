@@ -1,4 +1,6 @@
 import { common } from '@kit.AbilityKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { syncFailureMessage, SyncFailureCause } from '../domain/data/SyncFailure';
 import { relationalStore, preferences } from '@kit.ArkData';
 import { SqlDatabase } from '@personal-intelligence/core';
 import { HuaweiAccountSession, HuaweiAccountSessionRecord } from '../utils/HuaweiAccountSession';
@@ -88,7 +90,9 @@ export class HarmonyIntelligenceRuntime {
     try { return await pending; }
     catch (error) {
       AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, '个人记忆服务暂不可用，请稍后重试');
-      throw error as Error;
+      const message = syncFailureMessage('个人记忆初始化', error as SyncFailureCause);
+      hilog.error(0xD003D00, 'DongniSync', '%{public}s', message);
+      throw new Error(message);
     } finally { if (HarmonyIntelligenceRuntime.opening === pending) HarmonyIntelligenceRuntime.opening = undefined; }
   }
   private static async openLocal(context: common.Context): Promise<HarmonyIntelligenceRuntime> {
@@ -113,6 +117,7 @@ export class HarmonyIntelligenceRuntime {
     return HarmonyIntelligenceRuntime.openWithIdentity(context, identity);
   }
   private static async openWithIdentity(context: common.Context, identity: VerifiedIntelligenceIdentity): Promise<HarmonyIntelligenceRuntime> {
+    hilog.info(0xD003D00, 'DongniSync', 'Memory init: opening RDB');
     personalIntelligenceSession.establish(identity);
     const generation = personalIntelligenceSession.capture();
     const scope = intelligenceHash(JSON.stringify([identity.subjectGroupId, identity.subjectId]));
@@ -121,7 +126,9 @@ export class HarmonyIntelligenceRuntime {
     const database = new GuardedIntelligenceDatabase(raw, personalIntelligenceSession, generation);
     let recommendations: IntelligenceRecommendations | undefined;
     try {
+      hilog.info(0xD003D00, 'DongniSync', 'Memory init: persistent key');
       const crypto = await HarmonyIntelligenceKeys.open(database, identity, personalIntelligenceSession);
+      hilog.info(0xD003D00, 'DongniSync', 'Memory init: core services');
       const clock = (): string => new Date().toISOString();
       const memory = await IntelligenceMemory.open(database, personalIntelligenceSession, crypto, clock);
       recommendations = await IntelligenceRecommendations.open(database, personalIntelligenceSession, crypto, clock);

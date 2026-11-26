@@ -7,7 +7,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $piHost 'oh-package.json5'))) {
 }
 $piTarget = Join-Path $piHost 'entry/src/main/ets/intelligence'
 New-Item -ItemType Directory -Force $piTarget,(Join-Path $piHost 'entry/libs'),(Join-Path $piHost 'entry/src/main/ets/utils') | Out-Null
-foreach ($piFile in @('IntelligenceSession.ets','IntelligenceMemory.ets','IntelligenceRecommendations.ets','IntelligenceEventPump.ets','HarmonySqlDatabase.ts','HarmonyRdbTransactionFactory.ts','HarmonyIntelligenceKeys.ets')) {
+foreach ($piFile in @('IntelligenceSession.ets','IntelligenceMemory.ets','IntelligenceRecommendations.ets','IntelligenceEventPump.ets','HarmonySqlDatabase.ts','HarmonyRdbTransactionFactory.ts','HarmonyIntelligenceKeys.ets','IntelligenceKeyExistence.ets')) {
   Copy-Item -LiteralPath (Join-Path $piRoot "entry/src/main/ets/intelligence/$piFile") -Destination $piTarget -Force
 }
 Copy-Item -LiteralPath (Join-Path $piRoot 'entry/src/main/ets/utils/TextEncodingCompat.ets') -Destination (Join-Path $piHost 'entry/src/main/ets/utils') -Force

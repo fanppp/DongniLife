@@ -742,7 +742,7 @@ struct Index {
       onProgress: (progress: DataManagerProgress): void => { this.updateDataManagerProgress(operationEpoch, progress); },
       completed: (): void => { this.updateSyncProgress(operationEpoch, { stage: '日历分析完成', percent: 100 }); },
       failed: (error: Error): void => { this.dataSyncState = this.mainDataSyncViewModel.setFailed(true);
-        this.updateSyncProgress(operationEpoch, { stage: '日历分析未完成', message: error.message }); }
+        this.updateSyncProgress(operationEpoch, { stage: '日历分析未完成', message: error.message || '同步未完成，请稍后重试' }); }
     }), ended: (publish: boolean): void => { if (publish) this.reloadDataManagerViewModels(); } });
     if (completed && readCalendar) { showToastSafely('同步完成，可在 首页 → 为你提醒 查看', 3500); }
   }
@@ -1334,8 +1334,8 @@ struct Index {
         pickImages: (maxCount: number): Promise<string[]> => {
           return this.agentPageActions.pickImages(maxCount);
         },
-        sendChat: (agentId: string, text: string, imageUris: string[]): Promise<string> => {
-          return this.agentPageActions.sendChat(agentId, text, imageUris);
+        sendChat: (agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string> => {
+          return this.agentPageActions.sendChat(agentId, text, imageUris, onText);
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])

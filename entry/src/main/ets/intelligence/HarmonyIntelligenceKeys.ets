@@ -5,6 +5,7 @@ import { SqlDatabase, PendingDecisionFingerprint } from '@personal-intelligence/
 import { IntelligenceCrypto } from './IntelligenceMemory';
 import { VerifiedIntelligenceIdentity, IntelligenceSession } from './IntelligenceSession';
 import { encodeUtf8Compat } from '../utils/TextEncodingCompat';
+import { intelligenceKeyExists } from './IntelligenceKeyExistence';
 
 interface IntelligenceKeyRow { version: number; }
 class HarmonyIntelligenceCrypto implements IntelligenceCrypto {
@@ -38,7 +39,7 @@ export class HarmonyIntelligenceKeys {
     await db.execute('CREATE TABLE IF NOT EXISTS dongni_pi_key_version (version INTEGER NOT NULL)', []);
     const rows = await db.query<IntelligenceKeyRow>('SELECT version FROM dongni_pi_key_version', []);
     if (rows.length > 1 || (rows.length === 1 && rows[0].version !== identity.keyVersion)) throw new Error('个人记忆密钥版本不匹配');
-    const exists = await huks.isKeyItemExist(alias, { properties: [] });
+    const exists = await intelligenceKeyExists((): Promise<boolean> => huks.isKeyItemExist(alias, { properties: [] }));
     if (!exists && rows.length > 0) throw new Error('个人记忆密钥不可用，请恢复原密钥');
     if (!exists) await huks.generateKeyItem(alias, { properties });
     session.assert(generation);
