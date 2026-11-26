@@ -1,0 +1,69 @@
+# PersonalIntelligence 接入
+
+分支：`feat/personal-intelligence-integration`。用户已确认身份验证接口暂无：先完成代码接入，缺少可信身份时服务保持不可用。
+
+## 数据链路
+
+- `entry/libs/personal_intelligence_core.har` 是固定本地依赖，应用构建不依赖外部源工程。首页经现有推荐端口使用 HAR 的评估、证据过滤、审计、投递和 Feedback；保留餐食、快递、出行的规则候选。
+- 完整事件索引快照经人物归属校验后导入 Source/Event/Memory。导入可重试；更新、删除、恢复记录会更新证据与推荐。人物不明确或属于他人的聊天记录不成为当前用户事实。
+- 场景中的有限餐食、信号、画像快照仅作为推荐证据，使用 upsert，不作为删除来源的依据，也不重复生成长期事实。餐饮事件复用主导入链路的来源。
+- 投递和卡片投影在同一事务提交。重复 Feedback 幂等；已拒绝/完成事项不再生成。候选撤回或变化后，旧卡片及旧反馈失效。
+- 聊天新增 `query_personal_memory`，返回当前账号事实及证据；`query_events` 继续查原始事件与日历。Memory 分页固定查询时间，游标十分钟有效；授权、删除与实际过期检查仍然执行。
+- Outbox/Inbox 驱动推荐重评；失败保留事件，后续同步重试。
+
+## 身份、存储与旧数据归属
+
+正式应用没有配置 `IntelligenceIdentityVerifier`。设置页显示服务状态；未取得可信身份时，不打开数据库，不使用临时用户，不回退旧推荐反馈存储。
+
+服务端就绪后，在应用启动的组合入口调用 `HarmonyIntelligenceRuntime.configureIdentityVerifier(serverVerifiedIdentityAdapter)`。适配器实现 `verify(context, session)`：取得当前 Account Kit 授权凭据，经已认证的服务端验证后，返回 `VerifiedIntelligenceIdentity`：
+
+- `subjectId`：服务端验证的 GroupUnionID。
+- `subjectGroupId`：关联主体组。
+- `keyVersion`：持久密钥版本，首次为 1。
+- `sessionRevision`：传入会话的 revision，防止验证期间换号。
+- `expiresAt`：服务端有效期，UTC ISO 字符串。
+
+OpenID 只绑定 Account Kit 会话，不能作为 subject，也不能仅凭客户端上报的 OpenID 完成服务端认证。令牌不进入核心数据库。
+
+数据库按主体组与 subject 分区；HUKS 持久 HMAC 密钥按用户与版本隔离。退出立即失效旧服务与缓存，事务在会话变化时回滚，工作结束后关闭连接。丢失密钥或版本变化时拒绝访问，不静默生成替代密钥。自动密钥轮换未实现。
+
+旧采集目录仍是本机目录：首次导入绑定账号归属，切换账号后不会再次导入新账号，退出不会清除归属。旧目录跨账号转移未实现；原有采集页面仍是本机数据视图。
+
+## HAR 来源与验证
+
+源工程：`D:\0work\PersonalIntelligence\personal-intelligence-core`。为普通采集记录补充了 `MemoryEventType.SourceRecorded`，源文件已更新并重新构建 HAR。补丁保存在 `tools/patches/personal-intelligence-source-recorded.patch`。
+
+HAR 与源码树 SHA-256 记录在 `entry/libs/personal-intelligence-provenance.json`。Node 测试执行匹配的源码，不执行 HarmonyOS ABC；加载前验证两个指纹，不匹配时拒绝运行。可用 `PI_CORE_SOURCE` 指定同版本源码目录。
+
+更新依赖时，先在匹配源工程应用补丁并重新构建 `personal_intelligence_core`，复制 HAR，再执行 `node tools/verify_pi_artifact.mjs --record` 更新指纹，最后重新验证。
+
+```powershell
+node tools/verify_pi_artifact.mjs
+node --experimental-transform-types --loader ./tools/personal-intelligence-loader.mjs --test tools/test_personal_intelligence.mjs
+node tools/run_contract_tests.mjs
+node tools/test_architecture_gate.mjs
+node tools/test_local_test_results.mjs
+node tools/check-layer-dependencies.mjs
+node tools/check-single-composition-root.mjs
+node tools/check-index-dependencies.mjs
+$piBuild = Start-Process -FilePath devecocli.cmd -ArgumentList 'build','--modules','entry' -WorkingDirectory (Get-Location) -WindowStyle Hidden -Wait -PassThru
+$piBuild.ExitCode
+```
+
+2026-11-26 验证：新增 14 项 SQLite/核心集成检查、原项目 574 项契约检查、架构门禁测试、本地报告检查和上游核心 Node 测试套件均通过。单组合根与 Index 边界检查为 0 违规；层依赖仍有原来的 2 处 `MainTabPresentationActions` → 页面依赖，无新增违规。主应用生成 signed HAP，独立验证宿主生成 unsigned HAP。
+
+**尚未验收**：真实身份服务端联调；设备端 RDB/HUKS 运行。现有模拟器启动后未连接 hdc，复查为 stopped，无活动设备；编译成功不代表设备测试通过。
+
+## 独立设备验证宿主
+
+`tools/pi-device-check/Index.ets` 使用明确标注的测试身份，仅复制进独立包 `com.dongni.pi.hostcheck`，不进入主应用。
+
+```powershell
+./tools/prepare_pi_device_check.ps1
+# 在 .cache/pi-host-check 中按上面的 Start-Process 方式构建 entry，然后：
+Set-Location .cache/pi-host-check
+devecocli run --module entry --device <serial> --skip-build
+devecocli log --bundle-name com.dongni.pi.hostcheck --device <serial> --from 1m --tail 200
+```
+
+通过标准是日志和页面出现 `PI_HOST_DEVICE_CHECK: PASS`，覆盖真实 RDB、HUKS 持久指纹、Memory、推荐投递、反馈抑制、Outbox 和退出失效。该结果也不能替代真实 GroupUnionID 服务端联调。

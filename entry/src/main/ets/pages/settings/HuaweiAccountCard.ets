@@ -11,6 +11,7 @@ const HUAWEI_LOGIN_CONFIG_ERROR: number = 401;
 
 @Component
 export struct HuaweiAccountCard {
+  @StorageLink('personalIntelligenceStatus') private intelligenceStatus: string = '个人记忆与推荐等待账号验证';
   @Link sessionActive: boolean;
   private loginController: loginComponentManager.LoginWithHuaweiIDButtonController =
     new loginComponentManager.LoginWithHuaweiIDButtonController();
@@ -132,6 +133,10 @@ export struct HuaweiAccountCard {
   build() {
     Column() {
       this.AccountContent()
+      Text(this.intelligenceStatus)
+        .fontSize(12)
+        .fontColor(AppTheme.text('#666D80'))
+        .margin({ top: 10 })
     }
     .width('92%')
     .padding(14)

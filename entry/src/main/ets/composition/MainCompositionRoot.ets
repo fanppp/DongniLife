@@ -77,6 +77,9 @@ import { PhotoPickerPort } from '../ports/platform/PhotoPickerPort';
 import { GalleryPhotoPicker } from '../utils/gallery/GalleryPhotoPicker';
 import { RecommendationPort } from '../ports/recommend/RecommendationPort';
 import { RecommendationAdapter } from '../adapters/recommend/RecommendationAdapter';
+import { IntelligenceRecommendationAdapter } from '../intelligence/IntelligenceRecommendationAdapter';
+import { IntelligenceDataAdapter } from '../intelligence/IntelligenceDataAdapter';
+import { QueryOptions, QueryResult } from '../datamanager/DataManagerTypes';
 import { RecService } from '../recommend/RecService';
 import { MealScenario } from '../recommend/meal/MealScenario';
 import { ExpressScenario } from '../recommend/express/ExpressScenario';
@@ -338,8 +341,10 @@ export class MainPageDependencies {
     context: () => common.UIAbilityContext, healthMemory: () => AgentMemoryEntry[], key: () => string,
     setItems: (items: RecPoolItem[]) => void, logError: (scope: string, error: Error) => void): RecommendationCoordinatorPort {
     let scenarios = this.createRecommendationScenarios(filesDir, dataManager, context, healthMemory);
-    let service = this.createRecommendationPort(filesDir,
-      (scenarioId: string): RecScenarioDeps => scenarios.forScenario(scenarioId));
+    let service = new IntelligenceRecommendationAdapter(context,
+      [new MealScenario(this.storage), new ExpressScenario(this.storage, (): string => filesDir), new TripScenario(this.storage, (): string => filesDir)],
+      (scenarioId: string): RecScenarioDeps => scenarios.forScenario(scenarioId), (): void => setItems([]),
+      (): Promise<void> => new IntelligenceDataAdapter(context).syncQuery((options: QueryOptions): QueryResult => dataManager.queryIndexedEvents(options)));
     let probe = this.createTripProbe(filesDir, context, key);
     return new RecommendationCoordinatorService(service, new RecommendationCoordinatorBindings(
       (_value: boolean): void => {}, setItems, (now: Date): RecTrigger[] => buildRecommendationTriggers(now),
@@ -830,8 +835,10 @@ export class MainCompositionRoot {
   }
   static createDataBundle(client: MainCloudGateway, conversation: HomeComfortConversationPort,
     context: () => common.UIAbilityContext, access: AiAccessPort): MainDataBundle {
+    const intelligence = new IntelligenceDataAdapter(context);
     let dataManager = new MainDataManagerService((filesDir: string): DataManagerFacade =>
-      MainCompositionRoot.createDataManagerFacade(filesDir));
+      MainCompositionRoot.createDataManagerFacade(filesDir),
+      (facade: DataManagerFacade): Promise<void> => intelligence.sync(facade), intelligence.memoryTool());
     let command = DataSyncCommandService.fromConfigPort(new DataSyncConfigPort((): DataSyncRetryPolicy =>
       new DataSyncRetryPolicy()));
     let lifecycle = new DataSyncLifecycleService((id: string): ManagedOperation<void> =>

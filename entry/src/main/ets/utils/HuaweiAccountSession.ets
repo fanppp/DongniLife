@@ -6,6 +6,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { REQUIRE_LOGIN_FOR_AI } from '../config/AiAccessConfig';
 import { HUAWEI_ACCOUNT_SESSION_KEY } from './AiServiceAccess';
 import { AppLogger } from './AppLogger';
+import { personalIntelligenceSession } from '../intelligence/IntelligenceSession';
 import { parseJsonCompat, stringifyJsonCompat } from './JsonCompat';
 
 const SESSION_FILE: string = 'huawei-account-session.json';
@@ -38,6 +39,7 @@ export async function verifyHuaweiAccountSession(
 
 export class HuaweiAccountSession {
   private static localRevision: number = 0;
+  static snapshot(context: common.Context): HuaweiAccountSessionRecord { return HuaweiAccountSession.read(context); }
 
   private static path(context: common.Context): string {
     return context.getApplicationContext().filesDir + '/' + SESSION_FILE;
@@ -81,6 +83,7 @@ export class HuaweiAccountSession {
     if (typeof openId !== 'string' || openId.trim().length === 0) {
       throw new Error('Huawei account login did not return an OpenID');
     }
+    personalIntelligenceSession.invalidate();
     HuaweiAccountSession.localRevision += 1;
     HuaweiAccountSession.write(context, openId);
     AppStorage.setOrCreate<boolean>(HUAWEI_ACCOUNT_SESSION_KEY, true);
@@ -88,6 +91,7 @@ export class HuaweiAccountSession {
   }
 
   static logout(context: common.Context): void {
+    personalIntelligenceSession.invalidate();
     HuaweiAccountSession.localRevision += 1;
     HuaweiAccountSession.write(context, '');
     AppStorage.setOrCreate<boolean>(HUAWEI_ACCOUNT_SESSION_KEY, false);
@@ -128,6 +132,7 @@ export class HuaweiAccountSession {
         return AppStorage.get<boolean>(HUAWEI_ACCOUNT_SESSION_KEY) === true;
       }
       AppStorage.setOrCreate<boolean>(HUAWEI_ACCOUNT_SESSION_KEY, allowed);
+      if (!allowed) personalIntelligenceSession.invalidate();
       AppLogger.info('HuaweiAccount', allowed ? 'session verified' : 'session unavailable');
       return allowed;
     } catch (e) {

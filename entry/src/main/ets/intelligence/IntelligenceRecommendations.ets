@@ -1,0 +1,189 @@
+import { CORE_SCHEMA_VERSION, createSqlRecommendationRuntime, SqlRecommendationEvidenceReader, FeedbackType } from '@personal-intelligence/core';
+import type { SqlDatabase, SqlSession, SqlValue, SqlRecommendationRuntime, RecommendationCandidate,
+  EvidenceProjection, ScoreDimensions, CandidateTimingContext, RecommendationCommitDecision, RecommendationService, PendingRecommendationPageDto } from '@personal-intelligence/core';
+import { IntelligenceSession } from './IntelligenceSession';
+import type { IntelligenceCrypto } from './IntelligenceMemory';
+
+export interface IntelligenceProposal {
+  key: string; scenarioId: string; domain: string; title: string; desc: string; reason: string;
+  evidenceIds: string[]; expiresAt: string;
+}
+export interface IntelligenceCard { id: string; proposal: IntelligenceProposal; createdAt: string; state: string; }
+interface IntelligenceJsonRow { document: string; }
+
+// Nested core operations share the outer transaction: core state and host UI projection commit together.
+class IntelligenceScopedDatabase implements SqlDatabase {
+  private readonly tx: SqlSession;
+  constructor(tx: SqlSession) { this.tx = tx; }
+  execute(sql: string, params: SqlValue[]): Promise<number> { return this.tx.execute(sql, params); }
+  query<T>(sql: string, params: SqlValue[]): Promise<T[]> { return this.tx.query<T>(sql, params); }
+  transaction<T>(work: (tx: SqlSession) => Promise<T>): Promise<T> { return work(this.tx); }
+}
+
+export class IntelligenceRecommendations {
+  private cards: IntelligenceCard[] = [];
+  private readonly unsubscribe: () => void;
+  private readonly db: SqlDatabase;
+  private readonly session: IntelligenceSession;
+  private readonly generation: number;
+  private readonly userId: string;
+  private readonly crypto: IntelligenceCrypto;
+  private readonly clock: () => string;
+  private constructor(db: SqlDatabase,
+    session: IntelligenceSession,
+    generation: number,
+    userId: string,
+    crypto: IntelligenceCrypto,
+    clock: () => string) {
+    this.db = db;
+    this.session = session;
+    this.generation = generation;
+    this.userId = userId;
+    this.crypto = crypto;
+    this.clock = clock;
+    this.unsubscribe = session.onInvalidate((): void => { this.cards = []; });
+  }
+  static async open(db: SqlDatabase, session: IntelligenceSession, crypto: IntelligenceCrypto,
+    clock: () => string): Promise<IntelligenceRecommendations> {
+    const value = new IntelligenceRecommendations(db, session, session.capture(), session.require().subjectId, crypto, clock);
+    try {
+      await db.execute('CREATE TABLE IF NOT EXISTS dongni_pi_proposals (user_id TEXT NOT NULL, scenario_id TEXT NOT NULL, item_key TEXT NOT NULL, document TEXT NOT NULL, PRIMARY KEY (user_id, item_key))', []);
+      await db.execute('CREATE TABLE IF NOT EXISTS dongni_pi_cards (user_id TEXT NOT NULL, id TEXT NOT NULL, document TEXT NOT NULL, PRIMARY KEY (user_id, id))', []);
+      await db.execute('CREATE TABLE IF NOT EXISTS dongni_pi_feedback_requests (user_id TEXT NOT NULL, recommendation_id TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (user_id, recommendation_id, kind))', []);
+      await value.runtime(db);
+      await value.refresh();
+      return value;
+    } catch (error) { value.dispose(); throw error as Error; }
+  }
+
+  private async runtime(database: SqlDatabase): Promise<SqlRecommendationRuntime> {
+    const userId = this.userId;
+    const allowed = (user: string): boolean => { this.session.assert(this.generation, user); return true; };
+    const evidence = new SqlRecommendationEvidenceReader();
+    return createSqlRecommendationRuntime({ database, ids: { next: (): string => this.crypto.nextId() },
+      strategies: [{ generate: async (user: string, now: string): Promise<RecommendationCandidate[]> => {
+        allowed(user);
+        const rows = await database.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_proposals WHERE user_id = ?', [user]);
+        const completed = await database.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_cards WHERE user_id = ?', [user]);
+        const completedKeys = completed.map((row: IntelligenceJsonRow): IntelligenceCard => JSON.parse(row.document) as IntelligenceCard)
+          .filter((card: IntelligenceCard): boolean => card.state === 'completed' || card.state === 'dismissed').map((card: IntelligenceCard): string => JSON.stringify([card.proposal.scenarioId, card.proposal.key]));
+        return rows.map((row: IntelligenceJsonRow): IntelligenceProposal => JSON.parse(row.document) as IntelligenceProposal)
+          .filter((proposal: IntelligenceProposal): boolean => Date.parse(proposal.expiresAt) > Date.parse(now) && !completedKeys.includes(JSON.stringify([proposal.scenarioId, proposal.key])))
+          .map((proposal: IntelligenceProposal): RecommendationCandidate => ({ userId: user, domain: proposal.domain,
+            recommendationType: proposal.scenarioId, itemKey: this.proposalKey(proposal),
+            title: proposal.title, evidenceIds: proposal.evidenceIds, validUntil: proposal.expiresAt }));
+      } }],
+      // The core's transactional guard reads persisted negative feedback before every save and delivery.
+      feedbackHistory: { load: async (): Promise<[]> => [] },
+      evidence: { load: async (user: string, ids: string[]): Promise<EvidenceProjection[]> => {
+        allowed(user); return database.transaction((tx: SqlSession): Promise<EvidenceProjection[]> => evidence.load(tx, user, ids));
+      } }, permission: { allowed: async (user: string): Promise<boolean> => allowed(user) },
+      transactionPermission: { allowed: async (_tx: SqlSession, candidate: RecommendationCandidate): Promise<boolean> => allowed(candidate.userId) },
+      context: { resolve: async (tx: SqlSession, candidate: RecommendationCandidate, now: string): Promise<RecommendationCommitDecision> => {
+        allowed(candidate.userId);
+        const rows = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_proposals WHERE user_id = ? AND item_key = ?', [userId, candidate.itemKey]);
+        if (rows.length !== 1) return { allowed: false };
+        const proposal = JSON.parse(rows[0].document) as IntelligenceProposal;
+        return { allowed: proposal.title === candidate.title && Date.parse(proposal.expiresAt) > Date.parse(now) &&
+          proposal.evidenceIds.length === candidate.evidenceIds.length && proposal.evidenceIds.every((id: string): boolean => candidate.evidenceIds.includes(id)) };
+      } }, timing: { get: async (candidate: RecommendationCandidate, now: string): Promise<CandidateTimingContext> =>
+        ({ completed: false, windows: [{ start: now, end: candidate.validUntil }] }) },
+      scorer: { score: async (): Promise<ScoreDimensions> => ({ relevance: 1, utility: 1, confidence: 1, urgency: 0.5, timing: 1, interruptionCost: 0 }) },
+      weights: { relevance: 1, utility: 1, confidence: 1, urgency: 1, timing: 1, interruptionCost: 1 },
+      suppression: { threshold: 2, observationWindowMs: 604800000, cooldownMs: 604800000 },
+      feedbackTasks: { verify: async (): Promise<void> => { throw new Error('Unexpected task association'); },
+        complete: async (): Promise<void> => { throw new Error('Unexpected task association'); } },
+      feedbackAccess: { allowed: async (_tx: SqlSession, user: string): Promise<boolean> => allowed(user) },
+      decisionFingerprint: this.crypto.fingerprint,
+      audit: { nextId: (): string => this.crypto.nextId(), strategies: [{ id: 'dongnilife-scenarios', version: '1' }],
+        access: { allowed: async (_tx: SqlSession, user: string): Promise<boolean> => allowed(user) } } });
+  }
+  async coreService(): Promise<RecommendationService> { this.session.assert(this.generation); return (await this.runtime(this.db)).recommendations; }
+  private proposalKey(proposal: IntelligenceProposal): string {
+    return JSON.stringify([proposal.scenarioId, proposal.key, this.crypto.hash(JSON.stringify([
+      proposal.domain, proposal.title, proposal.desc, proposal.reason, proposal.evidenceIds.slice().sort(), proposal.expiresAt]))]);
+  }
+  private async isCurrentProposal(tx: SqlSession, card: IntelligenceCard): Promise<boolean> {
+    const rows = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_proposals WHERE user_id = ? AND item_key = ?',
+      [this.userId, this.proposalKey(card.proposal)]);
+    return rows.length === 1;
+  }
+
+  async evaluate(scenarioId: string, proposals: IntelligenceProposal[]): Promise<void> {
+    this.session.assert(this.generation);
+    const now = this.clock();
+    const keys = new Set<string>();
+    for (const proposal of proposals) {
+      if (proposal.scenarioId !== scenarioId || !proposal.key.trim() || keys.has(proposal.key) ||
+        !proposal.domain.trim() || !proposal.title.trim() || !Number.isFinite(Date.parse(proposal.expiresAt)) ||
+        new Date(proposal.expiresAt).toISOString() !== proposal.expiresAt || proposal.evidenceIds.length === 0 ||
+        new Set<string>(proposal.evidenceIds).size !== proposal.evidenceIds.length) throw new Error('Invalid recommendation proposal');
+      keys.add(proposal.key);
+    }
+    await this.db.transaction(async (tx: SqlSession): Promise<void> => {
+      await tx.execute('DELETE FROM dongni_pi_proposals WHERE user_id = ? AND scenario_id = ?', [this.userId, scenarioId]);
+      for (const proposal of proposals) await tx.execute('INSERT INTO dongni_pi_proposals VALUES (?, ?, ?, ?)',
+        [this.userId, scenarioId, this.proposalKey(proposal), JSON.stringify(proposal)]);
+      const runtime = await this.runtime(new IntelligenceScopedDatabase(tx));
+      await runtime.recommendations.evaluate({ schemaVersion: CORE_SCHEMA_VERSION, userId: this.userId, now });
+      let cursor: string | undefined;
+      do {
+        const pending: PendingRecommendationPageDto = await runtime.recommendations.getPending({ schemaVersion: CORE_SCHEMA_VERSION, userId: this.userId, now, limit: 100, cursor });
+        for (const item of pending.items) {
+          const rows = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_proposals WHERE user_id = ? AND item_key = ?', [this.userId, item.itemKey]);
+          if (rows.length !== 1) throw new Error('Recommendation presentation missing');
+          await runtime.recommendations.deliver({ schemaVersion: CORE_SCHEMA_VERSION, userId: this.userId, recommendationId: item.id, occurredAt: now });
+          const card: IntelligenceCard = { id: item.id, proposal: JSON.parse(rows[0].document) as IntelligenceProposal, createdAt: now, state: '' };
+          await tx.execute('INSERT OR REPLACE INTO dongni_pi_cards VALUES (?, ?, ?)', [this.userId, card.id, JSON.stringify(card)]);
+        }
+        cursor = pending.nextCursor;
+      } while (cursor !== undefined);
+    });
+    await this.refresh();
+  }
+
+  async feedback(id: string, kind: string): Promise<void> {
+    this.session.assert(this.generation);
+    const type = kind === 'useful' ? FeedbackType.Accepted : kind === 'dismissed' ? FeedbackType.Rejected :
+      kind === 'completed' ? FeedbackType.Completed : undefined;
+    if (type === undefined) throw new Error('Invalid feedback kind');
+    await this.db.transaction(async (tx: SqlSession): Promise<void> => {
+      const previous = await tx.query<IntelligenceJsonRow>('SELECT kind AS document FROM dongni_pi_feedback_requests WHERE user_id = ? AND recommendation_id = ? AND kind = ?', [this.userId, id, kind]);
+      if (previous.length > 0) return;
+      const rows = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_cards WHERE user_id = ? AND id = ?', [this.userId, id]);
+      if (rows.length !== 1) throw new Error('Recommendation not found');
+      const card = JSON.parse(rows[0].document) as IntelligenceCard;
+      if (!await this.isCurrentProposal(tx, card) || Date.parse(card.proposal.expiresAt) <= Date.parse(this.clock())) throw new Error('Recommendation is no longer current');
+      const runtime = await this.runtime(new IntelligenceScopedDatabase(tx));
+      await runtime.recommendations.submitFeedback({ schemaVersion: CORE_SCHEMA_VERSION, userId: this.userId, recommendationId: id,
+        requestId: JSON.stringify(['dongni-feedback-v1', id, kind]), type, occurredAt: this.clock() });
+      card.state = kind;
+      await tx.execute('UPDATE dongni_pi_cards SET document = ? WHERE user_id = ? AND id = ?', [JSON.stringify(card), this.userId, id]);
+      await tx.execute('INSERT INTO dongni_pi_feedback_requests VALUES (?, ?, ?)', [this.userId, id, kind]);
+    });
+    await this.refresh();
+  }
+
+  async refresh(): Promise<void> {
+    this.session.assert(this.generation);
+    const cards = await this.db.transaction(async (tx: SqlSession): Promise<IntelligenceCard[]> => {
+      const rows = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_cards WHERE user_id = ?', [this.userId]);
+      const result: IntelligenceCard[] = []; const reader = new SqlRecommendationEvidenceReader();
+      for (const row of rows) {
+        const card = JSON.parse(row.document) as IntelligenceCard;
+        if (card.state === 'dismissed' || card.state === 'completed' || Date.parse(card.proposal.expiresAt) <= Date.parse(this.clock())) continue;
+        if (!await this.isCurrentProposal(tx, card)) continue;
+        const evidence = await reader.load(tx, this.userId, card.proposal.evidenceIds);
+        if (evidence.length === card.proposal.evidenceIds.length && evidence.every((item: EvidenceProjection): boolean => item.status === 'active')) result.push(card);
+      }
+      return result;
+    });
+    this.session.assert(this.generation); this.cards = cards;
+  }
+  items(): IntelligenceCard[] {
+    try { this.session.assert(this.generation); } catch (_) { this.cards = []; }
+    return this.cards.filter((card: IntelligenceCard): boolean => Date.parse(card.proposal.expiresAt) > Date.parse(this.clock()))
+      .map((card: IntelligenceCard): IntelligenceCard => JSON.parse(JSON.stringify(card)) as IntelligenceCard);
+  }
+  dispose(): void { this.cards = []; this.unsubscribe(); }
+}

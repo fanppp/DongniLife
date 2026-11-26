@@ -4,6 +4,7 @@ import { clearPageStatusBarContext, refreshPageStatusBarAppearance } from '../ut
 import { AppLogger } from '../utils/AppLogger';
 import { DebugSettings } from '../utils/DebugSettings';
 import { HuaweiAccountSession } from '../utils/HuaweiAccountSession';
+import { personalIntelligenceSession } from '../intelligence/IntelligenceSession';
 import { window } from '@kit.ArkUI';
 import { ProfileShareLaunchBridge } from '../utils/ProfileKnockShareService';
 import { ShareImageBridge } from '../utils/ShareImageBridge';
@@ -40,6 +41,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    personalIntelligenceSession.invalidate();
     this.releaseReminderWindow();
     clearPageStatusBarContext();
     AppLogger.info('Ability', 'Ability onDestroy');

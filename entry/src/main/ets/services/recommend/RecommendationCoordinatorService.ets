@@ -170,5 +170,8 @@ export class RecommendationCoordinatorService extends RecommendationCoordinatorP
     this.generation++; this.refreshPending = false;
     if (this.activeOperation !== null) this.activeOperation.abort('cancelled');
   }
-  dispose(): void { this.disposed = true; this.invalidate(); }
+  dispose(): void {
+    this.disposed = true; this.invalidate();
+    if (this.service.dispose !== undefined) this.service.dispose();
+  }
 }

@@ -1,0 +1,5 @@
+--- a/personal-intelligence-core/src/main/ets/memory/domain/MemoryEvent.ts
++++ b/personal-intelligence-core/src/main/ets/memory/domain/MemoryEvent.ts
+@@ -1,1 +1,2 @@
+ export enum MemoryEventType {
++  SourceRecorded = 'source_recorded',

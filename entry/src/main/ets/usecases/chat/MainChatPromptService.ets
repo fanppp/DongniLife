@@ -16,6 +16,8 @@ export class MainChatPromptService {
       '你能够回答用户问题、调用 App 内部工具、完成用户要求的任务。' +
       '\n\n' + MainChatPromptService.timeBlock(now) +
       '\n\n只传当前任务必要资料，不发送无关个人记忆。' +
+      '查询长期事实、偏好和习惯时优先使用 query_personal_memory；检索原始采集事件与日历时使用 query_events。' +
+      '个人记忆服务不可用时如实说明，不把空结果解释为用户没有相关经历。' +
       '回答基于已有资料时说明信息来源或不确定性；资料缺失时主动询问用户是否补充。';
     if (input.routingBlock.length > 0) content += '\n\n' + input.routingBlock;
     if (input.userProfileBlock.length > 0) content += '\n\n' + input.userProfileBlock;

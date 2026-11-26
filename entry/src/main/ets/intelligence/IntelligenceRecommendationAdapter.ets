@@ -1,0 +1,97 @@
+import { common } from '@kit.AbilityKit';
+import { RecommendationPort } from '../ports/recommend/RecommendationPort';
+import { RecPoolItem, RecTrigger, RecScenario, RecScenarioDeps, RecContext, RecCandidate, RecEvidence, RecMealEntry, RecSignal } from '../recommend/RecTypes';
+import { IntelligenceObservation } from './IntelligenceMemory';
+import { IntelligenceProposal, IntelligenceCard } from './IntelligenceRecommendations';
+import { HarmonyIntelligenceRuntime } from './HarmonyIntelligenceRuntime';
+import { personalIntelligenceSession } from './IntelligenceSession';
+
+export class IntelligenceRecommendationAdapter implements RecommendationPort {
+  private runtime: HarmonyIntelligenceRuntime | undefined;
+  private readonly unsubscribe: () => void;
+  private tail: Promise<void> = Promise.resolve();
+  private readonly context: () => common.Context;
+  private readonly scenarios: RecScenario[];
+  private readonly dependencies: (id: string) => RecScenarioDeps;
+  private readonly prepare: () => Promise<void>;
+  constructor(context: () => common.Context, scenarios: RecScenario[],
+    dependencies: (id: string) => RecScenarioDeps, onClear: () => void, prepare: () => Promise<void>) {
+    this.context = context; this.scenarios = scenarios; this.dependencies = dependencies;
+    this.prepare = prepare;
+    this.unsubscribe = personalIntelligenceSession.onInvalidate((): void => { this.runtime = undefined; onClear(); });
+  }
+  private serial(work: () => Promise<void>): Promise<void> {
+    const pending = this.tail.then(work); this.tail = pending.catch((): void => {}); return pending;
+  }
+  onTrigger(trigger: RecTrigger, canContinue: () => boolean = (): boolean => true): Promise<void> {
+    return this.serial(async (): Promise<void> => {
+      if (!canContinue()) return;
+      const runtime = await HarmonyIntelligenceRuntime.open(this.context());
+      HarmonyIntelligenceRuntime.assertLocalDataOwner(this.context());
+      await this.prepare();
+      this.runtime = runtime;
+      const scenario = this.scenarios.find((item: RecScenario): boolean => item.match(trigger) !== null);
+      if (scenario === undefined) { await runtime.recommendations.refresh(); return; }
+      const snapshot = await scenario.assemble(this.dependencies(scenario.id), trigger);
+      if (!canContinue()) return;
+      const sources = await this.importEvidence(runtime, snapshot);
+      const proposals: IntelligenceProposal[] = [];
+      scenario.ruleCandidates(snapshot).forEach((candidate: RecCandidate): void => {
+        const ids: string[] = [];
+        for (const item of candidate.evidence) {
+          const sourceId = sources.get(item.ref);
+          if (sourceId === undefined) return;
+          if (ids.indexOf(sourceId) < 0) ids.push(sourceId);
+        }
+        if (ids.length === 0) return;
+        proposals.push({ key: candidate.id, scenarioId: scenario.id, domain: scenario.id === 'meal' ? 'eat' : scenario.id === 'trip' ? 'travel' : 'live',
+          title: candidate.title, desc: candidate.desc, reason: candidate.reason, evidenceIds: ids, expiresAt: scenario.expiresAt(snapshot, candidate) });
+      });
+      if (!canContinue()) return;
+      await runtime.recommendations.evaluate(scenario.id, proposals);
+      await runtime.events.flush();
+    });
+  }
+  private async importEvidence(runtime: HarmonyIntelligenceRuntime, snapshot: RecContext): Promise<Map<string, string>> {
+    const observations: IntelligenceObservation[] = [];
+    snapshot.meals.forEach((meal: RecMealEntry): void => { observations.push({ key: 'meal-' + meal.id, content: meal.text,
+      domain: 'eat', occurredAt: new Date(meal.createdAt).toISOString(), sensitive: false, evidenceOnly: true }); });
+    snapshot.signals.forEach((signal: RecSignal): void => { observations.push({ key: 'signal-' + signal.id, content: JSON.stringify(signal),
+      domain: signal.kind === 'trip' ? 'travel' : 'live', occurredAt: new Date(signal.detectedAt).toISOString(), sensitive: false, evidenceOnly: true }); });
+    if (snapshot.profileLines.length > 0) observations.push({ key: 'profile-diet', content: snapshot.profileLines.join('\n'),
+      domain: 'eat', occurredAt: snapshot.businessDate + 'T00:00:00.000Z', sensitive: false, evidenceOnly: true });
+    const namespace = 'scenario-' + snapshot.scenarioId;
+    const sources = new Map<string, string>();
+    // These inputs are bounded, fallible candidate context. Absence is not evidence of source deletion.
+    for (const observation of observations) sources.set(observation.key, await runtime.memory.upsertEvidence(namespace, observation));
+    for (const event of snapshot.eatEvents) {
+      const id = await runtime.memory.sourceFor('indexed-events', event.eventId);
+      if (id !== undefined) sources.set('event-' + event.eventId, id);
+    }
+    return sources;
+  }
+  poolItems(): RecPoolItem[] {
+    if (this.runtime === undefined) return [];
+    return this.runtime.recommendations.items().map((card: IntelligenceCard): RecPoolItem => ({
+      candidate: { id: card.id, scenarioId: card.proposal.scenarioId, title: card.proposal.title, desc: card.proposal.desc,
+        reason: card.proposal.reason, topic: card.proposal.key, category: card.proposal.domain, generatedBy: 'personal-intelligence',
+        evidence: card.proposal.evidenceIds.map((id: string): RecEvidence => ({ ref: id, label: '相关个人记忆' })) },
+      score: 1, createdAt: card.createdAt, expiresAt: card.proposal.expiresAt, state: card.state }));
+  }
+  recordFeedback(poolItemId: string, kind: string): Promise<void> {
+    return this.serial(async (): Promise<void> => {
+      const runtime = await HarmonyIntelligenceRuntime.open(this.context());
+      // Candidate IDs for the legacy signal hooks are proposal keys, not core recommendation IDs.
+      const candidate = this.poolItems().find((item: RecPoolItem): boolean => item.candidate.id === poolItemId);
+      await runtime.recommendations.feedback(poolItemId, kind);
+      await runtime.events.flush();
+      if (candidate === undefined) return;
+      const scenario = this.scenarios.find((item: RecScenario): boolean => item.id === candidate.candidate.scenarioId);
+      if (scenario !== undefined && scenario.onFeedback !== undefined) {
+        const legacy: RecCandidate = candidate.candidate; legacy.id = legacy.topic;
+        scenario.onFeedback(kind, legacy);
+      }
+    });
+  }
+  dispose(): void { this.unsubscribe(); this.runtime = undefined; }
+}

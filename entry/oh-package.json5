@@ -6,6 +6,7 @@
   "author": "",
   "license": "",
   "dependencies": {
+    "@personal-intelligence/core": "file:./libs/personal_intelligence_core.har",
     "libentry.so": "file:./src/main/cpp/types/libentry"
   }
 }

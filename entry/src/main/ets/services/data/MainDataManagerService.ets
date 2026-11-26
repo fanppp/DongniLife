@@ -5,14 +5,18 @@ import { AvatarGenerateRequest, AvatarGenerationMode, AvatarHomeViewModel, Avata
   AvatarVersionViewModel } from '../../datamanager/avatar/AvatarTypes';
 import { ModelStreamActivity } from '../../datamanager/ModelStreamActivity';
 import { createQueryEventsTool } from '../../datamanager/DataManagerQueryEventsTool';
-import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
+import { ChatTool, ChatToolRegistry } from '../../utils/ChatToolRegistry';
 import { ManagedCancellationToken, ManagedResourceRegistry } from '../../agent-core/runtime/OperationLifecycle';
 import { MainDataLifecyclePort } from '../../ports/data/MainDataLifecyclePort';
 
 export class MainDataManagerService extends MainDataLifecyclePort {
   private facade: DataManagerFacade | null = null;
   private readonly createFacade: (filesDir: string) => DataManagerFacade;
-  constructor(createFacade: (filesDir: string) => DataManagerFacade) { super(); this.createFacade = createFacade; }
+  private readonly afterRefresh: (facade: DataManagerFacade) => Promise<void>;
+  private readonly memoryTool?: ChatTool;
+  constructor(createFacade: (filesDir: string) => DataManagerFacade,
+    afterRefresh: (facade: DataManagerFacade) => Promise<void> = async (): Promise<void> => {},
+    memoryTool?: ChatTool) { super(); this.createFacade = createFacade; this.afterRefresh = afterRefresh; this.memoryTool = memoryTool; }
   recoverCancelledAvatarGeneration(): boolean {
     return this.facade !== null && this.facade.recoverCancelledAvatarGeneration();
   }
@@ -21,6 +25,7 @@ export class MainDataManagerService extends MainDataLifecyclePort {
     if (filesDir.length === 0) return;
     this.facade = this.createFacade(filesDir);
     this.facade.ensureReady();
+    if (this.memoryTool !== undefined) registry.registerTool(this.memoryTool);
     registry.registerTool(createQueryEventsTool(
       (): boolean => this.facade !== null && this.facade.hasBuiltIndexes(),
       (options: QueryOptions): QueryResult => {
@@ -36,13 +41,16 @@ export class MainDataManagerService extends MainDataLifecyclePort {
   async refresh(config: DataManagerModelConfig, onProgress: (progress: DataManagerProgress) => void,
     fullCheck: boolean = false, canContinue?: () => boolean): Promise<RefreshSummary> {
     if (this.facade === null) throw new Error('DataManager is not initialized.');
-    return await this.facade.refresh(config, onProgress, undefined, fullCheck, canContinue);
+    const summary = await this.facade.refresh(config, onProgress, undefined, fullCheck, canContinue);
+    if (canContinue === undefined || canContinue()) await this.afterRefresh(this.facade);
+    return summary;
   }
 
   async refreshSourceMemory(config: DataManagerModelConfig, includeChat: boolean, includeCalendar: boolean,
     onProgress: (progress: DataManagerProgress) => void, canContinue?: () => boolean): Promise<void> {
     if (this.facade === null) throw new Error('DataManager is not initialized.');
     await this.facade.refreshSourceMemory(config, includeChat, includeCalendar, onProgress, canContinue);
+    if (canContinue === undefined || canContinue()) await this.afterRefresh(this.facade);
   }
 
   modelActivities(startedAt: number): ModelStreamActivity[] {
