@@ -58,25 +58,35 @@ function fallbackMealOperation(args: HealthMealArguments): string {
   return (hash >>> 0).toString(16);
 }
 
+function positive(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 function normalizeFoods(foods: MealFood[]): MealFood[] {
-  // 必填只有食物名称；份量可空。热量（calories）必须由模型给出：它看得见图、读得懂份量，
-  // 估算比任何写死的营养表都准，所以这里不做兜底表——没给就退回让模型补估（见 execute）。
-  // 没给 calories 或给了非正数 → 保留 undefined，由 execute 转成 ok:false 澄清。
+  // 必填只有食物名称；份量可空。四项营养（热量/蛋白/脂肪/碳水）必须由模型给出：它看得见图、
+  // 读得懂份量，估算比任何写死的营养表都准，所以这里不做兜底表——没给就退回让模型补估（见 execute）。
   return foods.map<MealFood>((food: MealFood): MealFood => {
-    const hasValue = food.calories !== undefined || food.protein !== undefined ||
-      food.fat !== undefined || food.carbs !== undefined;
-    const source = typeof food.nutritionSource === 'string' && food.nutritionSource.length > 0 ?
-      food.nutritionSource : (hasValue ? 'estimate' : 'unknown');
-    const validCalories = food.calories !== undefined && Number.isFinite(food.calories) && food.calories > 0;
+    const calories = positive(food.calories), protein = positive(food.protein), fat = positive(food.fat), carbs = positive(food.carbs);
+    const hasValue = calories !== undefined || protein !== undefined || fat !== undefined || carbs !== undefined;
+    const source = typeof food.nutritionSource === 'string' && food.nutritionSource.length > 0 ? food.nutritionSource : (hasValue ? 'estimate' : 'unknown');
     return { name: food.name, portion: typeof food.portion === 'string' ? food.portion : '',
-      calories: validCalories ? food.calories : undefined, protein: food.protein, fat: food.fat, carbs: food.carbs,
-      nutritionSource: source === 'unknown' && validCalories ? 'estimate' : source };
+      calories, protein, fat, carbs,
+      nutritionSource: source === 'unknown' && hasValue ? 'estimate' : source };
   });
 }
 
-/** 缺热量估算的食物名；非空则 save_meal 不入库，退回让模型补估。 */
-function foodsMissingCalories(foods: MealFood[]): string[] {
-  return foods.filter((food: MealFood): boolean => food.calories === undefined).map((food: MealFood): string => food.name);
+/** 缺营养项的描述（如 "包子(蛋白质,脂肪)"）；非空则 save_meal 不入库，退回让模型补估。 */
+function foodsMissingNutrition(foods: MealFood[]): string[] {
+  const missing: string[] = [];
+  for (const food of foods) {
+    const lacks: string[] = [];
+    if (food.calories === undefined) lacks.push('热量kcal');
+    if (food.protein === undefined) lacks.push('蛋白质g');
+    if (food.fat === undefined) lacks.push('脂肪g');
+    if (food.carbs === undefined) lacks.push('碳水g');
+    if (lacks.length > 0) missing.push(food.name + '(' + lacks.join(',') + ')');
+  }
+  return missing;
 }
 
 export function createHealthMealTools(service: () => HealthMealToolPort, history?: HealthMealHistoryPort,
@@ -85,9 +95,9 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
   foodProperties['name'] = { type: 'string' };
   foodProperties['portion'] = { type: 'string', description: '份量描述；说不清可省略，不要编造' };
   foodProperties['calories'] = { type: 'number', description: '该份食物总热量kcal。必须给：用户说的标user，否则按食物和份量给出合理估算（不要省略、不要写0、不要留空）' };
-  foodProperties['protein'] = { type: 'number', description: '该份蛋白质g；难以估算可省略' };
-  foodProperties['fat'] = { type: 'number', description: '该份脂肪g；难以估算可省略' };
-  foodProperties['carbs'] = { type: 'number', description: '该份碳水g；难以估算可省略' };
+  foodProperties['protein'] = { type: 'number', description: '该份蛋白质g。必须给：按食物和份量给出合理估算（不要省略、不要写0、不要留空）' };
+  foodProperties['fat'] = { type: 'number', description: '该份脂肪g。必须给：按食物和份量给出合理估算（不要省略、不要写0、不要留空）' };
+  foodProperties['carbs'] = { type: 'number', description: '该份碳水g。必须给：按食物和份量给出合理估算（不要省略、不要写0、不要留空）' };
   foodProperties['nutritionSource'] = { type: 'string', enum: ['user', 'estimate', 'unknown'], description: '可省略：用户给的热量标user，自己估算标estimate' };
   const properties: Record<string, HealthSchema> = {};
   properties['category'] = { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'late', 'snack'], description: '可省略：按用餐时刻自动推断' };
@@ -96,7 +106,7 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
     required: ['name'], additionalProperties: false } };
   properties['notes'] = { type: 'string' };
   const save: ChatTool = {
-    name: 'save_meal', description: '保存结构化用餐记录。必填只有食物名称；份量/餐别/时间可省略（时间省略时自动取照片拍摄时间或当前时间）。每样食物必须给 calories（用户说的数值标user，否则你按食物+份量合理估算标estimate，绝不能省略或写0）。图片由系统自动附加（含本轮之前用户发过的照片）。疑似重复会等待用户在App弹窗确认，不能自行跳过。',
+    name: 'save_meal', description: '保存结构化用餐记录。必填只有食物名称；份量/餐别/时间可省略（时间省略时自动取照片拍摄时间或当前时间）。每样食物四项营养都必须给：calories/protein/fat/carbs（用户说的数值标user，否则按食物+份量合理估算标estimate，绝不能省略或写0）。图片由系统自动附加（含本轮之前用户发过的照片）。疑似重复会等待用户在App弹窗确认，不能自行跳过。',
     parameters: { type: 'object', properties, required: ['foods'], additionalProperties: false } as HealthSchema,
     execute: async (text: string, context: ChatToolExecutionContext): Promise<string> => {
       // 参数/校验/存储错误不向上抛（抛错会终结整轮对话）：转成 ok=false 的工具结果，
@@ -130,11 +140,11 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
         const draft: MealDraft = { category, eatenAt,
           foods: normalizeFoods(args.foods), attachments: [], source: 'chat',
           sourceKey: 'chat:' + (context.runId ?? context.sessionId) + ':' + (context.toolCallId ?? fallbackMealOperation(args)), notes: args.notes };
-        // 热量是必须项：缺了不入库，退回让模型按食物+份量补估后重试（不报错终止）。
-        const missing = foodsMissingCalories(draft.foods);
+        // 四项营养都是必须项：缺了不入库，退回让模型按食物+份量补估后重试（不报错终止）。
+        const missing = foodsMissingNutrition(draft.foods);
         if (missing.length > 0) {
           const need: HealthMealToolResult = { ok: false,
-            message: '以下食物缺少热量估算：' + missing.join('、') + '。请根据食物种类和份量给出合理的 calories（kcal，标estimate）后重新调用save_meal，不要省略也不要写0。' };
+            message: '以下食物缺少营养估算：' + missing.join('、') + '。请根据食物种类和份量给出合理的数值（calories kcal / protein、fat、carbs g，标estimate）后重新调用save_meal，不要省略也不要写0。' };
           return JSON.stringify(need);
         }
         const record = await service().save(draft, imageUris, context.imageDataUrls ?? [], undefined, context.cancellation);

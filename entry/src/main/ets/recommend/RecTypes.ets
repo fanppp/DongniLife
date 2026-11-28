@@ -1,4 +1,5 @@
 import { AgentMemoryEntry } from '../services/agent/AgentMemory';
+import { NutritionSummary } from '../domain/health/NutritionSummary';
 
 // 推荐模块全部命名类型（设计稿 docs/RecommendationDesign.md §5）。
 // ArkTS 严格模式：无索引签名、无匿名对象字面量、JSON 解析先落命名 interface、
@@ -97,6 +98,16 @@ export interface RecCandidate {
   evidence: RecEvidence[];
   category: string;
   generatedBy: string; // 'rule-template' | 'llm'
+  /** 卡片自定义按钮（可选）。UI 按 kind 白名单渲染，不按 topic 写死；新场景要按钮只需在这里声明。 */
+  actions?: RecCardAction[];
+}
+
+/** 推荐卡片按钮。kind 白名单由 UI 层解释（见 HomePage 的 REC_CARD_ACTION-kind 映射）。 */
+export interface RecCardAction {
+  kind: string;        // 'record_meal_photo' 拍照/相册记一餐 | 'record_meal_text' 打字记一餐 | 'open_chat' 发消息
+  label: string;       // 按钮文案（≤8字）
+  /** open_chat 用：点击后预填到输入框并发送的文本。 */
+  message?: string;
 }
 
 // —— 推荐池 ——
@@ -238,6 +249,8 @@ export interface RecScenarioDeps {
   readSignals: () => RecSignal[];   // 外部信号（express 用；meal 场景忽略）
   profileLines: () => string[];
   locationLabel: () => string;
+  /** 营养状况总结（记录完成后 hook 算好的，这里只读文件不调模型）；没有/过期返回 null。 */
+  readNutritionSummary: () => NutritionSummary | null;
   now: () => Date;
 }
 

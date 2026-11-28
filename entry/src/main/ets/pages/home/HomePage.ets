@@ -21,7 +21,7 @@ import {
   homeTaskSuggestionCategoryLabel
 } from './HomeTaskSuggestion';
 import { HomeComfortChatMessage, HomeComfortConcern } from './HomeEmotionalSupport';
-import { RecPoolItem, REC_FEEDBACK_USEFUL, REC_FEEDBACK_DISMISSED, REC_FEEDBACK_COMPLETED } from '../../recommend/RecTypes';
+import { RecCardAction, RecPoolItem, REC_FEEDBACK_USEFUL, REC_FEEDBACK_DISMISSED, REC_FEEDBACK_COMPLETED } from '../../recommend/RecTypes';
 import { CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA, CHAT_IMAGE_ATTACHMENT_SOURCE_ALBUM,
   chatImageAttachmentSourceLabel } from '../chat/ChatAttachmentPolicy';
 import { HomeComfortSection } from './HomeComfortSection';
@@ -65,6 +65,8 @@ export struct HomePage {
   onMomentFeedback: (poolItemId: string, kind: string) => Promise<void> = async (_poolItemId: string, _kind: string): Promise<void> => {};
   // 「吃了什么」卡片记录入口：复用主会话「+」的拍照/相册逻辑，选图后带图进会话走 save_meal。
   onRecordMealPhoto: (source: string) => Promise<void> = async (_source: string): Promise<void> => {};
+  // 「打字记录」：切到聊天页让用户直接输入（不预填，省得再删）。
+  onRecordMealText: () => void = (): void => {};
   @Prop avatarVersions: AvatarVersionViewModel[] = [];
   onGenerateAvatar: (mode: AvatarGenerationMode, sourceImage: string) => Promise<void> =
     async (mode: AvatarGenerationMode, sourceImage: string) => {};
@@ -1820,19 +1822,24 @@ export struct HomePage {
       .justifyContent(FlexAlign.Start)
       .margin({ top: 12 })
 
-      // 「吃了什么」提醒卡（log-this-meal）：给一个拍照/相册记录入口，复用主会话「+」逻辑。
-      // 兼容两条管线：旧 recommend 池 topic='log-this-meal'；个人智能体 topic=候选id='meal-log-this-meal-…'。
-      if (item.candidate.topic === 'log-this-meal' || item.candidate.topic.indexOf('meal-log-this-meal') === 0) {
-        Button('拍照 / 相册记一餐')
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
-          .width('100%')
-          .height(40)
-          .backgroundColor(AppTheme.background('#6658D9'))
-          .borderRadius(14)
-          .margin({ top: 10 })
-          .onClick((): void => { this.momentRecordSourceMenuVisible = true; })
+      // 卡片按钮：按候选声明的 actions.kind 渲染（UI 不按 topic 写死；新场景要按钮只需在候选里声明）。
+      // 兼容：旧推荐池的 log-this-meal 卡没有 actions，仍按原样给一个拍照/相册入口。
+      if (this.momentCardActions(item).length > 0) {
+        Row({ space: 8 }) {
+          ForEach(this.momentCardActions(item), (action: RecCardAction) => {
+            Button(action.label)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .layoutWeight(1)
+              .height(40)
+              .backgroundColor(AppTheme.background('#6658D9'))
+              .borderRadius(14)
+              .onClick((): void => { this.onMomentCardAction(action); })
+          }, (action: RecCardAction): string => action.kind)
+        }
+        .width('100%')
+        .margin({ top: 10 })
       }
     }
     .alignItems(HorizontalAlign.Start)
@@ -2175,6 +2182,24 @@ export struct HomePage {
         Blank().height(88)
       }.width('100%').padding({ top: APP_HEADER_CONTENT_GAP })
     }.width('100%').height('100%').backgroundColor(AppTheme.background(Color.White)).clip(false)
+  }
+
+  /** 卡片按钮：按候选声明的 actions（UI 不按 topic 写死）。兼容旧推荐池的 log-this-meal 卡：没有 actions 也给拍照入口。 */
+  private momentCardActions(item: RecPoolItem): RecCardAction[] {
+    let declared = item.candidate.actions ?? [];
+    if (declared.length > 0) return declared;
+    if (item.candidate.topic === 'log-this-meal' || item.candidate.topic.indexOf('meal-log-this-meal') === 0) {
+      let legacy: RecCardAction[] = [{ kind: 'record_meal_photo', label: '拍照 / 相册记一餐' }];
+      return legacy;
+    }
+    return [];
+  }
+
+  /** 推荐卡片按钮分发：kind 白名单在此解释，其余 kind 忽略（不报错）。 */
+  private onMomentCardAction(action: RecCardAction): void {
+    if (action.kind === 'record_meal_photo') { this.momentRecordSourceMenuVisible = true; return; }
+    if (action.kind === 'record_meal_text') { this.onRecordMealText(); return; }
+    if (action.kind === 'open_chat' && action.message !== undefined) { this.onRecordMealText(); return; }
   }
 
   // 记录入口来源菜单：与主会话「+」一致，拍照/相册两选一，真正调用在页面宿主完成。

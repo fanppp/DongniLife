@@ -7,6 +7,8 @@ import { HomeDataQueryPort } from '../../ports/data/HomeDataQueryPort';
 import { RecEventSummary, RecScenarioDeps, RecSignal } from '../../recommend/RecTypes';
 import { mapEatEventToSummary } from '../../recommend/meal/MealScenario';
 import { TRIP_SCENARIO_ID } from '../../recommend/trip/TripScenario';
+import { NutritionSummary } from '../../domain/health/NutritionSummary';
+import { NutritionSummaryService } from '../../services/health/NutritionSummaryService';
 import { RecSignals, REC_SIGNALS_FILE_EXPRESS, REC_SIGNALS_FILE_TRIP } from '../../recommend/RecSignals';
 import { formatLocalDateKey, offsetLocalDate } from '../../utils/DateUtils';
 import { RecLocationService } from '../../utils/RecLocationService';
@@ -83,6 +85,8 @@ export class RecommendationScenarioAdapter implements RecommendationScenarioPort
         return new RecSignals(scenarioId === TRIP_SCENARIO_ID ? this.filesDir : this.expressDirectory(), this.storage, fileName).load(Date.now());
       },
       profileLines: (): string[] => this.profileLines(), locationLabel: (): string => RecLocationService.cachedLabel(),
+      // 营养总结：记录完成后 hook 写好的，这里只读文件（不调模型，刷新零成本）。
+      readNutritionSummary: (): NutritionSummary | null => new NutritionSummaryService(this.filesDir, this.storage).loadLatest(),
       now: (): Date => new Date() };
   }
 }

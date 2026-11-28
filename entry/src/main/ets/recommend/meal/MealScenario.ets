@@ -1,5 +1,7 @@
 import { summarizeText } from '../../datamanager/DataManagerUtils';
 import { AgentMemoryEntry } from '../../services/agent/AgentMemory';
+import { NutritionSummary } from '../../domain/health/NutritionSummary';
+import { RecCardAction } from '../RecTypes';
 import { recBusinessDate, recLocalDateKey, recGuessMealSlot, recIsMealSlot, recSlotEnd, recTimeSlotOf,
   REC_SLOT_BREAKFAST, REC_SLOT_DINNER, REC_SLOT_LATE, REC_SLOT_LUNCH } from '../RecTime';
 import { recExtractNutritionTags } from '../RecTags';
@@ -32,6 +34,9 @@ const EAT_EVENT_LIMIT: number = 20;
 const MEAL_KEYWORDS: string[] = ['早餐', '午饭', '午餐', '晚餐', '晚饭', '吃了', '喝了', '餐', '饭', '宵夜', '加餐'];
 
 export class MealScenario implements RecScenario {
+  /** 本次触发装配时读到的营养总结（记录完成后 hook 算好的，这里只读）；ruleCandidates 用。 */
+  private nutrition: NutritionSummary | null = null;
+
   id: string = MEAL_SCENARIO_ID;
   private storage: DataManagerStorage;
 
@@ -69,6 +74,9 @@ export class MealScenario implements RecScenario {
     }
 
     let profileLines = deps.profileLines();
+    // 营养总结只读文件，不调模型；没有/过期按 null 处理（卡片退回通用文案）。
+    this.nutrition = null;
+    try { this.nutrition = deps.readNutritionSummary(); } catch (e) { this.nutrition = null; }
     let locationLabel = deps.locationLabel();
 
     // contextHash 装配阶段预计算（无循环）：本餐段 meal ID 集合 + eat 事件 ID 全集 + 画像 hash
@@ -166,11 +174,11 @@ export class MealScenario implements RecScenario {
         '来顿清淡的？', '最近辛辣吃得较多，这餐清淡些，多点蔬菜。',
         '近期辛辣偏多', this.mealEvidenceRefs(ctx)));
     }
-    // 规则4：高蛋白不足（有餐食记录但无高蛋白标签）
-    if (ctx.meals.length >= 2 && this.countTag(nutritionTags, '高蛋白') === 0) {
-      candidates.push(this.templateCandidate(ctx, 'add-protein', 'food',
-        '加点蛋白质？', '近几餐蛋白质偏少，鸡蛋、鸡胸肉、豆制品都不错。',
-        '蛋白质偏少', this.mealEvidenceRefs(ctx)));
+    // 规则4：营养总结驱动的「记录饮食」卡（取代写死的"加点蛋白质"）。
+    // 文案来自记录完成后 hook 算好的 nutrition-summary（模型基于结构化统计写的建议），
+    // 这里只读不算；按钮由候选声明，UI 按 kind 渲染。
+    if (this.nutrition !== null && this.nutrition.stats.mealCount >= 2) {
+      candidates.push(this.recordMealCandidate(ctx, this.nutrition));
     }
     return candidates;
   }
@@ -189,9 +197,9 @@ export class MealScenario implements RecScenario {
   // —— 模板候选构造（端侧产物，仅展示/落池，绝不外发） ——
 
   private templateCandidate(ctx: RecContext, topic: string, category: string,
-    title: string, desc: string, reason: string, evidenceRefs: string[]): RecCandidate {
+    title: string, desc: string, reason: string, evidenceRefs: string[], actions?: RecCardAction[]): RecCandidate {
     let evidence = this.buildEvidence(ctx, evidenceRefs);
-    return {
+    let candidate: RecCandidate = {
       id: 'meal-' + topic + '-' + ctx.businessDate + '-' + ctx.timeSlot,
       scenarioId: MEAL_SCENARIO_ID,
       title: summarizeText(title, 20),
@@ -202,6 +210,19 @@ export class MealScenario implements RecScenario {
       category: category,
       generatedBy: 'rule-template'
     };
+    if (actions !== undefined && actions.length > 0) candidate.actions = actions.slice();
+    return candidate;
+  }
+
+  /** 「记录饮食」卡：desc = 营养总结的建议句；按钮 = 拍照/相册、打字（记录入口，复用聊天「+」逻辑）。 */
+  private recordMealCandidate(ctx: RecContext, summary: NutritionSummary): RecCandidate {
+    let actions: RecCardAction[] = [
+      { kind: 'record_meal_photo', label: '拍照 / 相册' },
+      { kind: 'record_meal_text', label: '打字记录' }
+    ];
+    return this.templateCandidate(ctx, 'record-meal', 'life',
+      '记一餐，看看营养', summary.advice, '基于近 ' + summary.stats.mealCount.toString() + ' 餐记录',
+      this.mealEvidenceRefs(ctx), actions);
   }
 
   private buildEvidence(ctx: RecContext, refs: string[]): RecEvidence[] {

@@ -1,4 +1,5 @@
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
+import { NutritionSummary } from '../../domain/health/NutritionSummary';
 import { RecSignals } from '../RecSignals';
 import { RecServiceFactory } from '../RecService';
 import { ExpressScenario, EXPRESS_SCENARIO_ID } from './ExpressScenario';
@@ -19,7 +20,7 @@ import {
 function expressDeps(signals: RecSignal[], now: Date): RecScenarioDeps {
   return {
     filesDir: '',
-    readHealthMemory: () => [],
+    readNutritionSummary: (): NutritionSummary | null => null, readHealthMemory: () => [],
     queryEatEvents: (days: number, limit: number) => [],
     readSignals: (): RecSignal[] => signals,
     profileLines: (): string[] => [],

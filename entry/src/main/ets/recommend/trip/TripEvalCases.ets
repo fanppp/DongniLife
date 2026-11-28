@@ -1,4 +1,5 @@
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
+import { NutritionSummary } from '../../domain/health/NutritionSummary';
 import {
   RecSignals,
   REC_SIGNALS_FILE_TRIP,
@@ -45,7 +46,7 @@ import {
 function tripDeps(signals: RecSignal[], now: Date, locationLabel: string): RecScenarioDeps {
   return {
     filesDir: '',
-    readHealthMemory: () => [],
+    readNutritionSummary: (): NutritionSummary | null => null, readHealthMemory: () => [],
     queryEatEvents: (_days: number, _limit: number) => [],
     readSignals: (): RecSignal[] => signals,
     profileLines: (): string[] => [],

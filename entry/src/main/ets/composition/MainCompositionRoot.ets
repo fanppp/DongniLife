@@ -35,6 +35,7 @@ import { CloudModelConfig, cloudPlannerApiKey } from '../ports/model/CloudModelC
 import { DataManagerModelConfig } from '../domain/data/SyncTypes';
 import { ProfileShareAnalysisConfig } from '../ports/share/ProfileShareAnalysisPort';
 import { MainCloudGateway } from '../ports/model/MainCloudGateway';
+import { NutritionSummaryService } from '../services/health/NutritionSummaryService';
 import { AvatarDataAdapter } from '../adapters/data/AvatarDataAdapter';
 import { MainAvatarService } from '../services/avatar/MainAvatarService';
 import { AvatarCommandPort } from '../ports/data/AvatarCommandPort';
@@ -281,6 +282,14 @@ export class MainModelBundle {
   chatReady(): boolean { return this.cloudConfig.chatReady(); }
   plannerReady(): boolean { return this.cloudConfig.plannerReady(); }
   plannerEndpoint(): string { return this.cloudConfig.read().plannerBaseUrl; }
+  /**
+   * 记录完成后刷新营养总结（事件驱动）：端侧算结构化统计 → 模型写成一句建议 → 落盘。
+   * 指纹幂等：餐食记录没变不重算；首页刷新只读文件，不调模型。
+   */
+  async refreshNutritionSummary(filesDir: string): Promise<void> {
+    let records = await HealthMealService.forDirectory(filesDir).list();
+    await new NutritionSummaryService(filesDir, new DataManagerStorage()).refresh(records, this.cloudConfig.read(), this.gateway);
+  }
   private shareAnalysisConfig(): ProfileShareAnalysisConfig {
     let config = this.cloudConfig.read();
     return { baseUrl: config.plannerBaseUrl, apiKey: cloudPlannerApiKey(config), model: config.plannerModel };

@@ -1,4 +1,5 @@
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
+import { NutritionSummary } from '../../domain/health/NutritionSummary';
 import { AgentMemoryEntry } from '../../services/agent/AgentMemory';
 import { recBusinessDate, recIsMealSlot, recSlotEnd, recTimeSlotOf,
   REC_SLOT_BREAKFAST, REC_SLOT_DINNER, REC_SLOT_LATE, REC_SLOT_LUNCH, REC_SLOT_NON_MEAL } from '../RecTime';
@@ -259,7 +260,7 @@ export async function recIntegrationChecks(storage: DataManagerStorage,
 function mealDeps(meals: AgentMemoryEntry[], now: Date): RecScenarioDeps {
   return {
     filesDir: '',
-    readHealthMemory: (): AgentMemoryEntry[] => meals,
+    readNutritionSummary: (): NutritionSummary | null => null, readHealthMemory: (): AgentMemoryEntry[] => meals,
     queryEatEvents: (days: number, limit: number): RecEventSummary[] => [],
     readSignals: (): RecSignal[] => [],
     profileLines: (): string[] => ['口味清淡'],

@@ -10498,6 +10498,80 @@ const tests = [
     assert.ok(routingBlock.includes('不以 answer 文本为准'), 'routing prompt block: facts over answer text');
     assert.equal(buildAgentRoutingPromptBlock({ list: () => [] }), '', 'no agents -> empty block (unchanged)');
   }],
+
+  ['CARD-FALLBACK-01 non-input card action must not leak the {input} template placeholder', async () => {
+    // 模型漏写 input:true（或写了 {input} 却没标 input）→ 降级为普通按钮时必须剔除占位符
+    const block = '```card\n' + JSON.stringify({ title: '记录午餐', text: 't', agent_id: 'health',
+      actions: [ { label: '记录午餐', message: '记录午餐，食物：{input}，eaten_at=12:00' },
+                 { label: '自己填写', input: true, placeholder: '食物', message: '记录午餐，食物：{input}' } ] }) + '\n```';
+    const cards = globalThis.__actionCard.parseChatActionCards('x\n' + block + '\ny').cards;
+    assert.equal(cards.length, 1);
+    assert.equal(cards[0].actions[0].input, undefined, 'missing input:true degrades to plain button');
+    assert.equal(cards[0].actions[0].message, '记录午餐，食物：，eaten_at=12:00', 'placeholder stripped from plain button');
+    assert.equal(cards[0].actions[1].input, true, 'proper input action preserved');
+    assert.equal(cards[0].actions[1].message, '记录午餐，食物：{input}', 'input action keeps its placeholder');
+  }],
+  ['ROUTING-QUERY-01 meal queries route to the health agent, not query_personal_memory', async () => {
+    const root = new URL('../entry/src/main/ets/', import.meta.url);
+    const handle = { getDescriptor: () => ({ id: 'health', displayName: '健康助手', description: 'd' }) };
+    const block = buildAgentRoutingPromptBlock({ list: () => [handle] });
+    assert.ok(/吃了什么/.test(block) && /查看餐食记录/.test(block), 'routing block covers meal QUERY intents, not only recording');
+    assert.ok(/不在个人记忆里/.test(block), 'routing block states meals are not in personal memory');
+    const memToolSrc = await fs.readFile(new URL('intelligence/IntelligenceDataAdapter.ets', root), 'utf8');
+    assert.ok(/name: 'query_personal_memory'[\s\S]{0,400}ask_sub_agent/.test(memToolSrc), 'query_personal_memory description redirects meal queries to ask_sub_agent');
+    // 反向指令不得把"查询餐食"排除在转交之外
+    assert.ok(!/日程查询等常规任务不要转交[^。]*餐/.test(block), 'no rule excluding meal queries from handoff');
+  }],
+  ['TAB-CANCEL-01 chat appearance change must not run tab-change side effects (self-cancel)', async () => {
+    const root = new URL('../entry/src/main/ets/', import.meta.url);
+    const index = await fs.readFile(new URL('pages/Index.ets', root), 'utf8');
+    const start = index.indexOf('private onChatAppearanceChanged(): void {');
+    assert.ok(start >= 0);
+    const end = index.indexOf('\n  }', start);
+    const body = index.slice(start, end);
+    assert.ok(!/onCurrentTabChanged\(\)/.test(body), 'appearance change must not invoke onCurrentTabChanged (it cancels the agent when tab !== Agents)');
+    assert.ok(/updateCurrentWindow\(\)/.test(body), 'appearance change only refreshes the window');
+    // tab 切换仍保留 cancelAgent（离开 Agents 页取消其任务是正确行为）
+    const vm = await fs.readFile(new URL('services/home/MainPageViewModel.ets', root), 'utf8');
+    assert.ok(/tab !== MainTabIndex\.Agents\) steps\.push\(actions\.cancelAgent\)/.test(vm), 'real tab change still cancels agent');
+  }],
+
+  ['NUTRITION-01 computeStats/templateAdvice are data-driven and honest about incomplete records', async () => {
+    const root = new URL('../entry/src/main/ets/', import.meta.url);
+    const src = (await fs.readFile(new URL('services/health/NutritionSummaryService.ets', root), 'utf8')).replace(/^import .*$/mg, '');
+    const pick = (name) => { const a = src.indexOf('static ' + name + '('); let d = 0, st = src.indexOf('{', a), e = -1; for (let k = st; k < src.length; k++) { if (src[k] === '{') d++; else if (src[k] === '}') { d--; if (d === 0) { e = k + 1; break; } } } return src.slice(a, e); };
+    const code = stripTypeScriptTypes(`const RECENT_MEAL_COUNT=6, PER_MEAL_REFERENCE_PROTEIN_G=25, PER_MEAL_REFERENCE_CALORIES=600, LOW_RATIO=0.7, MAX_ADVICE_LENGTH=80;
+class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${pick('templateAdvice')} } export { NutritionSummaryService };`, { mode: 'strip' });
+    const { NutritionSummaryService: N } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+    const rec = (id, at, foods) => ({ id, eatenAt: at, createdAt: at, updatedAt: at, foods, category: 'lunch', attachments: [], source: 'chat', sourceKey: id });
+    // 真机数据：最近 2 餐 protein 缺失 → 均值被拉低但"偏少"结论只在 ≥2 餐完整时才下
+    let s = N.computeStats([rec('a', '2026-11-28T01:00:00.000Z', [{ calories: 100, protein: 2, fat: 1, carbs: 1 }]), rec('b', '2026-11-28T05:00:00.000Z', [{ calories: 100 }])]);
+    assert.equal(s.mealCount, 2); assert.equal(s.incompleteCount, 1); assert.deepEqual(s.lowNutrients, [], '1 complete only -> no verdict');
+    assert.ok(/营养信息不全/.test(N.templateAdvice(s)) && !/继续保持/.test(N.templateAdvice(s)), 'incomplete data must not claim "keep it up"');
+    // 2 餐完整且低蛋白 → 判偏少，文案带真实均值
+    let low = N.computeStats([rec('a', '2026-11-28T01:00:00.000Z', [{ calories: 300, protein: 8, fat: 10, carbs: 40 }]), rec('b', '2026-11-28T05:00:00.000Z', [{ calories: 280, protein: 10, fat: 9, carbs: 38 }])]);
+    assert.deepEqual(low.lowNutrients, ['蛋白质', '热量']); assert.equal(low.avgProtein, 9);
+    assert.ok(/蛋白质/.test(N.templateAdvice(low)) && /9g\/餐/.test(N.templateAdvice(low)), 'advice carries the real average, not a hardcoded food list');
+    assert.ok(!/鸡蛋|鸡胸肉|豆制品/.test(N.templateAdvice(low)), 'no hardcoded food suggestions');
+    // 充足 → 才说继续保持
+    let ok = N.computeStats([1, 2, 3].map(i => rec('r' + i, '2026-11-28T0' + i + ':00:00.000Z', [{ calories: 650, protein: 35, fat: 22, carbs: 70 }])));
+    assert.deepEqual(ok.lowNutrients, []); assert.ok(/继续保持/.test(N.templateAdvice(ok)));
+    assert.equal(N.templateAdvice(N.emptyStats()).length > 0, true);
+    // 只取最近 6 餐
+    assert.equal(N.computeStats(Array.from({ length: 10 }, (_, i) => rec('m' + i, '2026-11-' + String(10 + i).padStart(2, '0') + 'T04:00:00.000Z', [{ calories: 100, protein: 5, fat: 1, carbs: 1 }]))).mealCount, 6);
+    // MealScenario：写死的 add-protein 已删；规则 4 由 nutrition summary 驱动并声明按钮
+    const scenario = await fs.readFile(new URL('recommend/meal/MealScenario.ets', root), 'utf8');
+    assert.ok(!scenario.includes("'add-protein'") && !scenario.includes("'加点蛋白质？'") && !scenario.includes('鸡蛋、鸡胸肉、豆制品'), 'hardcoded add-protein rule removed (code, not comments)');
+    assert.ok(/readNutritionSummary\(\)/.test(scenario), 'scenario reads the precomputed summary (no model call)');
+    assert.ok(/kind: 'record_meal_photo'/.test(scenario) && /kind: 'record_meal_text'/.test(scenario), 'record-meal card declares its actions');
+    // HomePage 按 actions.kind 渲染，不按 topic 写死新卡
+    const home = await fs.readFile(new URL('pages/home/HomePage.ets', root), 'utf8');
+    assert.ok(/item\.candidate\.actions/.test(home) && /action\.kind === 'record_meal_photo'/.test(home) && /action\.kind === 'record_meal_text'/.test(home), 'home renders by action kind');
+    // hook 顺序：先 refresh 总结再刷推荐
+    const index = await fs.readFile(new URL('pages/Index.ets', root), 'utf8');
+    const hook = index.slice(index.indexOf('private onHealthMealsChanged(): void {'), index.indexOf('private creditMealLogFeedback'));
+    assert.ok(hook.indexOf('refreshNutritionSummary') < hook.indexOf('refreshMomentRecommendations'), 'summary refreshed before recommendations');
+  }],
 ];
 
 let failures = 0;
