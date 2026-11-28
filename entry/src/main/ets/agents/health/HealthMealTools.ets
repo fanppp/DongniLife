@@ -59,16 +59,24 @@ function fallbackMealOperation(args: HealthMealArguments): string {
 }
 
 function normalizeFoods(foods: MealFood[]): MealFood[] {
-  // 必填只有食物名称。份量可空；营养来源缺省按"有没有给数值"推断，
-  // 不再因为模型漏填 portion/nutritionSource 就整单报错。
+  // 必填只有食物名称；份量可空。热量（calories）必须由模型给出：它看得见图、读得懂份量，
+  // 估算比任何写死的营养表都准，所以这里不做兜底表——没给就退回让模型补估（见 execute）。
+  // 没给 calories 或给了非正数 → 保留 undefined，由 execute 转成 ok:false 澄清。
   return foods.map<MealFood>((food: MealFood): MealFood => {
     const hasValue = food.calories !== undefined || food.protein !== undefined ||
       food.fat !== undefined || food.carbs !== undefined;
     const source = typeof food.nutritionSource === 'string' && food.nutritionSource.length > 0 ?
       food.nutritionSource : (hasValue ? 'estimate' : 'unknown');
+    const validCalories = food.calories !== undefined && Number.isFinite(food.calories) && food.calories > 0;
     return { name: food.name, portion: typeof food.portion === 'string' ? food.portion : '',
-      calories: food.calories, protein: food.protein, fat: food.fat, carbs: food.carbs, nutritionSource: source };
+      calories: validCalories ? food.calories : undefined, protein: food.protein, fat: food.fat, carbs: food.carbs,
+      nutritionSource: source === 'unknown' && validCalories ? 'estimate' : source };
   });
+}
+
+/** 缺热量估算的食物名；非空则 save_meal 不入库，退回让模型补估。 */
+function foodsMissingCalories(foods: MealFood[]): string[] {
+  return foods.filter((food: MealFood): boolean => food.calories === undefined).map((food: MealFood): string => food.name);
 }
 
 export function createHealthMealTools(service: () => HealthMealToolPort, history?: HealthMealHistoryPort,
@@ -76,11 +84,11 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
   const foodProperties: Record<string, HealthSchema> = {};
   foodProperties['name'] = { type: 'string' };
   foodProperties['portion'] = { type: 'string', description: '份量描述；说不清可省略，不要编造' };
-  foodProperties['calories'] = { type: 'number', description: '该份食物总热量kcal；未知时省略' };
-  foodProperties['protein'] = { type: 'number', description: '该份蛋白质g；未知时省略' };
-  foodProperties['fat'] = { type: 'number', description: '该份脂肪g；未知时省略' };
-  foodProperties['carbs'] = { type: 'number', description: '该份碳水g；未知时省略' };
-  foodProperties['nutritionSource'] = { type: 'string', enum: ['user', 'estimate', 'unknown'], description: '可省略：给了数值默认estimate，没给默认unknown' };
+  foodProperties['calories'] = { type: 'number', description: '该份食物总热量kcal。必须给：用户说的标user，否则按食物和份量给出合理估算（不要省略、不要写0、不要留空）' };
+  foodProperties['protein'] = { type: 'number', description: '该份蛋白质g；难以估算可省略' };
+  foodProperties['fat'] = { type: 'number', description: '该份脂肪g；难以估算可省略' };
+  foodProperties['carbs'] = { type: 'number', description: '该份碳水g；难以估算可省略' };
+  foodProperties['nutritionSource'] = { type: 'string', enum: ['user', 'estimate', 'unknown'], description: '可省略：用户给的热量标user，自己估算标estimate' };
   const properties: Record<string, HealthSchema> = {};
   properties['category'] = { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'late', 'snack'], description: '可省略：按用餐时刻自动推断' };
   properties['eaten_at'] = { type: 'string', description: '实际用餐时间，推荐YYYY-MM-DDTHH:mm；也接受"今天 12:30"等写法。省略时优先用照片EXIF拍摄时间，其次当前时间' };
@@ -88,7 +96,7 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
     required: ['name'], additionalProperties: false } };
   properties['notes'] = { type: 'string' };
   const save: ChatTool = {
-    name: 'save_meal', description: '保存结构化用餐记录。必填只有食物名称；份量/营养/餐别/时间可省略（时间省略时自动取照片拍摄时间或当前时间）。数值是该份食物总量；估算标estimate，未知省略。图片由系统自动附加（含本轮之前用户发过的照片）。疑似重复会等待用户在App弹窗确认，不能自行跳过。',
+    name: 'save_meal', description: '保存结构化用餐记录。必填只有食物名称；份量/餐别/时间可省略（时间省略时自动取照片拍摄时间或当前时间）。每样食物必须给 calories（用户说的数值标user，否则你按食物+份量合理估算标estimate，绝不能省略或写0）。图片由系统自动附加（含本轮之前用户发过的照片）。疑似重复会等待用户在App弹窗确认，不能自行跳过。',
     parameters: { type: 'object', properties, required: ['foods'], additionalProperties: false } as HealthSchema,
     execute: async (text: string, context: ChatToolExecutionContext): Promise<string> => {
       // 参数/校验/存储错误不向上抛（抛错会终结整轮对话）：转成 ok=false 的工具结果，
@@ -122,6 +130,13 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
         const draft: MealDraft = { category, eatenAt,
           foods: normalizeFoods(args.foods), attachments: [], source: 'chat',
           sourceKey: 'chat:' + (context.runId ?? context.sessionId) + ':' + (context.toolCallId ?? fallbackMealOperation(args)), notes: args.notes };
+        // 热量是必须项：缺了不入库，退回让模型按食物+份量补估后重试（不报错终止）。
+        const missing = foodsMissingCalories(draft.foods);
+        if (missing.length > 0) {
+          const need: HealthMealToolResult = { ok: false,
+            message: '以下食物缺少热量估算：' + missing.join('、') + '。请根据食物种类和份量给出合理的 calories（kcal，标estimate）后重新调用save_meal，不要省略也不要写0。' };
+          return JSON.stringify(need);
+        }
         const record = await service().save(draft, imageUris, context.imageDataUrls ?? [], undefined, context.cancellation);
         if (record !== null && receipt !== undefined) {
           // 成功回执落会话：下一轮模型能看到"这餐已记录"，不再重复确认/重复保存。

@@ -63,6 +63,8 @@ export class FileRunRecorder implements RunRecorder {
   }
 
   private sanitizeExchange(exchange: RecordedModelExchange): RecordedModelExchange {
+    // 安全契约（SEC-OBS-02）：账本不落用户原文 / 图片 / 工具参数，全部经 redactor。
+    // 排查"模型为什么没调工具"走 facts 账本（记录工具真实返回与错误原文），不靠这里。
     return { sequence: exchange.sequence,
       request: { model: exchange.request.model, maxTokens: exchange.request.maxTokens, temperature: exchange.request.temperature,
         messages: exchange.request.messages.map((message) => ({ role: message.role,
