@@ -1,4 +1,4 @@
-import { AgentDetail, AgentChatTurn, AgentOverview } from './AgentTypes';
+import { AgentDetail, AgentChatTurn, AgentOverview, AgentSendOutcome } from './AgentTypes';
 import { MainAgentViewModel } from './MainAgentViewModel';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
 
@@ -18,4 +18,9 @@ export class AgentPageActions {
   sendChat(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string> {
     return this.agent.send(agentId, text, imageUris, onText);
   }
+  sendChatOutcome(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<AgentSendOutcome> {
+    return this.agent.sendOutcome(agentId, text, imageUris, onText);
+  }
+  /** 来源是否为已注册智能体（不信任卡片里模型自填的 id）。 */
+  hasTarget(agentId: string): boolean { return this.agent.overviews().some((item: AgentOverview): boolean => item.id === agentId); }
 }

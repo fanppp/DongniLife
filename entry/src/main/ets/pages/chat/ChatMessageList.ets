@@ -563,14 +563,15 @@ struct ChatCardInputActionView {
   @Prop actionLabel: string = '';
   @Prop actionMessage: string = '';
   @Prop actionPlaceholder: string = '';
+  @Prop cardAgentId: string = '';
   @Prop actionsEnabled: boolean = true;
   @State inputText: string = '';
-  onCardAction: (message: string) => void = () => {};
+  onCardAction: (message: string, agentId: string) => void = () => {};
 
   private submit(): void {
     let value = this.inputText.trim();
     if (!this.actionsEnabled || value.length === 0) return;
-    this.onCardAction(this.actionMessage.split('{input}').join(value));
+    this.onCardAction(this.actionMessage.split('{input}').join(value), this.cardAgentId);
     this.inputText = '';
   }
 
@@ -613,8 +614,9 @@ struct ChatActionCardView {
   @Prop cardTitle: string = '';
   @Prop cardText: string = '';
   @Prop cardActions: ChatCardAction[] = [];
+  @Prop cardAgentId: string = '';
   @Prop actionsEnabled: boolean = true;
-  onCardAction: (message: string) => void = () => {};
+  onCardAction: (message: string, agentId: string) => void = () => {};
 
   build() {
     Column() {
@@ -640,6 +642,7 @@ struct ChatActionCardView {
               actionLabel: action.label,
               actionMessage: action.message,
               actionPlaceholder: action.placeholder ?? '',
+              cardAgentId: this.cardAgentId,
               actionsEnabled: this.actionsEnabled,
               onCardAction: this.onCardAction
             })
@@ -655,7 +658,7 @@ struct ChatActionCardView {
               .opacity(this.actionsEnabled ? 1 : 0.5)
               .margin({ right: 8, top: 10 })
               .onClick(() => {
-                if (this.actionsEnabled) this.onCardAction(action.message);
+                if (this.actionsEnabled) this.onCardAction(action.message, this.cardAgentId);
               })
           }
         }, (action: ChatCardAction, index?: number) => String(index === undefined ? 0 : index) + ':' + action.label)
@@ -677,7 +680,7 @@ struct ChatMessageCardsView {
   @ObjectLink detail: ChatMessageDetailUiModel;
   @Prop role: ChatMessageRole = 'assistant';
   @Prop actionsEnabled: boolean = true;
-  onCardAction: (message: string) => void = () => {};
+  onCardAction: (message: string, agentId: string) => void = () => {};
 
   build() {
     if (this.role === 'assistant' && !this.detail.streamingActive && this.detail.cards.length > 0) {
@@ -687,6 +690,7 @@ struct ChatMessageCardsView {
             cardTitle: card.title,
             cardText: card.text,
             cardActions: card.actions,
+            cardAgentId: card.agentId ?? '',
             actionsEnabled: this.actionsEnabled,
             onCardAction: this.onCardAction
           })
@@ -709,7 +713,7 @@ struct ChatBubbleView {
   onPreviewDebugImage: (path: string) => void = () => {};
   onPlayVoiceMessage: (messageId: string, text: string) => Promise<void> = async () => {};
   onReplayVoiceMessage: (messageId: string, text: string) => Promise<void> = async () => {};
-  onCardAction: (message: string) => void = () => {};
+  onCardAction: (message: string, agentId: string) => void = () => {};
   @Prop cardActionsEnabled: boolean = true;
   @Prop voiceActiveMessageId: string = '';
   @Prop voiceStatus: VoiceInteractionStatus = 'idle';
@@ -945,7 +949,7 @@ struct ChatTraceBubbleView {
 @Component
 struct ChatMessageBubbleBody {
   @ObjectLink message: ChatMessageUiModel;
-  onCardAction: (message: string) => void = () => {};
+  onCardAction: (message: string, agentId: string) => void = () => {};
   @Prop cardActionsEnabled: boolean = true;
   @Prop messageId: string = '';
   @Prop role: ChatMessageRole = 'assistant';
@@ -1006,7 +1010,7 @@ struct ChatMessageBubbleBody {
 @Component
 struct ChatMessageContentBlock {
   @ObjectLink message: ChatMessageUiModel;
-  onCardAction: (message: string) => void = () => {};
+  onCardAction: (message: string, agentId: string) => void = () => {};
   @Prop cardActionsEnabled: boolean = true;
   @Prop messageId: string = '';
   @Prop role: ChatMessageRole = 'assistant';
@@ -1062,7 +1066,7 @@ struct ChatMessageContentBlock {
 @Component
 struct ChatMessageRow {
   @ObjectLink message: ChatMessageUiModel;
-  onCardAction: (message: string) => void = () => {};
+  onCardAction: (message: string, agentId: string) => void = () => {};
   @Prop cardActionsEnabled: boolean = true;
   @Prop messageId: string = '';
   @Prop role: ChatMessageRole = 'assistant';
@@ -1154,7 +1158,7 @@ export struct ChatMessageList {
   onPreviewDebugImage: (path: string) => void = () => {};
   onPlayVoiceMessage: (messageId: string, text: string) => Promise<void> = async () => {};
   onReplayVoiceMessage: (messageId: string, text: string) => Promise<void> = async () => {};
-  onCardAction: (message: string) => void = () => {};
+  onCardAction: (message: string, agentId: string) => void = () => {};
   @Prop voiceActiveMessageId: string = '';
   @Prop voiceStatus: VoiceInteractionStatus = 'idle';
   onScrollContent: (yOffset: number) => void = () => {};

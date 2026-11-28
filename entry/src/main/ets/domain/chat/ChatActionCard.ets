@@ -15,6 +15,11 @@ export interface ChatActionCard {
   title: string;
   text: string;
   actions: ChatCardAction[];
+  /**
+   * 卡片来源子智能体 id。由转发层（ask_sub_agent）在子智能体结果回主 Agent 前写入，
+   * 不信任模型自填。点击此类卡片直接送达该智能体，不再让主 Agent 用 LLM 猜路由。
+   */
+  agentId?: string;
 }
 
 export interface ChatActionCardParseResult {
@@ -23,10 +28,12 @@ export interface ChatActionCardParseResult {
 }
 
 interface ChatCardActionProbe { label?: string; message?: string; input?: boolean; placeholder?: string; }
-interface ChatCardProbe { title?: string; text?: string; actions?: ChatCardActionProbe[]; }
+interface ChatCardProbe { title?: string; text?: string; actions?: ChatCardActionProbe[]; agent_id?: string; }
 
 const CARD_BLOCK_PATTERN = /```card[ \t]*\r?\n([\s\S]*?)```/g;
 export const CHAT_CARD_MAX_ACTIONS: number = 4;
+// 卡片块里的来源字段名（转发层写入，解析时读出）。
+const CARD_AGENT_FIELD: string = 'agent_id';
 
 export const CHAT_ACTION_CARD_PROTOCOL_PROMPT: string =
   '# 交互卡片协议\n' +
@@ -64,7 +71,40 @@ function parseCardBlock(raw: string): ChatActionCard | null {
     text: typeof probe.text === 'string' ? probe.text.trim() : '',
     actions: actions
   };
+  if (typeof probe.agent_id === 'string' && probe.agent_id.trim().length > 0) card.agentId = probe.agent_id.trim();
   return card;
+}
+
+/**
+ * 转发层权威盖章：给一段子智能体回答里的每个 ```card 块写入 agent_id。
+ * 主 Agent 转述卡片时可能改写/漏字段，所以来源在结果离开 Agent 边界时就定死，
+ * 不依赖"请原样保留"的 prompt，也不信任模型自填的值（一律覆盖）。
+ */
+export function stampChatActionCardAgent(content: string, agentId: string): string {
+  return content.replace(CARD_BLOCK_PATTERN, (match: string, raw: string): string => {
+    let probe: ChatCardProbe;
+    try { probe = parseJsonCompat<ChatCardProbe>(raw.trim()); } catch (_) { return match; }
+    if (probe === null || typeof probe !== 'object' || !Array.isArray(probe.actions)) return match;
+    probe.agent_id = agentId;
+    return '```card\n' + stringifyJsonCompat(probe as Object) + '\n```';
+  });
+}
+
+/**
+ * 手打文本的确定性兜底：取最近一条 assistant 正文里最后一个带来源的卡片所属智能体。
+ * 卡片本就在会话历史里，不需要额外持久化；没有来源卡片返回 ''（走原 LLM 路由）。
+ */
+export function latestChatActionCardAgent(content: string): string {
+  let latest = '';
+  let found: RegExpExecArray | null;
+  const pattern = new RegExp(CARD_BLOCK_PATTERN.source, 'g');
+  while ((found = pattern.exec(content)) !== null) {
+    let probe: ChatCardProbe;
+    try { probe = parseJsonCompat<ChatCardProbe>(found[1].trim()); } catch (_) { continue; }
+    if (probe !== null && typeof probe === 'object' && Array.isArray(probe.actions) &&
+      typeof probe.agent_id === 'string' && probe.agent_id.trim().length > 0) latest = probe.agent_id.trim();
+  }
+  return latest;
 }
 
 /** 从 assistant 正文中拆出卡片；解析失败的块按原文留在正文里。 */

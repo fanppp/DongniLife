@@ -1,4 +1,4 @@
-import { AgentChatTurn, AgentDetail, AgentOverview } from '../../domain/agent/AgentTypes';
+import { AgentChatTurn, AgentDetail, AgentOverview, AgentSendOutcome } from '../../domain/agent/AgentTypes';
 import { AgentMemoryEntry } from '../../domain/agent/AgentMemoryEntry';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
 
@@ -14,6 +14,8 @@ export abstract class AgentWorkspacePort {
   abstract history(agentId: string): Promise<AgentChatTurn[]>;
   abstract clear(agentId: string): Promise<void>;
   abstract send(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string>;
+  /** 直达一轮并返回结构化结果（recordedMeal 由 save_meal 真实返回决定）。 */
+  abstract sendOutcome(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<AgentSendOutcome>;
   abstract pickImages(maxCount: number): Promise<string[]>;
   abstract cancelActive(): void;
   abstract dispose(): void;

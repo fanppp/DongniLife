@@ -12,6 +12,12 @@ import { AgentWorkspacePort } from '../../ports/agent/AgentWorkspacePort';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
 import { HealthMealService } from '../health/HealthMealService';
 import { RunCancellationToken } from '../../agent-core/runtime/CancellationToken';
+import { AgentSendOutcome, AgentToolFact } from '../../domain/agent/AgentTypes';
+import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
+import { stringifyJsonCompat } from '../../utils/JsonCompat';
+
+interface AgentToolFactLedgerEntry { runId: string; toolName: string; toolCallId: string; success: boolean; content: string; }
+interface AgentToolFactLedger { runId: string; error: string; facts: AgentToolFactLedgerEntry[]; }
 
 export interface AgentWorkspaceConfig {
   filesDir: string;
@@ -109,6 +115,13 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
   }
 
   async send(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string> {
+    return (await this.sendOutcome(agentId, text, imageUris, onText)).content;
+  }
+  /**
+   * 直达子智能体一轮。toolFacts 由 Runtime 从工具真实返回采集，业务"已记录"以它为准，
+   * 模型文本里的"已成功保存"不作数。
+   */
+  async sendOutcome(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<AgentSendOutcome> {
     if (this.disposed) throw new Error('Agent workspace is disposed.');
     let target = this.targets.get(agentId);
     if (target === null) throw new Error('智能体未注册：' + agentId);
@@ -134,12 +147,38 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
     let tracked = work.then((): void => {}, (_error: Error): void => {});
     this.pendingSends.push(tracked);
     this.pendingByTarget.set(target, tracked);
-    try { return (await work).content; }
+    try {
+      let result = await work;
+      // 任务事实账本：本轮工具真实返回落盘（未脱敏），供"是否真完成"对账与事后排查。
+      await this.recordToolFacts(agentId, result.runId, result.toolFacts, '');
+      return { content: result.content, toolFacts: result.toolFacts ?? [] };
+    } catch (error) {
+      // 失败也入账：记录错误原文，UI 静默时仍有据可查。
+      await this.recordToolFacts(agentId, 'failed-' + new Date().getTime().toString(), [], (error as Error).message);
+      throw error as Error;
+    }
     finally {
       unsubscribe();
       this.ownedTargets = this.ownedTargets.filter((item: AgentExecutionTarget): boolean => item !== target);
       this.pendingSends = this.pendingSends.filter((item: Promise<void>): boolean => item !== tracked);
       if (this.pendingByTarget.get(target) === tracked) this.pendingByTarget.delete(target);
+    }
+  }
+
+  private async recordToolFacts(agentId: string, runId: string, facts: AgentToolFact[], error: string): Promise<void> {
+    const items = facts ?? [];
+    const failure = error ?? '';
+    if (this.config.filesDir.length === 0 || (items.length === 0 && failure.length === 0)) return;
+    try {
+      const storage = new DataManagerStorage();
+      const path = this.config.filesDir + '/agents/' + agentId + '/observability/facts/' + runId + '.json';
+      const entries = items.map((fact: AgentToolFact): AgentToolFactLedgerEntry => ({ runId: runId, toolName: fact.toolName,
+        toolCallId: fact.toolCallId, success: fact.success, content: fact.content }));
+      const ledger: AgentToolFactLedger = { runId: runId, error: failure, facts: entries };
+      storage.writeText(path, stringifyJsonCompat(ledger as Object, 0));
+    } catch (error) {
+      // 账本写失败不反杀业务（同审计旁路原则）。
+      AppLogger.warnCause('Agent.Workspace', 'tool facts ledger write failed', error as Error);
     }
   }
 

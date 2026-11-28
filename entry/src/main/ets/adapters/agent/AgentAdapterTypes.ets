@@ -3,6 +3,7 @@ import { CloudModelPort } from '../../ports/model/CloudModelPort';
 import { CloudModelConfig } from '../../utils/CloudModelClient';
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
 import { AgentConcurrencyPort } from '../../agent-core/runtime/AgentRuntimeTypes';
+import { AgentToolFact } from '../../domain/agent/AgentTypes';
 
 // Adapter adapter contracts shared by the Agent targets.
 // 铁律：全 App 只有这一套 adapter，主/扩展 Agent 都是实例；会话/记忆/权限相互隔离
@@ -130,6 +131,8 @@ export interface AgentRunResult {
   iterations: number;
   toolCallCount: number;
   reachedLimit: boolean;
+  /** 本轮工具调用客观事实（Runtime 采集，不经模型）；业务"是否真完成"以此为准。 */
+  toolFacts: AgentToolFact[];
 }
 
 export interface AgentTargetDescriptor {

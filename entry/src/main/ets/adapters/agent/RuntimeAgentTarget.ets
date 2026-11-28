@@ -1,4 +1,5 @@
 import { AgentExecutionTarget, AgentImageAttachments, AgentParentRun, AgentRunResult, AgentTargetSpec } from './AgentAdapterTypes';
+import { AgentToolFact } from '../../domain/agent/AgentTypes';
 import { AgentRuntime } from '../../agent-core/runtime/AgentRuntime';
 import { AgentScopeFactory } from '../../agent-core/module/AgentScopeFactory';
 import { AgentRuntimeSpec } from '../../agent-core/runtime/AgentRuntimeTypes';
@@ -124,7 +125,9 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
         finishReason: result.finishReason,
         iterations: result.iterations,
         toolCallCount: result.toolCallCount,
-        reachedLimit: result.finishReason === 'limit'
+        reachedLimit: result.finishReason === 'limit',
+        toolFacts: (result.toolFacts ?? []).map((fact): AgentToolFact => ({ toolName: fact.toolName, toolCallId: fact.toolCallId,
+          success: fact.success, content: fact.content }))
       };
     } catch (error) {
       let message = (error as Error).message;

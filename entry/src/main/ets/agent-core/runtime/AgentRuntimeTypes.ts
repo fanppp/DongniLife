@@ -27,6 +27,8 @@ export interface AgentRuntimeSpec {
   stream: boolean;
   tools: RuntimeTool[];
   plugins: AgentPlugin[];
+  /** 单次工具执行超时；省略或 ≤0 = 不超时（保持原行为）。超时按失败结果回灌模型，不终结整轮。 */
+  toolTimeoutMs?: number;
 }
 
 export interface AgentRunRequest {
@@ -36,11 +38,25 @@ export interface AgentRunRequest {
   imagePaths?: string[];
 }
 
+/**
+ * 本轮一次工具调用的客观事实（由 Runtime 从工具真实返回采集，不经过模型）。
+ * 任务"是否真的完成"以这里为准：模型说"已保存"但 toolFacts 里没有对应成功记录 = 假完成。
+ */
+export interface AgentToolFact {
+  toolName: string;
+  toolCallId: string;
+  success: boolean;
+  /** 工具的结构化返回原文（截断），供上层按工具语义判定业务事实。 */
+  content: string;
+}
+
 export interface AgentRunResult {
   content: string;
   finishReason: string;
   iterations: number;
   toolCallCount: number;
+  /** 本轮全部工具调用事实，按发生顺序。 */
+  toolFacts: AgentToolFact[];
 }
 
 export interface AgentConcurrencyPort {

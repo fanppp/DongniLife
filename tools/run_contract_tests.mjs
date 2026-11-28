@@ -7,6 +7,18 @@ const lifecycleSource = await fs.readFile(sourceUrl, 'utf8');
 const eventGateSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/ManagedEventGate.ts', import.meta.url), 'utf8');
 const source = eventGateSource + '\n' + lifecycleSource.replace(/^(?:import|export) \{[^}]*\} from '\.\/ManagedEventGate';\s*/gm, '');
 const code = stripTypeScriptTypes(source, { mode: 'strip' });
+// 共享：ChatActionCard 真实模块（卡片协议解析 + 转发层盖章）。多个被测文件引用其符号，
+// harness 剥 import 后需显式注入；这里加载真代码而非 stub，stamp/latest 行为一并被验证。
+let actionCardSource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatActionCard.ets', import.meta.url), 'utf8');
+actionCardSource = actionCardSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const __actionCard = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n' + actionCardSource, { mode: 'strip' })).toString('base64')}`);
+const ACTION_CARD_PRELUDE = 'const CHAT_ACTION_CARD_PROTOCOL_PROMPT = globalThis.__actionCard.CHAT_ACTION_CARD_PROTOCOL_PROMPT, ' +
+  'buildChatActionCardBlock = globalThis.__actionCard.buildChatActionCardBlock, ' +
+  'stampChatActionCardAgent = globalThis.__actionCard.stampChatActionCardAgent, ' +
+  'latestChatActionCardAgent = globalThis.__actionCard.latestChatActionCardAgent, ' +
+  'parseChatActionCards = globalThis.__actionCard.parseChatActionCards, stripChatActionCardBlocks = globalThis.__actionCard.stripChatActionCardBlocks;\n';
+globalThis.__actionCard = __actionCard;
+
 const { ManagedOperation, ManagedResourceRegistry, ManagedEventGate } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 let agentScopeSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/AgentScope.ts', import.meta.url), 'utf8');
 agentScopeSource = agentScopeSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
@@ -118,7 +130,7 @@ let promptUseCaseSource = await fs.readFile(new URL('../entry/src/main/ets/useca
 promptPortSource = promptPortSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 promptTemplateSource = promptTemplateSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 promptUseCaseSource = promptUseCaseSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-const promptCode = stripTypeScriptTypes(promptDateSource + '\n' + promptPortSource + '\n' + promptTemplateSource + '\n' + promptUseCaseSource, { mode: 'strip' });
+const promptCode = stripTypeScriptTypes(ACTION_CARD_PRELUDE + promptDateSource + '\n' + promptPortSource + '\n' + promptTemplateSource + '\n' + promptUseCaseSource, { mode: 'strip' });
 const { ChatSystemPromptUseCase } = await import(`data:text/javascript;base64,${Buffer.from(promptCode).toString('base64')}`);
 let configuredSourceUseCase = await fs.readFile(new URL('../entry/src/main/ets/usecases/data/ConfiguredSourceSyncUseCase.ets', import.meta.url), 'utf8');
 configuredSourceUseCase = configuredSourceUseCase.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
@@ -514,7 +526,7 @@ runtimeToolSource = runtimeToolSource.slice(runtimeToolSource.indexOf('export cl
 const { ChatToolRuntimeAdapter: TestChatToolRuntimeAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(runtimeToolSource, { mode: 'strip' })).toString('base64')}`);
 let askAgentSource = await fs.readFile(new URL('../entry/src/main/ets/agents/AgentHostTool.ets', import.meta.url), 'utf8');
 askAgentSource = askAgentSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-const askAgentCode = stripTypeScriptTypes(`const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n` + askAgentSource, { mode: 'strip' });
+const askAgentCode = stripTypeScriptTypes(ACTION_CARD_PRELUDE + `const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n` + askAgentSource, { mode: 'strip' });
 const { createAskAgentTool } = await import(`data:text/javascript;base64,${Buffer.from(askAgentCode).toString('base64')}`);
 let agentTargetSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/RuntimeAgentTarget.ets', import.meta.url), 'utf8');
 let workspaceSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/AgentWorkspaceService.ets', import.meta.url), 'utf8');
@@ -888,7 +900,7 @@ const projectionCode = stripTypeScriptTypes(`const createEmptyChatStreamDisplayS
   `const splitAssistantThinkingContent = text => ({ content: text, thinkingContent: '' });\n` + projectionSource, { mode: 'strip' });
 const { projectChatMessages, ChatDisplayViewModel } = await import(`data:text/javascript;base64,${Buffer.from(projectionCode).toString('base64')}`);
 streamViewModelSource = streamViewModelSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-const streamViewModelCode = stripTypeScriptTypes(chatModeSource + '\n' + voiceTypesSource + '\n' + sessionTypesSource + '\n' + chatRunProjectionSource + '\n' + streamViewModelSource, { mode: 'strip' });
+const streamViewModelCode = stripTypeScriptTypes(ACTION_CARD_PRELUDE + chatModeSource + '\n' + voiceTypesSource + '\n' + sessionTypesSource + '\n' + chatRunProjectionSource + '\n' + streamViewModelSource, { mode: 'strip' });
 const { MainChatStreamViewModel, MainChatStreamRun } = await import(`data:text/javascript;base64,${Buffer.from(streamViewModelCode).toString('base64')}`);
 let contextBudgetSource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatContextBudget.ets', import.meta.url), 'utf8');
 contextBudgetSource = contextBudgetSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
@@ -4724,14 +4736,18 @@ const tests = [
     assert.equal(messages[0].content, 'old');
     const completed = await new ChatImageContextUseCase({ async encodeUri(uri) { return 'data:' + uri; } })
       .prepare(messages, current, () => {});
-    assert.deepEqual(completed.imageDataUrls, ['data:one', 'data:two']);
+    // 云端每请求图片预算：只送最新 1 张（服务端 limit-mm-per-prompt），原图引用仍保留全部。
+    assert.deepEqual(completed.imageDataUrls, ['data:two']);
+    assert.deepEqual(completed.imagePaths, ['one', 'two']);
     assert.equal(completed.messages[0].content[0].text, 'question');
     assert.equal(messages[0].content, 'old');
     const normalized = await new ChatImageContextUseCase({ async encodeUri(uri) { return uri; } })
       .prepare(messages, { content: ' ', imagePaths: [' a ', 'a', '', ...Array.from({ length: 10 }, (_, i) => String(i))] }, () => {});
-    assert.equal(normalized.imageDataUrls.length, 9);
+    // 去重去空后 9 张原图引用全部保留；云端每请求只送最新 1 张。
+    assert.equal(normalized.imageDataUrls.length, 1);
+    assert.equal(normalized.imagePaths.length, 9);
     assert.equal(normalized.messages[0].content[0].text, '请分析这张图片。');
-    assert.equal(normalized.messages[0].content.length, 10);
+    assert.equal(normalized.messages[0].content.length, 2);
   }],
   ['CHAT-IMAGE-02 original paths stay paired with deduplicated payloads and legacy single images', async () => {
     const useCase = new ChatImageContextUseCase({ async encodeUri() { return 'data:image/jpeg;base64,same'; } });
@@ -6881,7 +6897,9 @@ const tests = [
     assert.deepEqual(calls.slice(0, 2), ['reset', ['append', '本次回复已超时。']]);
     calls.length = 0;
     run.finishFailure(false, false, new Error('offline'), true, callbacks);
-    assert.deepEqual(calls.slice(0, 2), ['reset', ['update', '[错误] offline', []]]);
+    // 失败回复带一键重试卡片（错误不直接终止，由卡片承接重试）。
+    const retryCard = '[错误] offline\n\n' + globalThis.__actionCard.buildChatActionCardBlock('本次回复失败，可一键重试', [{ label: '重试', message: '请重试刚才的请求。' }]);
+    assert.deepEqual(calls.slice(0, 2), ['reset', ['update', retryCard, []]]);
     calls.length = 0;
     run.finishFailure(true, false, new Error('ignored'), true, callbacks);
     assert.deepEqual(calls[0], ['finish', '已取消本次回复。']);

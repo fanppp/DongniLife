@@ -30,7 +30,9 @@ import {
 } from './chat/ChatPageTypes';
 import {
   ChatMessage,
-  ChatSessionSummary
+  ChatSessionSummary,
+  createChatMessage,
+  CHAT_MESSAGE_KIND_CHAT
 } from './chat/ChatSessionTypes';
 import { ChatDisplayViewModel } from '../services/chat/ChatMessageProjection';
 import { HomeStartupCallbacks, HomeStartupViewModel } from '../services/home/HomeStartupViewModel';
@@ -118,6 +120,8 @@ import { AgentsPage } from './agents/AgentsPage';
 import { MainRecommendationViewModel } from '../services/recommend/MainRecommendationViewModel';
 import { RecommendationPageActions } from '../services/recommend/RecommendationPageActions';
 import { RecPoolItem, REC_FEEDBACK_USEFUL } from '../recommend/RecTypes';
+import { buildChatActionCardBlock, latestChatActionCardAgent } from '../domain/chat/ChatActionCard';
+import { mealSavedInFacts } from '../agents/health/HealthMealTools';
 import { RecStore } from '../recommend/RecStore';
 import { recTimeSlotOf } from '../recommend/RecTime';
 import { HealthMealService } from '../services/health/HealthMealService';
@@ -143,6 +147,11 @@ import { ProfileShareEnvelope } from '../domain/share/ProfileShareTypes';
 import { ProfileKnockSharePort, ProfileShareReceivedEvent } from '../ports/share/ProfileKnockSharePort';
 
 MainCompositionRoot.initializeMainSettingsStorage();
+
+// 手打确认的确定性判定：最近有带来源的卡片，且输入是确认/记录类动作 → 直达卡片所属智能体。
+// 带图片的输入不走直达（主 Agent 需要先看图）；不命中的自由文本仍走原 LLM 路由。
+const CHAT_CONFIRMATION_PATTERN: RegExp = /^(确认|好的?|可以|是的|对[，,。！!]?$|嗯|行|要|记录|帮我记录|请记录|就按|按.{1,12}算|重试|重新记录)/;
+const CHAT_MEAL_RECORD_PATTERN: RegExp = /记录|记一下|记一餐|save_meal/;
 
 @Entry
 @Component
@@ -1200,12 +1209,88 @@ struct Index {
     await this.chatConversationActions(voiceMetadata).send();
   }
 
-  // 交互卡片按钮：把 action.message 作为用户消息发回模型（与手动输入同一条链路）。
-  private async sendChatCardAction(message: string): Promise<void> {
+  // 交互卡片按钮：带来源的卡片直接送达该子智能体（绕开主 Agent 路由，不受会话历史污染）；
+  // 无来源才退回主聊天链路（与手动输入同一条）。
+  private async sendChatCardAction(message: string, agentId: string = ''): Promise<void> {
     let text = message.trim();
     if (text.length === 0 || this.cloudThinking) return;
+    if (agentId.length > 0 && this.agentPageActions.hasTarget(agentId)) {
+      await this.deliverToAgent(text, agentId);
+      return;
+    }
     this.cloudUserInput = text;
     await this.runCloudPlannerOnce();
+  }
+
+  /**
+   * 手打文本的确定性兜底：最近一条 assistant 带来源卡片，且用户紧接着输入的是确认类动作
+   * → 直接送达该卡片所属智能体。没有来源卡片/来源有歧义时走原 LLM 路由。
+   */
+  private async sendChatTextRouted(): Promise<void> {
+    let text = this.cloudUserInput.trim();
+    let agentId = this.latestCardAgentForConfirmation(text);
+    if (agentId.length > 0) {
+      if (await this.deliverToAgent(text, agentId)) {
+        this.cloudUserInput = chatInputAfterAcceptedSend(this.cloudUserInput, true);
+        this.clearActivePendingChatImageUris();
+        return;
+      }
+      // 门禁未过（未登录/未配置）：提示已由 ensure 弹出，保留输入不清空。
+      return;
+    }
+    await this.runCloudPlannerOnce();
+  }
+
+  private latestCardAgentForConfirmation(text: string): string {
+    if (this.cloudPendingChatImageUris.length > 0 || !CHAT_CONFIRMATION_PATTERN.test(text)) return '';
+    let state = this.chatBundle.sessions.ensureActive();
+    let session = state.activeSession;
+    if (session === null) return '';
+    for (let i = session.messages.length - 1; i >= 0; i--) {
+      let message = session.messages[i];
+      if (message.role !== 'assistant' || message.content.trim().length === 0) continue;
+      let agentId = latestChatActionCardAgent(message.content);
+      // 来源唯一且已注册才直达；不信任卡片里模型自填的 id。
+      return agentId.length > 0 && this.agentPageActions.hasTarget(agentId) ? agentId : '';
+    }
+    return '';
+  }
+
+  /**
+   * 直达子智能体一轮：用户消息与子智能体回答直写主会话（不经主 Agent LLM 整理，
+   * 否则又把历史污染引回来）。记录类请求的"已保存"以 save_meal 真实返回为准。
+   */
+  private async deliverToAgent(text: string, agentId: string): Promise<boolean> {
+    // 与主聊天发送完全同一套门禁：登录 + 模型配置。直达绕开主 Agent 路由，但不能绕开门禁。
+    if (!this.ensureAiServiceLogin(true) || !this.pageBundle.model.chatReady()) return false;
+    let sessions = this.chatBundle.sessions;
+    let initial = sessions.ensureActive();
+    if (initial.activeSession === null) { showToastSafely('会话初始化失败', 1800); return false; }
+    let sessionId = initial.activeSession.id;
+    let appended = sessions.prepareUserMessage(sessionId, text, [],
+      (): string => sessions.nextMessageId('user'), (): number => sessions.nowMs());
+    this.applyChatSessionViewState(appended.state);
+    if (appended.status !== 'appended') { showToastSafely('保存用户消息失败，请重试', 1800); return false; }
+    let messageId = sessions.nextMessageId('assistant');
+    this.appendChatMessageToExactSession(sessionId,
+      createChatMessage(messageId, 'assistant', CHAT_MESSAGE_KIND_CHAT, '', sessions.nowMs()));
+    this.cloudThinking = this.chatDisplay.setChatBusy(true);
+    try {
+      let outcome = await this.agentPageActions.sendChatOutcome(agentId, text, [],
+        (content: string): void => { this.updateChatMessageContentForSession(sessionId, messageId, content); });
+      let reply = outcome.content.trim().length > 0 ? outcome.content : '子智能体没有返回内容。';
+      if (CHAT_MEAL_RECORD_PATTERN.test(text) && !mealSavedInFacts(outcome.toolFacts)) {
+        // 模型口头"已保存"不作数：没有真实的 save_meal 成功就如实告知，并给出可重试的卡片。
+        reply = '这餐还没有真正记下来（未检测到成功的保存操作）。\n\n' +
+          buildChatActionCardBlock('再试一次', [{ label: '重新记录', message: text }]);
+      }
+      this.updateChatMessageContentForSession(sessionId, messageId, reply);
+    } catch (error) {
+      this.updateChatMessageContentForSession(sessionId, messageId, '子智能体处理失败：' + (error as Error).message);
+    } finally {
+      this.cloudThinking = this.chatDisplay.setChatBusy(false);
+    }
+    return true;
   }
 
   // 首页「吃了什么」卡片记录入口：复用主会话「+」的拍照/相册，选图后带图进会话走 save_meal。
@@ -1361,7 +1446,7 @@ struct Index {
         onCloseSessionDrawer: () => { this.chatSessionDrawerOpen = false; },
         onCreateSession: (mode: string) => { this.chatSessionActions().create(mode); },
         onNewSession: () => { this.createNewChatSession(); },
-        onCardAction: (message: string) => { this.sendChatCardAction(message); },
+        onCardAction: (message: string, agentId: string) => { this.sendChatCardAction(message, agentId); },
         onSelectSession: async (id: string) => { this.chatSessionActions().select(id); },
         onDeleteSession: async (id: string) => { await this.chatSessionActions().delete(id); },
         onRenameSession: async (id: string, title: string) => {
@@ -1370,9 +1455,9 @@ struct Index {
         onToggleSessionPinned: async (id: string) => { this.chatSessionActions().togglePinned(id); },
         onToggleTaskTrace: (id: string) => { this.toggleActiveTaskTrace(id); },
         onToggleThinking: (id: string) => { this.toggleActiveThinking(id); },
-        onRunCloudPlanner: async () => { await this.runCloudPlannerOnce(); },
+        onRunCloudPlanner: async () => { await this.sendChatTextRouted(); },
         onCancelCloudChat: () => { this.cancelCurrentCloudChat(); },
-        onSubmitCloudTask: async () => { await this.runCloudPlannerOnce(); },
+        onSubmitCloudTask: async () => { await this.sendChatTextRouted(); },
         onTakePhotoAttachment: async () => { await this.chatAttachmentActions().takePhoto(); },
         onPickImageAttachment: async () => { await this.chatAttachmentActions().pickPhotos(); },
         onClearImageAttachment: () => { this.clearActivePendingChatImageUris(); },

@@ -18,6 +18,11 @@ import { HarmonySqlDatabase } from './HarmonySqlDatabase';
 import { REQUIRE_LOGIN_FOR_AI } from '../config/AiAccessConfig';
 import { HarmonyRdbTransactionFactory } from './HarmonyRdbTransactionFactory';
 import { HarmonyIntelligenceKeys, intelligenceHash } from './HarmonyIntelligenceKeys';
+import { withTimeout } from '../agent-core/orchestration/Timeout';
+
+/** 身份初始化超时：账号 Kit 无回调时不能让调用方永久挂起。 */
+const INTELLIGENCE_OPEN_TIMEOUT_MS: number = 15 * 1000;
+const INTELLIGENCE_OPEN_TIMEOUT_MESSAGE: string = '账号身份校验超时，请检查网络或稍后重试。';
 
 export const INTELLIGENCE_STATUS_KEY: string = 'personalIntelligenceStatus';
 
@@ -120,14 +125,18 @@ export class HarmonyIntelligenceRuntime {
     const verifier = HarmonyIntelligenceRuntime.verifier;
     const pending = verifier === undefined ? HarmonyIntelligenceRuntime.openLocal(context) :
       HarmonyIntelligenceRuntime.openVerified(context, verifier);
-    HarmonyIntelligenceRuntime.opening = pending;
-    try { return await pending; }
+    // 身份初始化不能无限等：账号 Kit 在无账号/无网环境下可能永不回调，单飞锁 opening 会被
+    // 一个永不 settle 的 promise 永久占住，之后所有 open() 全部挂起且 UI 无任何提示。
+    const bounded = withTimeout((): Promise<HarmonyIntelligenceRuntime> => pending, INTELLIGENCE_OPEN_TIMEOUT_MS,
+      INTELLIGENCE_OPEN_TIMEOUT_MESSAGE);
+    HarmonyIntelligenceRuntime.opening = bounded;
+    try { return await bounded; }
     catch (error) {
       AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, '个人记忆服务暂不可用，请稍后重试');
       const message = syncFailureMessage('个人记忆初始化', error as SyncFailureCause);
       hilog.error(0xD003D00, 'DongniSync', '%{public}s', message);
       throw new Error(message);
-    } finally { if (HarmonyIntelligenceRuntime.opening === pending) HarmonyIntelligenceRuntime.opening = undefined; }
+    } finally { if (HarmonyIntelligenceRuntime.opening === bounded) HarmonyIntelligenceRuntime.opening = undefined; }
   }
   private static async openLocal(context: common.Context): Promise<HarmonyIntelligenceRuntime> {
     // 免登录模式（REQUIRE_LOGIN_FOR_AI=false）：没有华为账号时用设备本地身份打开记忆服务，

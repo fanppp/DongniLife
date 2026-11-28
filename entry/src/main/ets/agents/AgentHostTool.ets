@@ -1,5 +1,6 @@
 import { parseJsonCompat, stringifyJsonCompat } from '../utils/JsonCompat';
 import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
+import { stampChatActionCardAgent } from '../domain/chat/ChatActionCard';
 import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
 import { AgentExecutionTarget, AgentImageAttachments, AgentParentRun, AgentRunResult, AgentTargetDescriptor } from '../adapters/agent/AgentAdapterTypes';
 
@@ -141,10 +142,11 @@ export function createAskAgentTool(registry: AgentTargetRegistry): ChatTool {
         let result: AgentRunResult;
         try { result = await pending; } finally { unsubscribe(); }
         if (ctx.cancellation !== undefined) ctx.cancellation.throwIfCancelled();
+        // 转发层权威盖章：卡片来源在离开子智能体边界时定死，不靠主 Agent"原样保留"。
         let payload: AskAgentOkPayload = {
           ok: true,
           agent_id: agentId,
-          answer: result.content,
+          answer: stampChatActionCardAgent(result.content, agentId),
           run_id: result.runId
         };
         return stringifyJsonCompat(payload as Object);

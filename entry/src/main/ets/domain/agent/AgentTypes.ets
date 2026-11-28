@@ -89,3 +89,19 @@ export interface AgentChatTurn {
   text: string;
   imagePaths?: string[];
 }
+
+/** 本轮一次工具调用的客观事实（Runtime 从工具真实返回采集，不经过模型）。 */
+export interface AgentToolFact {
+  toolName: string;
+  toolCallId: string;
+  success: boolean;
+  /** 工具结构化返回原文（截断），供上层按工具语义判定业务事实。 */
+  content: string;
+}
+
+/** 直达子智能体一轮的结果：content 是最终回答；toolFacts 是客观事实（Runtime 采集，非模型自述）。 */
+export interface AgentSendOutcome {
+  content: string;
+  /** 本轮全部工具调用事实。业务"是否真完成"以此为准，不信模型说"已保存"。 */
+  toolFacts: AgentToolFact[];
+}

@@ -16,6 +16,11 @@ import { AuditWriter, SandboxAuditWriter } from './AuditWriter';
 import { AgentRuntime } from '../../agent-core/runtime/AgentRuntime';
 import { AgentSession } from '../../agent-core/session/AgentSession';
 import { RuntimeObservability } from '../../agent-core/observability/RuntimeObservability';
+import { FileRunRecorder } from '../../agent-core/observability/FileRunRecorder';
+import { DefaultRetryPolicy } from '../../agent-core/orchestration/RetryPolicy';
+import { CircuitBreaker } from '../../agent-core/orchestration/CircuitBreaker';
+import { AGENT_MODEL_TIMEOUT_MS, AGENT_TOOL_TIMEOUT_MS, AGENT_RETRY_MAX_ATTEMPTS, AGENT_RETRY_INITIAL_DELAY_MS,
+  AGENT_CIRCUIT_FAILURE_THRESHOLD, AGENT_CIRCUIT_OPEN_MS, AGENT_RUN_RECORDS_ROOT } from '../../config/AgentRuntimeConfig';
 import { SandboxFileStoreAdapter } from './SandboxFileStoreAdapter';
 import { AgentRuntimeSpec, RuntimeTool } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { PluginHost } from '../../agent-core/runtime/AgentPlugin';
@@ -103,7 +108,8 @@ export function createAgentModuleAdapter(module: AgentModule, storage: DataManag
     maxIterations: moduleSpec.maxIterations,
     stream: moduleSpec.stream,
     tools: moduleRuntimeTools,
-    plugins: moduleSpec.plugins.slice()
+    plugins: moduleSpec.plugins.slice(),
+    toolTimeoutMs: AGENT_TOOL_TIMEOUT_MS
   };
   return bundle;
 }
@@ -157,9 +163,11 @@ function createModuleAdapter(subSpec: ModuleAdapterDefinition, moduleTools: Runt
     maxIterations: moduleSpec.maxIterations,
     stream: moduleSpec.stream,
     tools: runtimeTools.concat(moduleTools),
-    plugins: moduleSpec.plugins.concat([new MemoryPlugin('memory:' + subSpec.id, new AgentMemoryPluginAdapter(memory))])
+    plugins: moduleSpec.plugins.concat([new MemoryPlugin('memory:' + subSpec.id, new AgentMemoryPluginAdapter(memory))]),
+    toolTimeoutMs: AGENT_TOOL_TIMEOUT_MS
   };
   let runtimeObservability = new RuntimeObservability(new SandboxFileStoreAdapter(sandbox), 'observability');
+  let sandboxFiles = new SandboxFileStoreAdapter(sandbox);
   let configuredMcp: McpToolCatalog | undefined = undefined;
   let runtimeConfig = depsBase.configProvider();
   let mcpEndpoint = runtimeConfig.mcpBaseUrl === undefined ? '' : runtimeConfig.mcpBaseUrl.trim();
@@ -187,6 +195,12 @@ function createModuleAdapter(subSpec: ModuleAdapterDefinition, moduleTools: Runt
     onCleanupBlocked: depsBase.onCleanupBlocked,
     mcpCatalog: configuredMcp,
     eventSinks: runtimeObservability.sinks(),
+    // 韧性装配（此前实现了但未接线）：模型超时/重试/熔断 + 模型交互账本。
+    // 熔断器按实例持有（每个 Agent 独立计失败），不跨 Agent 共享状态。
+    modelTimeoutMs: AGENT_MODEL_TIMEOUT_MS,
+    retryPolicy: new DefaultRetryPolicy(AGENT_RETRY_MAX_ATTEMPTS, AGENT_RETRY_INITIAL_DELAY_MS),
+    circuitBreaker: new CircuitBreaker({ failureThreshold: AGENT_CIRCUIT_FAILURE_THRESHOLD, openDurationMs: AGENT_CIRCUIT_OPEN_MS }),
+    recorder: new FileRunRecorder(sandboxFiles, AGENT_RUN_RECORDS_ROOT),
     emit: (event): void => {
       AppLogger.info('AgentRuntime', subSpec.id + ' event=' + event.kind +
         ' iteration=' + event.iteration.toString());

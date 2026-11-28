@@ -6,6 +6,7 @@ import { parseFlexibleMealTime, inferMealCategory } from '../../domain/health/Me
 import { photoTakenAtIso } from '../../domain/health/PhotoTime';
 import { createChatMessage, CHAT_MESSAGE_KIND_CHAT } from '../../domain/chat/ChatSessionTypes';
 import type { AgentSessionStore } from '../../adapters/agent/AgentAdapterTypes';
+import type { AgentToolFact } from '../../domain/agent/AgentTypes';
 
 export interface HealthMealToolPort {
   list(): Promise<MealRecord[]>;
@@ -30,6 +31,22 @@ interface HealthMealQueryArguments { date?: string; }
 interface HealthMealResultProbe { cancelled?: boolean; }
 interface HealthMealToolResult { ok: boolean; cancelled?: boolean; message?: string; record?: MealRecord;
   records?: MealRecord[]; recordCount?: number; summary?: MealDaySummary; advice?: string; }
+/**
+ * 以 Runtime 事实账本判定"这餐真记下了没"：save_meal 真实返回 ok:true 且带 record.id。
+ * 模型文本里的"已成功保存"不作数——今早的假保存就是模型没调工具却宣称成功。
+ */
+export function mealSavedInFacts(facts: AgentToolFact[]): boolean {
+  for (let i = 0; i < facts.length; i++) {
+    let fact = facts[i];
+    if (fact.toolName !== 'save_meal' || !fact.success) continue;
+    try {
+      let probe = JSON.parse(fact.content) as HealthMealToolResult;
+      if (probe !== null && probe.ok === true && probe.cancelled !== true &&
+        probe.record !== undefined && typeof probe.record.id === 'string' && probe.record.id.length > 0) return true;
+    } catch (_) { /* 非结构化返回不算成功 */ }
+  }
+  return false;
+}
 interface HealthSchema {
   type: string; description?: string; properties?: Record<string, HealthSchema>; required?: string[];
   items?: HealthSchema; enum?: string[]; additionalProperties?: boolean;

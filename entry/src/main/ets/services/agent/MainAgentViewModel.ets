@@ -1,4 +1,4 @@
-import { AgentAuditSummary, AgentChatTurn, AgentDetail, AgentOverview, AgentToolCallRecord } from '../../domain/agent/AgentTypes';
+import { AgentAuditSummary, AgentChatTurn, AgentDetail, AgentOverview, AgentSendOutcome, AgentToolCallRecord } from '../../domain/agent/AgentTypes';
 import { AgentMemoryEntry } from '../../domain/agent/AgentMemoryEntry';
 import { AgentWorkspacePort } from '../../ports/agent/AgentWorkspacePort';
 import { AgentOperationCancelledError } from '../../domain/agent/AgentOperationCancelledError';
@@ -113,10 +113,25 @@ export class MainAgentViewModel {
     }
   }
   async send(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<string> {
+    // 直接走 workspace.send：不借道 sendOutcome，避免只实现了 send 的 workspace 实现被打破。
     let workspace = this.workspace;
     if (this.disposed || workspace === null) throw new Error('Agent workspace is not initialized.');
     try {
       let reply = await workspace.send(agentId, text, imageUris.slice(), (content: string): void => {
+        if (!this.disposed && this.workspace === workspace && onText !== undefined) onText(content);
+      });
+      if (this.disposed || this.workspace !== workspace) throw new AgentOperationCancelledError();
+      return reply;
+    } catch (error) {
+      if (this.disposed || this.workspace !== workspace) throw new AgentOperationCancelledError();
+      throw error as Error;
+    }
+  }
+  async sendOutcome(agentId: string, text: string, imageUris: string[], onText?: (text: string) => void): Promise<AgentSendOutcome> {
+    let workspace = this.workspace;
+    if (this.disposed || workspace === null) throw new Error('Agent workspace is not initialized.');
+    try {
+      let reply = await workspace.sendOutcome(agentId, text, imageUris.slice(), (content: string): void => {
         if (!this.disposed && this.workspace === workspace && onText !== undefined) onText(content);
       });
       if (this.disposed || this.workspace !== workspace) throw new AgentOperationCancelledError();

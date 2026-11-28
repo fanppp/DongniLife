@@ -81,7 +81,7 @@ export struct ChatPage {
   onToggleSessionPinned: (id: string) => Promise<void> = async () => {};
   onToggleTaskTrace: (id: string) => void = () => {};
   onToggleThinking: (id: string) => void = () => {};
-  onCardAction: (message: string) => void = () => {};
+  onCardAction: (message: string, agentId: string) => void = () => {};
   onRunCloudPlanner: () => Promise<void> = async () => {};
   onCancelCloudChat: () => void = () => {};
   onSubmitCloudTask: () => Promise<void> = async () => {};
@@ -393,7 +393,7 @@ export struct ChatPage {
         bottomOverlayInset: this.bottomOverlayInset(),
         onToggleTaskTrace: (id: string) => { this.onToggleTaskTrace(id); },
         onToggleThinking: (id: string) => { this.onToggleThinking(id); },
-        onCardAction: (message: string) => { this.onCardAction(message); },
+        onCardAction: (message: string, agentId: string) => { this.onCardAction(message, agentId); },
         onPreviewDebugImage: (path: string) => { this.openDebugImagePreview(path); },
         onPlayVoiceMessage: async (id: string, text: string) => { await this.onPlayVoiceMessage(id, text); },
         onReplayVoiceMessage: async (id: string, text: string) => { await this.onReplayVoiceMessage(id, text); },

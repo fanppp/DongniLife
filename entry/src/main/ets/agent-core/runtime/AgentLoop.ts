@@ -3,8 +3,10 @@ import { CancellationToken, RunCancellationToken } from './CancellationToken';
 import {
   AgentRuntimeSpec,
   AgentRunResult,
+  AgentToolFact,
   RuntimeEvent,
   RuntimeMessage,
+  RuntimeTool,
   RuntimeToolResult,
   RuntimeToolContext,
   toolByName,
@@ -17,6 +19,9 @@ import { RunRecorder } from '../observability/RunRecorder';
 import { ModelRequest } from '../ports/AgentPorts';
 import { CircuitBreaker } from '../orchestration/CircuitBreaker';
 import { withTimeout } from '../orchestration/Timeout';
+
+/** 事实账本里单条工具返回的截断长度：够判定 ok/record.id 等业务字段，不撑爆结果对象。 */
+const TOOL_FACT_CONTENT_MAX: number = 4096;
 
 export interface AgentLoopDeps {
   model: ModelPort;
@@ -68,6 +73,8 @@ export class AgentLoop {
     let context = messages.slice();
     let finalContent = '';
     let toolCallCount = checkpoint === undefined ? 0 : checkpoint.toolCallCount;
+    // 任务事实账本：只记工具真实返回，不信模型文本。resume 时从 checkpoint 后重新累计。
+    let toolFacts: AgentToolFact[] = [];
     let finishReason = 'stop';
     let iterations = 0;
     let firstIteration = checkpoint === undefined ? 1 : checkpoint.iteration + 1;
@@ -106,9 +113,9 @@ export class AgentLoop {
         if (tool === null) {
           result = { content: 'Unknown tool: ' + call.toolName, success: false, terminal: false };
         } else {
-          // 工具异常不终结整轮：作为失败结果回灌模型，由模型决定澄清提问或换路。
+          // 工具异常/超时不终结整轮：作为失败结果回灌模型，由模型决定澄清提问或换路。
           try {
-            result = await tool.execute(call.toolCallId, call.argumentsText, token, toolContext);
+            result = await this.executeTool(tool, call.toolCallId, call.argumentsText, token, toolContext, spec);
           } catch (error) {
             token.throwIfCancelled();
             result = { content: '工具执行失败：' + (error as Error).message +
@@ -120,6 +127,10 @@ export class AgentLoop {
         let output: RuntimeToolResult = await this.deps.pluginHost.afterToolCall(call, result, pluginContext);
         token.throwIfCancelled();
         context.push({ role: 'tool', content: output.content, toolCallId: call.toolCallId });
+        // 事实账本：记 afterToolCall 之后的最终返回（插件改写也算最终事实）。
+        toolFacts.push({ toolName: call.toolName, toolCallId: call.toolCallId,
+          success: output.success, content: TOOL_FACT_CONTENT_MAX < output.content.length ?
+            output.content.substring(0, TOOL_FACT_CONTENT_MAX) : output.content });
         this.deps.emit({ kind: 'tool_end', scope: pluginContext.scope, iteration: iterations,
           toolCallId: call.toolCallId, toolName: call.toolName, argumentsText: call.argumentsText,
           content: output.content, success: output.success, terminal: output.terminal, durationMs: 0 });
@@ -145,7 +156,24 @@ export class AgentLoop {
       iterations = spec.maxIterations;
       finishReason = 'limit';
     }
-    return { content: finalContent, finishReason: finishReason, iterations: iterations, toolCallCount: toolCallCount };
+    return { content: finalContent, finishReason: finishReason, iterations: iterations, toolCallCount: toolCallCount,
+      toolFacts: toolFacts };
+  }
+
+  /**
+   * 工具级超时：用子 token 包一层，超时就 cancel 它（工具内部 throwIfCancelled 会中断），
+   * 外层 token 不受影响。超时抛错由调用方转成失败结果回灌模型，不终结整轮。
+   */
+  private async executeTool(tool: RuntimeTool, callId: string, argumentsText: string, token: CancellationToken,
+    toolContext: RuntimeToolContext, spec: AgentRuntimeSpec): Promise<RuntimeToolResult> {
+    let timeoutMs = spec.toolTimeoutMs === undefined ? 0 : spec.toolTimeoutMs;
+    if (timeoutMs <= 0) return tool.execute(callId, argumentsText, token, toolContext);
+    let toolToken = new RunCancellationToken();
+    let unsubscribe = token.onCancel((): void => toolToken.cancel());
+    try {
+      return await withTimeout((): Promise<RuntimeToolResult> => tool.execute(callId, argumentsText, toolToken, toolContext),
+        timeoutMs, '工具执行超时（' + timeoutMs.toString() + 'ms）', (): void => toolToken.cancel());
+    } finally { unsubscribe(); }
   }
 
   private async saveCheckpoint(messages: RuntimeMessage[], scope: AgentPluginContext['scope'],
