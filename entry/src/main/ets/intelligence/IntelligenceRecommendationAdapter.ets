@@ -59,7 +59,8 @@ export class IntelligenceRecommendationAdapter implements RecommendationPort {
         }
         if (ids.length === 0) return;
         proposals.push({ key: candidate.id, scenarioId: scenario.id, domain: scenario.id === 'meal' ? 'eat' : scenario.id === 'trip' ? 'travel' : 'live',
-          title: candidate.title, desc: candidate.desc, reason: candidate.reason, evidenceIds: ids, expiresAt: scenario.expiresAt(snapshot, candidate) });
+          title: candidate.title, desc: candidate.desc, reason: candidate.reason, evidenceIds: ids, expiresAt: scenario.expiresAt(snapshot, candidate),
+          actions: candidate.actions });
       });
       if (!canContinue()) return;
       await runtime.recommendations.evaluate(scenario.id, proposals);
@@ -96,7 +97,8 @@ export class IntelligenceRecommendationAdapter implements RecommendationPort {
     return {
       candidate: { id: card.id, scenarioId: card.proposal.scenarioId, title: card.proposal.title, desc: card.proposal.desc,
         reason: card.proposal.reason, topic: card.proposal.key, category: card.proposal.domain, generatedBy: 'personal-intelligence',
-        evidence: card.proposal.evidenceIds.map((id: string): RecEvidence => ({ ref: id, label: '相关个人记忆' })) },
+        evidence: card.proposal.evidenceIds.map((id: string): RecEvidence => ({ ref: id, label: '相关个人记忆' })),
+        actions: card.proposal.actions },
       score: 1, createdAt: card.feedbackAt ?? card.createdAt, expiresAt: card.proposal.expiresAt, state: card.state };
   }
   recordFeedback(poolItemId: string, kind: string): Promise<void> {

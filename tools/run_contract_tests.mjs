@@ -10572,6 +10572,35 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     const hook = index.slice(index.indexOf('private onHealthMealsChanged(): void {'), index.indexOf('private creditMealLogFeedback'));
     assert.ok(hook.indexOf('refreshNutritionSummary') < hook.indexOf('refreshMomentRecommendations'), 'summary refreshed before recommendations');
   }],
+
+  ['NUTRITION-UPDATE-01 health agent has an update tool so "backfill nutrition" is a real action, not a verbal claim', async () => {
+    const root = new URL('../entry/src/main/ets/', import.meta.url);
+    const toolsSrc = await fs.readFile(new URL('agents/health/HealthMealTools.ets', root), 'utf8');
+    assert.ok(/name: 'update_meal_nutrition'/.test(toolsSrc), 'tool exists');
+    assert.ok(/return \[save, query, updateNutrition\]/.test(toolsSrc), 'tool is registered alongside save/query');
+    assert.ok(/gaps/.test(toolsSrc) && /const gaps: MealNutritionGap\[\]/.test(toolsSrc), 'query_meals reports which foods lack nutrition');
+    // 补全走 save(updateId) 编辑路径：同 id 更新不做 sourceKey 重复检测、不触发疑似重复弹窗
+    const store = await fs.readFile(new URL('services/health/MealRecordStore.ts', root), 'utf8');
+    assert.ok(/beforeEdit === null[\s\S]{0,200}sourceKey/.test(store), 'edit path (beforeEdit) bypasses sourceKey dedupe');
+    // prompt：补全流程与"以工具 ok 为准"
+    const module = await fs.readFile(new URL('agents/health/HealthAgentModule.ets', root), 'utf8');
+    assert.ok(/update_meal_nutrition/.test(module) && /不要没调用工具就宣称"已补全"/.test(module), 'prompt forbids verbal backfill');
+    const host = await fs.readFile(new URL('agents/AgentHostTool.ets', root), 'utf8');
+    assert.ok(/补全\/重新计算历史记录的营养/.test(host), 'main-agent routing hands backfill requests to health');
+  }],
+
+  ['REC-ACTIONS-01 candidate actions survive the personal-intelligence pipeline (proposal -> RDB -> pool item)', async () => {
+    // 第二次踩"逐字段手抄丢字段"：RecCandidate.actions 在 onTrigger 组 proposal 和 toPoolItem 重建 candidate 两处被丢
+    const root = new URL('../entry/src/main/ets/', import.meta.url);
+    const adapter = await fs.readFile(new URL('intelligence/IntelligenceRecommendationAdapter.ets', root), 'utf8');
+    assert.ok(/actions: candidate\.actions/.test(adapter), 'onTrigger copies candidate.actions into the proposal');
+    assert.ok(/actions: card\.proposal\.actions/.test(adapter), 'toPoolItem copies proposal.actions back into the candidate');
+    const recs = await fs.readFile(new URL('intelligence/IntelligenceRecommendations.ets', root), 'utf8');
+    assert.ok(/interface IntelligenceProposal[\s\S]{0,300}actions\?: RecCardAction\[\]/.test(recs), 'IntelligenceProposal declares actions');
+    assert.ok(/JSON\.stringify\(proposal\)/.test(recs), 'proposal persisted whole (actions round-trips through RDB)');
+    const types = await fs.readFile(new URL('recommend/RecTypes.ets', root), 'utf8');
+    assert.ok(/interface RecCandidate[\s\S]{0,400}actions\?: RecCardAction\[\]/.test(types), 'RecCandidate declares actions');
+  }],
 ];
 
 let failures = 0;

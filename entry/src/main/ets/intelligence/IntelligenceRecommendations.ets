@@ -1,4 +1,5 @@
 import { CORE_SCHEMA_VERSION, createSqlRecommendationRuntime, SqlRecommendationEvidenceReader, FeedbackType } from '@personal-intelligence/core';
+import { RecCardAction } from '../recommend/RecTypes';
 import type { SqlDatabase, SqlSession, SqlValue, SqlRecommendationRuntime, RecommendationCandidate,
   EvidenceProjection, ScoreDimensions, CandidateTimingContext, RecommendationCommitDecision, RecommendationService, PendingRecommendationPageDto } from '@personal-intelligence/core';
 import { IntelligenceSession } from './IntelligenceSession';
@@ -7,6 +8,8 @@ import type { IntelligenceCrypto } from './IntelligenceMemory';
 export interface IntelligenceProposal {
   key: string; scenarioId: string; domain: string; title: string; desc: string; reason: string;
   evidenceIds: string[]; expiresAt: string;
+  /** 卡片按钮（候选声明的，随 proposal 持久化，到 UI 原样渲染）。 */
+  actions?: RecCardAction[];
 }
 export interface IntelligenceCard { id: string; proposal: IntelligenceProposal; createdAt: string; state: string; feedbackEpoch?: number; feedbackAt?: string; }
 interface IntelligenceJsonRow { document: string; }
