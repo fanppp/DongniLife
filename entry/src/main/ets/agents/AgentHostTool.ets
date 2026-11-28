@@ -3,6 +3,8 @@ import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
 import { stampChatActionCardAgent } from '../domain/chat/ChatActionCard';
 import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
 import { AgentExecutionTarget, AgentImageAttachments, AgentParentRun, AgentRunResult, AgentTargetDescriptor } from '../adapters/agent/AgentAdapterTypes';
+import { AgentToolFact } from '../domain/agent/AgentTypes';
+import { mealSavedInFacts } from './health/HealthMealTools';
 
 // 主 Agent 编排（设计稿 §4.5）：把 Agent 间转交注册成主 Agent 的一个 ChatTool。
 // 主 Agent 在 ReAct 循环里自主决定何时调用——与 query_events 同构。
@@ -22,6 +24,10 @@ interface AskAgentOkPayload {
   agent_id: string;
   answer: string;
   run_id: string;
+  /** 子智能体本轮真实发生的工具事实（不经模型转述），主 Agent 回答时以此为准。 */
+  facts: AgentToolFact[];
+  /** 记录类任务的完成事实：由 mealSavedInFacts（唯一判定）算出，false = 没有真正保存成功。 */
+  meal_saved: boolean;
 }
 
 interface AskAgentErrorPayload {
@@ -55,7 +61,9 @@ export function buildAskAgentToolDescription(registry: AgentTargetRegistry): str
   return '把与某个专职助手领域相关的任务转交给对应子智能体执行，并返回它的回答。' +
     '可用子智能体：' + lines.join('；') + '。' +
     '仅当用户任务明确落在某个子智能体领域内时才调用；闲聊、日程查询等常规任务不要转交。' +
-    'task 参数传用户的原始诉求（可补充必要上下文），不要传你自己的猜测。';
+    'task 参数传用户的原始诉求（可补充必要上下文），不要传你自己的猜测。' +
+    '返回值里 ok/answer 之外还有 meal_saved 与 facts（子智能体本轮真实发生的工具事实）：记录餐食类任务以 meal_saved 为准，' +
+    'false 就如实说没记下来并给重试卡片，不要凭 answer 文本宣称已保存。';
 }
 
 /**
@@ -79,6 +87,9 @@ export function buildAgentRoutingPromptBlock(registry: AgentTargetRegistry): str
     '用户点击卡片按钮发来的消息（如"确认记录这餐…"）同样转交给对应子智能体执行，不要自己回答或再向用户确认。' +
     '子智能体已返回记录成功/分析结果后，同一话题的后续追问只转交增量诉求，不要让它重复执行已完成的操作。' +
     '转交后把子智能体的回答整理后呈现给用户；回答中的 ```card 交互卡片代码块必须原样保留。' +
+    '完成与否以返回值里的事实字段为准，不以 answer 文本为准：记录餐食类任务看 meal_saved——' +
+    'false 表示这餐并没有真正保存（哪怕 answer 说"已保存"），要如实告诉用户没有记下来，并保留/给出可重试的卡片，绝不宣称已保存；' +
+    'true 才可以告知用户已记录。facts 里是子智能体本轮真实发生的工具调用，需要说明细节时以它为准。' +
     '子智能体失败时不要直接报错终止：向用户说明情况，能澄清的用卡片提问，或给出你能提供的替代帮助。';
 }
 
@@ -143,11 +154,16 @@ export function createAskAgentTool(registry: AgentTargetRegistry): ChatTool {
         try { result = await pending; } finally { unsubscribe(); }
         if (ctx.cancellation !== undefined) ctx.cancellation.throwIfCancelled();
         // 转发层权威盖章：卡片来源在离开子智能体边界时定死，不靠主 Agent"原样保留"。
+        // 同样在转发层定死"完成事实"：toolFacts 原样带出 + meal_saved 由唯一判定算出，
+        // 主 Agent 不必（也不该）从 answer 文本里猜"到底保存了没有"——那正是假完成的来源。
+        let toolFacts: AgentToolFact[] = result.toolFacts === undefined ? [] : result.toolFacts;
         let payload: AskAgentOkPayload = {
           ok: true,
           agent_id: agentId,
           answer: stampChatActionCardAgent(result.content, agentId),
-          run_id: result.runId
+          run_id: result.runId,
+          facts: toolFacts,
+          meal_saved: mealSavedInFacts(toolFacts)
         };
         return stringifyJsonCompat(payload as Object);
       } catch (e) {

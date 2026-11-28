@@ -531,8 +531,15 @@ runtimeToolSource = runtimeToolSource.slice(runtimeToolSource.indexOf('export cl
 const { ChatToolRuntimeAdapter: TestChatToolRuntimeAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(runtimeToolSource, { mode: 'strip' })).toString('base64')}`);
 let askAgentSource = await fs.readFile(new URL('../entry/src/main/ets/agents/AgentHostTool.ets', import.meta.url), 'utf8');
 askAgentSource = askAgentSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-const askAgentCode = stripTypeScriptTypes(ACTION_CARD_PRELUDE + `const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n` + askAgentSource, { mode: 'strip' });
-const { createAskAgentTool } = await import(`data:text/javascript;base64,${Buffer.from(askAgentCode).toString('base64')}`);
+// 共享：mealSavedInFacts 真实现（AgentHostTool 转交路径用它算 meal_saved；Index 直达链路同源）。
+let mealToolsSource = await fs.readFile(new URL('../entry/src/main/ets/agents/health/HealthMealTools.ets', import.meta.url), 'utf8');
+const msStart = mealToolsSource.indexOf('export function mealSavedInFacts(');
+let msDepth = 0, msEnd = -1;
+for (let k = mealToolsSource.indexOf('{', msStart); k < mealToolsSource.length; k++) { if (mealToolsSource[k] === '{') msDepth++; else if (mealToolsSource[k] === '}') { msDepth--; if (msDepth === 0) { msEnd = k + 1; break; } } }
+const mealSavedInFactsCode = stripTypeScriptTypes(mealToolsSource.slice(msStart, msEnd).replace('export ', '') + '\nexport { mealSavedInFacts };', { mode: 'strip' });
+globalThis.__mealSavedInFacts = (await import(`data:text/javascript;base64,${Buffer.from(mealSavedInFactsCode).toString('base64')}`)).mealSavedInFacts;
+const askAgentCode = stripTypeScriptTypes(ACTION_CARD_PRELUDE + `const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\nconst mealSavedInFacts = globalThis.__mealSavedInFacts;\n` + askAgentSource, { mode: 'strip' });
+const { createAskAgentTool, buildAgentRoutingPromptBlock } = await import(`data:text/javascript;base64,${Buffer.from(askAgentCode).toString('base64')}`);
 let agentTargetSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/RuntimeAgentTarget.ets', import.meta.url), 'utf8');
 let workspaceSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/AgentWorkspaceService.ets', import.meta.url), 'utf8');
 let mainChatVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/MainChatViewModel.ets', import.meta.url), 'utf8');
@@ -10448,6 +10455,48 @@ const tests = [
     assert.ok(!ctx.includes('CHAT_CLOUD_IMAGE_MAX_COUNT') && !/applyCloudImageBudget\(/.test(ctx), 'ChatImageContextUseCase must not budget on its own');
     const react = await fs.readFile(new URL('utils/ChatReactAgent.ets', root), 'utf8');
     assert.ok(!react.includes('CHAT_CLOUD_IMAGE_MAX_COUNT') && !/applyCloudImageBudget\(/.test(react), 'ChatReactAgent must not budget on its own');
+  }],
+
+  ['AGENT-FACTS-01 ask_sub_agent payload carries facts and meal_saved so the main agent cannot be fooled by a verbal "saved"', async () => {
+    const makeTool = (runtimePrompt) => {
+      const runtime = { setEventSink() {}, async retryResourceCleanup() {}, async prompt(request) { return runtimePrompt(request); } };
+      const target = new TestRuntimeAgentTarget({ id: 'health', displayName: 'Health', description: '', sessionStore: {} },
+        { model: 'm', tools: [] }, runtime, { create: input => input }, { now: () => 123 });
+      const tool = createAskAgentTool({ list: () => [target], get: () => target });
+      const adapter = new TestChatToolRuntimeAdapter(tool, { filesDir: '/files', sessionId: 's', userMessage: 'q' });
+      adapter.setContext({ filesDir: '/files', sessionId: 's', userMessage: '记录这餐', imageDataUrls: [] });
+      return (args) => adapter.execute('call', JSON.stringify(args), new LoopCancellationToken()).then(r => JSON.parse(r.content));
+    };
+    // 1) 子 Agent 口头宣称"已保存"，但没有任何真实工具事实 → meal_saved 必须为 false
+    const verbalOnly = makeTool(async () => ({ content: '✅ 已成功保存这餐！', finishReason: 'stop', iterations: 1, toolCallCount: 0, toolFacts: [] }));
+    const r1 = await verbalOnly({ agent_id: 'health', task: '记录这餐' });
+    assert.equal(r1.ok, true); assert.equal(r1.meal_saved, false, 'verbal "saved" without facts must not count');
+    assert.deepEqual(r1.facts, []);
+    // 2) 调了 save_meal 但返回 ok:false（例如缺热量被退回） → 仍为 false
+    const failedSave = makeTool(async () => ({ content: '已保存', finishReason: 'stop', iterations: 2, toolCallCount: 1,
+      toolFacts: [{ toolName: 'save_meal', toolCallId: 'c1', success: true, content: JSON.stringify({ ok: false, message: '缺少热量估算' }) }] }));
+    const r2 = await failedSave({ agent_id: 'health', task: '记录这餐' });
+    assert.equal(r2.meal_saved, false, 'ok:false tool result is not a saved meal');
+    // 3) 真实 save_meal ok + record.id → true，且 facts 原样透传（不经模型）
+    const realSave = makeTool(async () => ({ content: '已保存', finishReason: 'stop', iterations: 2, toolCallCount: 1,
+      toolFacts: [{ toolName: 'save_meal', toolCallId: 'c2', success: true, content: JSON.stringify({ ok: true, record: { id: 'meal-1' } }) }] }));
+    const r3 = await realSave({ agent_id: 'health', task: '记录这餐' });
+    assert.equal(r3.meal_saved, true);
+    assert.equal(r3.facts.length, 1); assert.equal(r3.facts[0].toolName, 'save_meal'); assert.equal(r3.facts[0].toolCallId, 'c2');
+    // 4) 旧 target 不返回 toolFacts（undefined） → 容错为空，不抛错
+    const legacy = makeTool(async () => ({ content: 'ok', finishReason: 'stop', iterations: 1, toolCallCount: 0 }));
+    const r4 = await legacy({ agent_id: 'health', task: 'q' });
+    assert.equal(r4.ok, true); assert.deepEqual(r4.facts, []); assert.equal(r4.meal_saved, false);
+    // 5) 工具 description 与主聊天路由指引块都必须告诉主 Agent 以 meal_saved 为准
+    const desc = createAskAgentTool({ list: () => [], get: () => undefined }).description;
+    assert.ok(desc.includes('meal_saved'), 'tool description mentions meal_saved');
+    assert.ok(desc.includes('不要凭 answer 文本宣称已保存'), 'tool description: facts over answer text');
+    const handle = { getDescriptor: () => ({ id: 'health', displayName: '健康助手', description: 'd' }) };
+    const routingBlock = buildAgentRoutingPromptBlock({ list: () => [handle] });
+    assert.ok(routingBlock.length > 0, 'routing prompt block is non-empty when an agent is registered');
+    assert.ok(routingBlock.includes('meal_saved'), 'routing prompt block mentions meal_saved');
+    assert.ok(routingBlock.includes('不以 answer 文本为准'), 'routing prompt block: facts over answer text');
+    assert.equal(buildAgentRoutingPromptBlock({ list: () => [] }), '', 'no agents -> empty block (unchanged)');
   }],
 ];
 
