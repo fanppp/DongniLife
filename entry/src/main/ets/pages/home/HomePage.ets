@@ -62,11 +62,17 @@ export struct HomePage {
   @State momentHistoryVisible: boolean = false;
   @State momentFeedbackBusy: boolean = false;
   @State momentRecordSourceMenuVisible: boolean = false;
+  // 来源菜单意图：'record' = 记录这一餐（选图后预填发送）；'attach' = 只是加图进聊天页（智能卡片 +）。
+  @State momentSourceMenuMode: string = 'record';
   onMomentFeedback: (poolItemId: string, kind: string) => Promise<void> = async (_poolItemId: string, _kind: string): Promise<void> => {};
   // 「吃了什么」卡片记录入口：复用主会话「+」的拍照/相册逻辑，选图后带图进会话走 save_meal。
   onRecordMealPhoto: (source: string) => Promise<void> = async (_source: string): Promise<void> => {};
   // 「打字记录」：切到聊天页让用户直接输入（不预填，省得再删）。
   onRecordMealText: () => void = (): void => {};
+  // 智能卡片输入栏：入口行为由宿主（Index）实现，首页只持有输入文本。
+  @State smartCardInput: string = '';
+  onSmartCardAttachPick: (source: string) => Promise<void> = async (_source: string): Promise<void> => {};
+  onSmartCardSend: (text: string) => void = (_text: string): void => {};
   @Prop avatarVersions: AvatarVersionViewModel[] = [];
   onGenerateAvatar: (mode: AvatarGenerationMode, sourceImage: string) => Promise<void> =
     async (mode: AvatarGenerationMode, sourceImage: string) => {};
@@ -1851,7 +1857,104 @@ export struct HomePage {
   }
 
   // 「此刻推荐」section（设计稿 §9 P1）：空池时整块隐藏（§7.1 空池契约）。
-  @Builder MomentRecommendationSection() {
+  /**
+   * 智能卡片（一张卡两行）：上行左右两格「此刻推荐 | 猜你喜欢」，下行整行聊天输入栏。
+   * 输入栏只是入口：+ 复用聊天页的来源菜单，发送 = 切到聊天页预填并发送，逻辑不在首页复制一份。
+   */
+  @Builder SmartCardSection() {
+    Column() {
+      Row() {
+        Column() { this.MomentRecommendationSection(true) }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        Divider().vertical(true).height('100%').strokeWidth(1).color(AppTheme.border('#EEF0F5')).margin({ left: 6, right: 6 })
+        Column() { this.GuessYouLikeSection(true) }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+
+      // 下行：聊天输入栏（+ / 输入框 / 发送），外观与聊天页一致
+      Row() {
+        Text('+')
+          .fontSize(30)
+          .fontColor(AppTheme.text('#111827'))
+          .width(40)
+          .height(40)
+          .textAlign(TextAlign.Center)
+          .backgroundColor(AppTheme.background(Color.White))
+          .borderRadius(20)
+          .shadow({ radius: 6, color: AppTheme.shadow('#12000000'), offsetX: 0, offsetY: 2 })
+          .onClick((): void => { this.momentSourceMenuMode = 'attach'; this.momentRecordSourceMenuVisible = true; })
+        TextInput({ placeholder: '问问懂你，或记录一餐…', text: this.smartCardInput })
+          .placeholderColor($r('app.color.ui_text_placeholder'))
+          .caretColor($r('app.color.ui_accent_blue'))
+          .layoutWeight(1)
+          .height(40)
+          .fontSize(15)
+          .fontColor(AppTheme.text('#4B5563'))
+          .backgroundColor(AppTheme.background(Color.White))
+          .borderRadius(20)
+          .padding({ left: 14, right: 12 })
+          .margin({ left: 8 })
+          .onChange((value: string) => { this.smartCardInput = value; })
+        Button('发送')
+          .width(82)
+          .height(40)
+          .fontSize(14)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.text(Color.White))
+          .backgroundColor(AppTheme.background('#6658D9'))
+          .borderRadius(20)
+          .margin({ left: 8 })
+          .enabled(this.smartCardInput.trim().length > 0)
+          .onClick((): void => {
+            let text = this.smartCardInput.trim();
+            if (text.length === 0) return;
+            this.smartCardInput = '';
+            this.onSmartCardSend(text);
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .margin({ top: 14 })
+    }
+    .width('92%')
+    .padding(14)
+    .backgroundColor(AppTheme.background(Color.White))
+    .borderRadius(18)
+    .margin({ top: 30 })
+  }
+
+  /** 半宽里的一条猜你喜欢：图标 + 标题 + 类别，一行，点击打开同详情。 */
+  @Builder TaskSuggestionCompactRow(item: HomeTaskSuggestion) {
+    Row() {
+      this.CategoryIcon(this.taskSuggestionIconIndex(item.category), 32)
+      Column() {
+        Text(item.title)
+          .fontSize(13)
+          .lineHeight(17)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(AppTheme.text('#1A2031'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(homeTaskSuggestionCategoryLabel(item.category))
+          .fontSize(10)
+          .fontColor(AppTheme.text(this.taskSuggestionAccent(item.category)))
+          .margin({ top: 2 })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      .margin({ left: 8 })
+    }
+    .width('100%')
+    .height(44)
+    .alignItems(VerticalAlign.Center)
+    .onClick((): void => { this.openTaskSuggestionDetail(item); })
+  }
+
+  @Builder MomentRecommendationSection(embedded: boolean = false) {
     if (this.momentRecommendations.length > 0 || this.momentFeedbackHistory.length > 0) {
       Column() {
         Row() {
@@ -1887,12 +1990,12 @@ export struct HomePage {
         }
       }
       .alignItems(HorizontalAlign.Start)
-      .width('92%')
-      .margin({ top: 30 })
+      .width(embedded ? '100%' : '92%')
+      .margin(embedded ? { top: 0 } : { top: 30 })
     }
   }
 
-  @Builder GuessYouLikeSection() {
+  @Builder GuessYouLikeSection(embedded: boolean = false) {
     Column() {
       Row() {
         Text('猜你喜欢')
@@ -1921,6 +2024,15 @@ export struct HomePage {
 
       if (this.taskSuggestions.length === 0) {
         this.TaskSuggestionEmptyState()
+      } else if (embedded) {
+        // 半宽里放不下 3 列：改成每条一行的紧凑列表
+        Column() {
+          ForEach(this.taskSuggestions.slice(0, 3), (item: HomeTaskSuggestion) => {
+            this.TaskSuggestionCompactRow(item)
+          }, (item: HomeTaskSuggestion): string => 'c-' + item.id)
+        }
+        .width('100%')
+        .margin({ top: 8 })
       } else {
         Row() {
           ForEach(this.taskSuggestions, (item: HomeTaskSuggestion, index: number) => {
@@ -1941,8 +2053,8 @@ export struct HomePage {
       }
     }
     .alignItems(HorizontalAlign.Start)
-    .width('92%')
-    .margin({ top: 30 })
+    .width(embedded ? '100%' : '92%')
+    .margin(embedded ? { top: 0 } : { top: 30 })
   }
 
   @Builder RecommendationDetailImage(image: CollectionImageViewModel) {
@@ -2161,9 +2273,7 @@ export struct HomePage {
           this.RecommendationPagination()
         }
 
-        this.MomentRecommendationSection()
-
-        this.GuessYouLikeSection()
+        this.SmartCardSection()
 
         HomeComfortSection({
           chatStore: this.comfortChatStore,
@@ -2216,6 +2326,7 @@ export struct HomePage {
     .border({ width: 1, color: AppTheme.border('#E8ECF3') })
     .onClick(async (): Promise<void> => {
       this.momentRecordSourceMenuVisible = false;
+      if (this.momentSourceMenuMode === 'attach') { await this.onSmartCardAttachPick(source); return; }
       await this.onRecordMealPhoto(source);
     })
   }
@@ -2229,7 +2340,7 @@ export struct HomePage {
           .onClick((): void => { this.momentRecordSourceMenuVisible = false; })
         Column() {
           Row() {
-            Text('记录这一餐').fontSize(16).fontWeight(FontWeight.Bold).fontColor(AppTheme.text('#111827'))
+            Text(this.momentSourceMenuMode === 'attach' ? '添加图片' : '记录这一餐').fontSize(16).fontWeight(FontWeight.Bold).fontColor(AppTheme.text('#111827'))
             Blank().layoutWeight(1)
             Text('取消').fontSize(14).fontColor(AppTheme.text('#6B7280')).height(32)
               .padding({ left: 12, right: 12 })

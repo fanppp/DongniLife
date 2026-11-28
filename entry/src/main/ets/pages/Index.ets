@@ -1401,6 +1401,20 @@ struct Index {
         onRecordMealText: (): void => {
           if (this.cloudThinking) { showToastSafely('助手正在处理上一条消息，稍后再记', 1800); return; }
           this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Chat).tab;
+        },
+        // 智能卡片「+」：切到聊天页并选图，不预填——图进输入栏，用户自己决定是问还是记。
+        onSmartCardAttachPick: async (source: string): Promise<void> => {
+          if (this.cloudThinking) { showToastSafely('助手正在处理上一条消息，稍后再试', 1800); return; }
+          this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Chat).tab;
+          if (source === 'camera') { await this.chatAttachmentActions().takePhoto(); }
+          else { await this.chatAttachmentActions().pickPhotos(); }
+        },
+        // 智能卡片「发送」：切到聊天页，预填后走同一条发送链路（与手打完全一致，含路由）。
+        onSmartCardSend: (text: string): void => {
+          if (this.cloudThinking) { showToastSafely('助手正在处理上一条消息，稍后再试', 1800); return; }
+          this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Chat).tab;
+          this.cloudUserInput = text;
+          this.sendChatTextRouted();
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
