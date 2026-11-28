@@ -22,7 +22,7 @@ import { CircuitBreaker } from '../../agent-core/orchestration/CircuitBreaker';
 import { AGENT_MODEL_TIMEOUT_MS, AGENT_TOOL_TIMEOUT_MS, AGENT_RETRY_MAX_ATTEMPTS, AGENT_RETRY_INITIAL_DELAY_MS,
   AGENT_CIRCUIT_FAILURE_THRESHOLD, AGENT_CIRCUIT_OPEN_MS, AGENT_RUN_RECORDS_ROOT } from '../../config/AgentRuntimeConfig';
 import { SandboxFileStoreAdapter } from './SandboxFileStoreAdapter';
-import { AgentRuntimeSpec, RuntimeTool } from '../../agent-core/runtime/AgentRuntimeTypes';
+import { AgentRuntimeSpec, RuntimeTool, copyAgentRuntimeSpec } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { PluginHost } from '../../agent-core/runtime/AgentPlugin';
 import { MemoryPlugin } from '../../agent-core/plugins/memory/MemoryPlugin';
 import { AgentScopeFactory } from '../../agent-core/module/AgentScopeFactory';
@@ -100,17 +100,13 @@ export function createAgentModuleAdapter(module: AgentModule, storage: DataManag
       item.definition.name === candidate.definition.name);
     if (!duplicate) moduleRuntimeTools.push(candidate);
   }
-  bundle.runtimeSpec = {
-    systemPrompt: buildAgentSystemPrompt(moduleDefinition.systemPrompt, bundle.memory, false),
-    model: moduleSpec.model,
-    maxTokens: moduleSpec.maxTokens,
-    temperature: moduleSpec.temperature,
-    maxIterations: moduleSpec.maxIterations,
-    stream: moduleSpec.stream,
-    tools: moduleRuntimeTools,
-    plugins: moduleSpec.plugins.slice(),
-    toolTimeoutMs: AGENT_TOOL_TIMEOUT_MS
-  };
+  // 显式拷贝 module spec 的全部字段（ArkTS 不允许对象 spread），只覆盖宿主必须接管的三个。
+  // 拷贝走 copyAgentRuntimeSpec（spec 字段的唯一拷贝点），不会各自漏字段。
+  let passthrough: AgentRuntimeSpec = copyAgentRuntimeSpec(moduleSpec);
+  passthrough.systemPrompt = buildAgentSystemPrompt(moduleDefinition.systemPrompt, bundle.memory, false);
+  passthrough.tools = moduleRuntimeTools;
+  passthrough.toolTimeoutMs = AGENT_TOOL_TIMEOUT_MS;
+  bundle.runtimeSpec = passthrough;
   return bundle;
 }
 

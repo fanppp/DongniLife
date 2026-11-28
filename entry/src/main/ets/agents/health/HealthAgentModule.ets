@@ -51,7 +51,9 @@ export class HealthAgentModule implements AgentModule {
       maxIterations: 10,
       stream: true,
       tools: [],
-      plugins: []
+      plugins: [],
+      // 热量估算没把握时用联网搜索查资料；只放开搜索类工具，其它 MCP 工具不进健康助手。
+      mcpTools: ['*search*', '*搜索*']
     };
   }
 

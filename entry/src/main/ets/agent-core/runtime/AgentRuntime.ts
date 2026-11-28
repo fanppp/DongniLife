@@ -9,6 +9,8 @@ import {
   AgentRunResult,
   AgentRuntimeDeps,
   AgentRuntimeSpec,
+  copyAgentRuntimeSpec,
+  RuntimeTool,
   RuntimeEvent,
   RuntimeMessage,
   withScopeTrace
@@ -17,6 +19,7 @@ import { RuntimeToolContext } from './AgentRuntimeTypes';
 import { stableTextHash } from '../observability/RunRecorder';
 import { AgentCheckpoint, DEFAULT_CHECKPOINT_TTL_MS } from '../orchestration/CheckpointStore';
 import { ManagedEventClock, ManagedEventGate, ManagedEventOperation } from './ManagedEventGate';
+import { mcpToolAllowed } from '../plugins/mcp/McpToolPolicy';
 
 class RuntimeGateOperation implements ManagedEventOperation {
   readonly operationId: string;
@@ -362,20 +365,17 @@ export class AgentRuntime {
   }
 
   private async prepareSpec(spec: AgentRuntimeSpec, scope: AgentScope): Promise<AgentRuntimeSpec> {
-    if (this.deps.mcpCatalog === undefined) {
+    // MCP 工具按 Agent 声明的模式过滤（默认拒绝）；未声明的 Agent 一个也拿不到，不再全局放大。
+    const mcpAllowed = spec.mcpTools !== undefined && spec.mcpTools.length > 0;
+    if (this.deps.mcpCatalog === undefined || !mcpAllowed) {
       return spec;
     }
-    let mcpTools = await this.deps.mcpCatalog.listTools(scope);
-    return {
-      systemPrompt: spec.systemPrompt,
-      model: spec.model,
-      maxTokens: spec.maxTokens,
-      temperature: spec.temperature,
-      maxIterations: spec.maxIterations,
-      stream: spec.stream,
-      tools: spec.tools.concat(mcpTools),
-      plugins: spec.plugins.slice()
-    };
+    const all = await this.deps.mcpCatalog.listTools(scope);
+    const mcpTools = all.filter((tool: RuntimeTool): boolean => mcpToolAllowed(tool.definition.name, spec.mcpTools));
+    // 以 copyAgentRuntimeSpec 为底再换 tools，保证 spec 其它字段（toolTimeoutMs/mcpTools…）一个不丢。
+    const merged: AgentRuntimeSpec = copyAgentRuntimeSpec(spec);
+    merged.tools = spec.tools.concat(mcpTools);
+    return merged;
   }
 
   private async disposeMcp(scope: AgentScope): Promise<void> {

@@ -11,6 +11,11 @@ const code = stripTypeScriptTypes(source, { mode: 'strip' });
 // harness 剥 import 后需显式注入；这里加载真代码而非 stub，stamp/latest 行为一并被验证。
 let actionCardSource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatActionCard.ets', import.meta.url), 'utf8');
 actionCardSource = actionCardSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+// 共享：MCP 工具访问策略（默认拒绝 + glob 匹配），真模块加载供策略测试与 Runtime 切片复用。
+let mcpPolicySource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/plugins/mcp/McpToolPolicy.ts', import.meta.url), 'utf8');
+const __mcpPolicy = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(mcpPolicySource, { mode: 'strip' })).toString('base64')}`);
+globalThis.__mcpPolicy = __mcpPolicy;
+
 const __actionCard = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n' + actionCardSource, { mode: 'strip' })).toString('base64')}`);
 const ACTION_CARD_PRELUDE = 'const CHAT_ACTION_CARD_PROTOCOL_PROMPT = globalThis.__actionCard.CHAT_ACTION_CARD_PROTOCOL_PROMPT, ' +
   'buildChatActionCardBlock = globalThis.__actionCard.buildChatActionCardBlock, ' +
@@ -10362,7 +10367,48 @@ const tests = [
     result = null;
     assert.throws(() => vm.recentComfortEvents(new Date()));
     assert.deepEqual(vm.recentSuggestionEvents(), []);
-  }]
+  }],
+  ['MCP-POLICY-01 mcp tools are denied by default and matched by glob', async () => {
+    const { mcpToolAllowed } = globalThis.__mcpPolicy;
+    assert.equal(mcpToolAllowed('web_search', undefined), false, 'undeclared agent gets nothing');
+    assert.equal(mcpToolAllowed('web_search', []), false, 'empty pattern list denies all');
+    assert.equal(mcpToolAllowed('web_search', ['*search*']), true);
+    assert.equal(mcpToolAllowed('tavily_search_food', ['*search*']), true);
+    assert.equal(mcpToolAllowed('SEARCH_x', ['*search*']), true, 'case-insensitive');
+    assert.equal(mcpToolAllowed('save_meal', ['*search*']), false, 'non-matching tool denied');
+    assert.equal(mcpToolAllowed('anything', ['*']), true, 'explicit wildcard allows all');
+    assert.equal(mcpToolAllowed('', ['*']), false, 'empty tool name denied');
+    assert.equal(mcpToolAllowed('a.c', ['a.c']), true, 'dot is literal');
+    assert.equal(mcpToolAllowed('abc', ['a.c']), false, 'dot does not act as regex any');
+    assert.equal(mcpToolAllowed('abc', ['a?c']), true); assert.equal(mcpToolAllowed('abc', ['a?']), false);
+    assert.equal(mcpToolAllowed('web_search', ['query_*', '*search']), true); assert.equal(mcpToolAllowed('other', ['query_*', '*search']), false);
+  }],
+  ['MCP-POLICY-02 prepareSpec filters mcp tools by declaration and keeps other spec fields', async () => {
+    const runtimeSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/AgentRuntime.ts', import.meta.url), 'utf8');
+    const start = runtimeSource.indexOf('  private async prepareSpec(');
+    const end = runtimeSource.indexOf('  private async disposeMcp(', start);
+    assert.ok(start >= 0 && end > start);
+    const typesSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/AgentRuntimeTypes.ts', import.meta.url), 'utf8');
+    const cs = typesSource.indexOf('export function copyAgentRuntimeSpec('), ce = typesSource.indexOf('export interface AgentRunRequest');
+    const copyFn = stripTypeScriptTypes(typesSource.slice(cs, ce).replace(/export /, '') + '\nexport { copyAgentRuntimeSpec };', { mode: 'strip' });
+    const { copyAgentRuntimeSpec } = await import(`data:text/javascript;base64,${Buffer.from(copyFn).toString('base64')}`);
+    const code = stripTypeScriptTypes(`const mcpToolAllowed = globalThis.__mcpPolicy.mcpToolAllowed; const copyAgentRuntimeSpec = globalThis.__copySpec;\n` +
+      `class T { constructor(deps) { this.deps = deps; } ${runtimeSource.slice(start, end)} }\nexport { T };`, { mode: 'strip' });
+    globalThis.__copySpec = copyAgentRuntimeSpec;
+    const { T } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+    const catalog = { listTools: async () => ['web_search', 'tavily_search', 'save_note', 'search_food'].map(n => ({ definition: { name: n } })) };
+    const base = { systemPrompt: 'p', model: 'm', maxTokens: 1, temperature: 0, maxIterations: 3, stream: true, tools: [{ definition: { name: 'save_meal' } }], plugins: [], toolTimeoutMs: 30000 };
+    const undeclared = await new T({ mcpCatalog: catalog }).prepareSpec(base, {});
+    assert.deepEqual(undeclared.tools.map(t => t.definition.name), ['save_meal'], 'undeclared agent: no mcp tools');
+    assert.equal(undeclared.toolTimeoutMs, 30000);
+    const declared = await new T({ mcpCatalog: catalog }).prepareSpec({ ...base, mcpTools: ['*search*'] }, {});
+    assert.deepEqual(declared.tools.map(t => t.definition.name), ['save_meal', 'web_search', 'tavily_search', 'search_food'], 'only matching mcp tools appended');
+    assert.equal(declared.toolTimeoutMs, 30000, 'other spec fields preserved');
+    assert.deepEqual(declared.mcpTools, ['*search*'], 'mcpTools preserved');
+    const noCatalog = await new T({}).prepareSpec({ ...base, mcpTools: ['*'] }, {});
+    assert.deepEqual(noCatalog.tools.map(t => t.definition.name), ['save_meal'], 'no catalog: unchanged');
+  }],
+
 ];
 
 let failures = 0;
@@ -10377,7 +10423,4 @@ for (const [name, run] of tests) {
 }
 console.log(`${tests.length - failures}/${tests.length} contract checks passed`);
 if (failures) process.exitCode = 1;
-
-
-
 

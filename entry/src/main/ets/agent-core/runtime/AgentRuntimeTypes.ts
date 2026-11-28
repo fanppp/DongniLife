@@ -29,6 +29,24 @@ export interface AgentRuntimeSpec {
   plugins: AgentPlugin[];
   /** 单次工具执行超时；省略或 ≤0 = 不超时（保持原行为）。超时按失败结果回灌模型，不终结整轮。 */
   toolTimeoutMs?: number;
+  /**
+   * 允许使用的 MCP 工具名 glob 模式（如 ['*search*']）。省略/空 = 不使用任何 MCP 工具（默认拒绝）。
+   * 由各 Agent 在自己的 spec 里声明，新增 Agent 想用 MCP 只加这一行，不改 Runtime。
+   */
+  mcpTools?: string[];
+}
+
+/**
+ * 完整拷贝一份 runtime spec（ArkTS 不允许对象 spread）。
+ * 这是 spec 字段的唯一拷贝点：给 AgentRuntimeSpec 加字段时在这里补一行即可，
+ * 所有需要重建 spec 的地方（adapter 装配 / prepareSpec）都复用它，不会各自漏字段。
+ */
+export function copyAgentRuntimeSpec(spec: AgentRuntimeSpec): AgentRuntimeSpec {
+  return {
+    systemPrompt: spec.systemPrompt, model: spec.model, maxTokens: spec.maxTokens, temperature: spec.temperature,
+    maxIterations: spec.maxIterations, stream: spec.stream, tools: spec.tools.slice(), plugins: spec.plugins.slice(),
+    toolTimeoutMs: spec.toolTimeoutMs, mcpTools: spec.mcpTools === undefined ? undefined : spec.mcpTools.slice()
+  };
 }
 
 export interface AgentRunRequest {
