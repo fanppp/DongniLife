@@ -28,9 +28,15 @@ export function mealSessionReceipt(store: AgentSessionStore): HealthMealReceiptP
 }
 interface HealthMealArguments { category?: string; eaten_at?: string; foods: MealFood[]; notes?: string; }
 interface HealthMealQueryArguments { date?: string; }
+/** 补全营养：按食物名匹配已有记录里的食物，只改四项营养，不动份量/餐别/时间/附件。 */
+interface MealNutritionUpdateFood { name: string; calories?: number; protein?: number; fat?: number; carbs?: number; }
+interface HealthMealNutritionUpdateArguments { record_id: string; foods: MealNutritionUpdateFood[]; }
+/** 查询返回里带上"哪些记录缺营养"，让模型知道该补哪条。 */
+interface MealNutritionGap { id: string; eatenAt: string; category: string; foods: string[]; }
 interface HealthMealResultProbe { cancelled?: boolean; }
 interface HealthMealToolResult { ok: boolean; cancelled?: boolean; message?: string; record?: MealRecord;
-  records?: MealRecord[]; recordCount?: number; summary?: MealDaySummary; advice?: string; }
+  records?: MealRecord[]; recordCount?: number; summary?: MealDaySummary; advice?: string;
+  updated?: number; unmatched?: string[]; gaps?: MealNutritionGap[]; }
 /**
  * 以 Runtime 事实账本判定"这餐真记下了没"：save_meal 真实返回 ok:true 且带 record.id。
  * 模型文本里的"已成功保存"不作数——今早的假保存就是模型没调工具却宣称成功。
@@ -87,6 +93,16 @@ function foodsMissingNutrition(foods: MealFood[]): string[] {
     if (lacks.length > 0) missing.push(food.name + '(' + lacks.join(',') + ')');
   }
   return missing;
+}
+
+function nutritionUpdateFoodProperties(): Record<string, HealthSchema> {
+  const p: Record<string, HealthSchema> = {};
+  p['name'] = { type: 'string', description: '记录里已有的食物名（原样）' };
+  p['calories'] = { type: 'number', description: '该份总热量kcal，必须给' };
+  p['protein'] = { type: 'number', description: '该份蛋白质g，必须给' };
+  p['fat'] = { type: 'number', description: '该份脂肪g，必须给' };
+  p['carbs'] = { type: 'number', description: '该份碳水g，必须给' };
+  return p;
 }
 
 export function createHealthMealTools(service: () => HealthMealToolPort, history?: HealthMealHistoryPort,
@@ -175,7 +191,7 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
   const queryProperties: Record<string, HealthSchema> = {};
   queryProperties['date'] = { type: 'string' };
   const query: ChatTool = {
-    name: 'query_meals', description: '查询用餐历史、指定日期的已知营养和热量统计、缺失值及一般饮食建议。date为本地YYYY-MM-DD，省略为今天。',
+    name: 'query_meals', description: '查询用餐历史、指定日期的已知营养和热量统计、缺失值（gaps 列出哪些记录的哪些食物缺营养）及一般饮食建议。date为本地YYYY-MM-DD，省略为今天。',
     parameters: { type: 'object', properties: queryProperties, additionalProperties: false } as HealthSchema,
     execute: async (text: string, _context: ChatToolExecutionContext): Promise<string> => {
       try {
@@ -184,7 +200,14 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || localMealDate(new Date(date + 'T00:00:00')) !== date) throw new Error('日期必须是有效的YYYY-MM-DD');
         const records = (await service().list()).filter((record: MealRecord): boolean => localMealDate(record.eatenAt) === date);
         const summary = summarizeMeals(records, date);
-        const result: HealthMealToolResult = { ok: true, summary, advice: mealAdvice(summary), recordCount: records.length, records: records.slice(0, 20) };
+        // gaps：哪条记录的哪些食物缺营养——用户要求"补全"时模型据此逐条调 update_meal_nutrition
+        const gaps: MealNutritionGap[] = [];
+        for (const r of records) {
+          const lacks = r.foods.filter((f: MealFood): boolean => f.calories === undefined || f.protein === undefined ||
+            f.fat === undefined || f.carbs === undefined).map((f: MealFood): string => f.name);
+          if (lacks.length > 0) gaps.push({ id: r.id, eatenAt: r.eatenAt, category: r.category, foods: lacks });
+        }
+        const result: HealthMealToolResult = { ok: true, summary, advice: mealAdvice(summary), recordCount: records.length, records: records.slice(0, 20), gaps };
         return JSON.stringify(result);
       } catch (error) {
         const failed: HealthMealToolResult = { ok: false, message: '查询未成功：' + (error as Error).message + '。请向用户澄清后重试。' };
@@ -192,5 +215,59 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
       }
     }
   };
-  return [save, query];
+  const updateProperties: Record<string, HealthSchema> = {};
+  updateProperties['record_id'] = { type: 'string', description: '要补全的用餐记录 id（query_meals 返回的 records[].id 或 gaps[].id）' };
+  updateProperties['foods'] = { type: 'array', description: '该记录里要补全营养的食物', items: {
+    type: 'object', properties: nutritionUpdateFoodProperties(), required: ['name'] } as HealthSchema };
+  const updateNutrition: ChatTool = {
+    name: 'update_meal_nutrition',
+    description: '为已有用餐记录补全营养数据（用户要求"补全/重新计算历史记录的营养"时用它，不是 save_meal）。' +
+      '按食物名匹配记录里的食物，只写入 calories/protein/fat/carbs 四项（都必须给，按份量合理估算标 estimate），' +
+      '不改份量、餐别、时间、附件。一次可补多条记录（逐条调用）。',
+    parameters: { type: 'object', properties: updateProperties, required: ['record_id', 'foods'], additionalProperties: false } as HealthSchema,
+    execute: async (text: string, context: ChatToolExecutionContext): Promise<string> => {
+      try {
+        const args = JSON.parse(text) as HealthMealNutritionUpdateArguments;
+        const records = await service().list();
+        const target = records.find((r: MealRecord): boolean => r.id === args.record_id);
+        if (target === undefined) {
+          const notFound: HealthMealToolResult = { ok: false, message: '未找到记录 ' + args.record_id + '，请先用 query_meals 查询确认 id。' };
+          return JSON.stringify(notFound);
+        }
+        // 按食物名匹配（trim 后精确匹配），没匹配到的名字如实返回，不静默吞
+        const unmatched: string[] = [];
+        const updatedFoods: MealFood[] = target.foods.map((food: MealFood): MealFood => {
+          const patch = args.foods.find((f: MealNutritionUpdateFood): boolean => f.name.trim() === food.name.trim());
+          if (patch === undefined) return food;
+          const next: MealFood = { name: food.name, portion: food.portion,
+            calories: positive(patch.calories) ?? food.calories, protein: positive(patch.protein) ?? food.protein,
+            fat: positive(patch.fat) ?? food.fat, carbs: positive(patch.carbs) ?? food.carbs,
+            nutritionSource: food.nutritionSource === 'user' ? 'user' : 'estimate' };
+          return next;
+        });
+        for (const f of args.foods) {
+          if (!target.foods.some((food: MealFood): boolean => food.name.trim() === f.name.trim())) unmatched.push(f.name);
+        }
+        const stillMissing = foodsMissingNutrition(updatedFoods);
+        if (stillMissing.length > 0) {
+          const need: HealthMealToolResult = { ok: false,
+            message: '以下食物补全后仍缺营养项：' + stillMissing.join('、') + '。四项（calories/protein/fat/carbs）都必须给，不要省略或写0。' };
+          return JSON.stringify(need);
+        }
+        const changed = updatedFoods.filter((food: MealFood, i: number): boolean =>
+          food.calories !== target.foods[i].calories || food.protein !== target.foods[i].protein ||
+          food.fat !== target.foods[i].fat || food.carbs !== target.foods[i].carbs).length;
+        const draft: MealDraft = { category: target.category, eatenAt: target.eatenAt, foods: updatedFoods,
+          attachments: target.attachments.slice(), source: target.source, sourceKey: target.sourceKey, notes: target.notes };
+        const record = await service().save(draft, [], [], target.id, context.cancellation);
+        const result: HealthMealToolResult = { ok: record !== null, updated: changed, unmatched,
+          message: record === null ? '更新被取消。' : '已补全 ' + changed.toString() + ' 样食物的营养' + (unmatched.length > 0 ? '；未匹配：' + unmatched.join('、') : '') + '。', record: record ?? undefined };
+        return JSON.stringify(result);
+      } catch (error) {
+        const failed: HealthMealToolResult = { ok: false, message: '补全未成功：' + (error as Error).message + '。可用 query_meals 重新确认记录 id 后重试。' };
+        return JSON.stringify(failed);
+      }
+    }
+  };
+  return [save, query, updateNutrition];
 }
