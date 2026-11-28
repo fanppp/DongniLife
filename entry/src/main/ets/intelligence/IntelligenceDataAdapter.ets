@@ -28,7 +28,7 @@ export class IntelligenceDataAdapter {
   }
   memoryTool(): ChatTool {
     const parameters = JSON.parse('{"type":"object","properties":{"domains":{"type":"array","items":{"type":"string"}},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}},"additionalProperties":false}') as Object;
-    return { name: 'query_personal_memory', description: '查询当前账号的个人长期记忆。返回事实内容、领域和证据来源；服务不可用时不能推断或编造记忆。',
+    return { name: 'query_personal_memory', description: '查询当前账号的个人长期记忆（用户明确提供或系统推断的资料、长期偏好、习惯）。返回事实内容、领域和证据来源；服务不可用时不能推断或编造记忆。注意：餐食记录、旅行行程等由专职子智能体管理的数据不在这里——查"吃了什么/餐食记录"请用 ask_sub_agent 转交健康助手，不要用本工具查不到就回答"没有记录"。',
       parameters,
       execute: async (args: string, execution: ChatToolExecutionContext): Promise<string> => {
         if (execution.cancellation !== undefined) execution.cancellation.throwIfCancelled();

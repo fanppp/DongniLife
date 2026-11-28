@@ -571,7 +571,13 @@ struct Index {
   }
   private onHealthMealsChanged(): void {
     this.recommendationActions.invalidate();
-    this.refreshMomentRecommendations();
+    // 顺序：先把营养总结算好落盘（事件驱动，只在这里调模型），再刷新推荐——推荐只读总结不调模型。
+    const refresh = async (): Promise<void> => {
+      try { await this.pageBundle.model.refreshNutritionSummary(this.filesDir); }
+      catch (error) { AppLogger.warnCause('Nutrition', 'refresh after meal log failed', error as Error); }
+      this.refreshMomentRecommendations();
+    };
+    refresh();
     this.creditMealLogFeedback();
   }
   /**
@@ -1068,18 +1074,21 @@ struct Index {
       refreshAgents: (): void => this.refreshAgentOverviews(),
       refreshRecommendations: (): void => { this.refreshMomentRecommendations(); },
       clearSettingsOrigin: (): void => this.clearSettingsOrigin(),
-      updateWindow: (): void => {
-        let backgroundColor = this.currentPageBackgroundColor();
-        let navigationBarColor = this.currentTab === MainTabIndex.Chat ? backgroundColor : '#FFFFFF';
-        this.pageWindow.update(backgroundColor, navigationBarColor);
-      }
+      updateWindow: (): void => this.updateCurrentWindow()
     });
   }
 
   private onChatAppearanceChanged(): void {
-    if (this.currentTab === MainTabIndex.Chat) {
-      this.onCurrentTabChanged();
-    }
+    // 外观变化（busy / 有无消息）只需刷新窗口背景色，不能借道 onCurrentTabChanged：
+    // 那会把整套 tab 切换副作用跑一遍，其中 tabChanged 的 cancelAgent 会在"当前不是 Agents tab"时
+    // 取消子智能体——而主聊天卡片直达子智能体时 setChatBusy(true) 正好触发这里，等于自己取消自己。
+    if (this.currentTab === MainTabIndex.Chat) this.updateCurrentWindow();
+  }
+
+  private updateCurrentWindow(): void {
+    let backgroundColor = this.currentPageBackgroundColor();
+    let navigationBarColor = this.currentTab === MainTabIndex.Chat ? backgroundColor : '#FFFFFF';
+    this.pageWindow.update(backgroundColor, navigationBarColor);
   }
 
   private currentPageBackgroundColor(): string {
@@ -1388,6 +1397,10 @@ struct Index {
         },
         onRecordMealPhoto: (source: string): Promise<void> => {
           return this.recordMealFromPhoto(source);
+        },
+        onRecordMealText: (): void => {
+          if (this.cloudThinking) { showToastSafely('助手正在处理上一条消息，稍后再记', 1800); return; }
+          this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Chat).tab;
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])

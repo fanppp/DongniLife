@@ -62,6 +62,10 @@ function parseCardBlock(raw: string): ChatActionCard | null {
     if (item.input === true && message.indexOf('{input}') >= 0) {
       action.input = true;
       action.placeholder = typeof item.placeholder === 'string' ? item.placeholder.trim() : '';
+    } else if (message.indexOf('{input}') >= 0) {
+      // 降级为普通按钮时，message 里的 {input} 是模板语法不是用户意图，必须剔除：
+      // 否则点按钮会把"食物：{input}"原样发给子智能体（真机账本实锤）。
+      action.message = message.split('{input}').join('').trim();
     }
     actions.push(action);
   }
