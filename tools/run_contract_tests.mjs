@@ -4741,18 +4741,19 @@ const tests = [
     assert.equal(messages[0].content, 'old');
     const completed = await new ChatImageContextUseCase({ async encodeUri(uri) { return 'data:' + uri; } })
       .prepare(messages, current, () => {});
-    // 云端每请求图片预算：只送最新 1 张（服务端 limit-mm-per-prompt），原图引用仍保留全部。
-    assert.deepEqual(completed.imageDataUrls, ['data:two']);
+    // 本层只编码+组装，不做预算：全部图片都带上，预算由 CloudModelClient 出口统一裁（见 IMG-BUDGET-01）。
+    // imageDataUrls 与 imagePaths 一一对应（转发给子 Agent 时 RuntimeAgentTarget 要求长度相等）。
+    assert.deepEqual(completed.imageDataUrls, ['data:one', 'data:two']);
     assert.deepEqual(completed.imagePaths, ['one', 'two']);
     assert.equal(completed.messages[0].content[0].text, 'question');
     assert.equal(messages[0].content, 'old');
     const normalized = await new ChatImageContextUseCase({ async encodeUri(uri) { return uri; } })
       .prepare(messages, { content: ' ', imagePaths: [' a ', 'a', '', ...Array.from({ length: 10 }, (_, i) => String(i))] }, () => {});
-    // 去重去空后 9 张原图引用全部保留；云端每请求只送最新 1 张。
-    assert.equal(normalized.imageDataUrls.length, 1);
+    // 去重去空后 9 张全部保留并一一对应；预算不在本层。
+    assert.equal(normalized.imageDataUrls.length, 9);
     assert.equal(normalized.imagePaths.length, 9);
     assert.equal(normalized.messages[0].content[0].text, '请分析这张图片。');
-    assert.equal(normalized.messages[0].content.length, 2);
+    assert.equal(normalized.messages[0].content.length, 1 + 9);
   }],
   ['CHAT-IMAGE-02 original paths stay paired with deduplicated payloads and legacy single images', async () => {
     const useCase = new ChatImageContextUseCase({ async encodeUri() { return 'data:image/jpeg;base64,same'; } });
@@ -10410,27 +10411,43 @@ const tests = [
   }],
 
 
-  ['IMG-BUDGET-01 toOptions counts budget by images actually sent, not distinct urls', async () => {
-    const src = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AgentRuntimeAdapters.ets', import.meta.url), 'utf8');
-    const start = src.indexOf('  private toOptions(');
-    let depth = 0, end = -1;
-    for (let k = src.indexOf('{', start); k < src.length; k++) { if (src[k] === '{') depth++; else if (src[k] === '}') { depth--; if (depth === 0) { end = k + 1; break; } } }
-    assert.ok(start >= 0 && end > start);
-    const code = stripTypeScriptTypes(`const CHAT_CLOUD_IMAGE_MAX_COUNT = 1; const CHAT_HISTORY_IMAGE_PLACEHOLDER = '[历史图片已省略]';
-class T { ${src.slice(start, end)} } export { T };`, { mode: 'strip' });
-    const { T } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
-    const t = new T(); t.configProvider = () => ({});
-    const mk = (c, urls) => ({ role: 'user', content: c, imageDataUrls: urls });
-    const sent = (msgs) => { const out = t.toOptions({ messages: msgs, tools: [], maxTokens: 1, temperature: 0 });
-      return out.messages.map(m => Array.isArray(m.content) ? m.content.filter(p => p.type === 'image_url').length : 0); };
-    const total = (per) => per.reduce((a, b) => a + b, 0);
-    assert.deepEqual(sent([mk('a', ['u1'])]), [1]);
-    assert.deepEqual(sent([mk('a', ['h1']), mk('b'), mk('c', ['u1'])]), [0, 0, 1], 'history image dropped');
-    assert.deepEqual(sent([mk('c', ['u1', 'u2'])]), [1], 'multi-image turn keeps newest');
-    // 回归：同一张图出现在多条消息里，按"不同 URL 数"计预算会只扣 1 次却送出 2 张 → 服务端 400
-    assert.equal(total(sent([mk('a', ['x']), mk('c', ['x'])])), 1, 'same image twice must still send exactly 1');
-    assert.equal(total(sent([mk('a', ['h1']), mk('c', ['u1', 'u2'])])), 1);
-    assert.equal(total(sent([mk('a', ['x']), mk('b'), mk('c', ['x']), mk('d', ['x'])])), 1, 'same image 3x still 1');
+  ['IMG-BUDGET-01 applyCloudImageBudget is the single image-budget implementation at the single cloud exit', async () => {
+    const root = new URL('../entry/src/main/ets/', import.meta.url);
+    // 1) 纯函数行为：按实际送出张数计预算
+    const policySrc = (await fs.readFile(new URL('domain/chat/ChatImagePolicy.ets', root), 'utf8')).replace(/^import .*$/mg, '');
+    const policy = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(policySrc, { mode: 'strip' })).toString('base64')}`);
+    const img = (u) => ({ type: 'image_url', image_url: { url: u } });
+    const txt = (t) => ({ type: 'text', text: t });
+    const u = (t, urls) => ({ role: 'user', content: [txt(t), ...urls.map(img)] });
+    const plain = (t) => ({ role: 'user', content: t });
+    const imgs = (m) => Array.isArray(m.content) ? m.content.filter(p => p.type === 'image_url').length : 0;
+    const total = (ms) => ms.reduce((s, m) => s + imgs(m), 0);
+    const sent = (ms) => { const o = policy.applyCloudImageBudget(ms); return [o.map(imgs), total(o)]; };
+    assert.deepEqual(sent([u('a', ['u1'])]), [[1], 1]);
+    assert.deepEqual(sent([u('a', ['h1']), plain('b'), u('c', ['u1'])]), [[0, 0, 1], 1], 'history image dropped');
+    assert.deepEqual(sent([u('c', ['u1', 'u2'])]), [[1], 1], 'multi-image turn keeps newest');
+    // 回归：同一张图出现在多条消息里，按"不同 URL 数"计预算会只扣 1 次却送出多张 → 服务端 400
+    assert.deepEqual(sent([u('a', ['x']), u('c', ['x'])]), [[0, 1], 1], 'same image twice must still send exactly 1');
+    assert.deepEqual(sent([u('a', ['x']), plain('b'), u('c', ['x']), u('d', ['x'])]), [[0, 0, 0, 1], 1], 'same image 3x still 1');
+    assert.deepEqual(sent([plain('a'), plain('b')]), [[0, 0], 0]);
+    const toolMsg = { role: 'user', content: [txt('q'), img('h1')], tool_call_id: 'call_1', name: 'save_meal', tool_calls: [{ id: 'c', type: 'function', function: { name: 'save_meal', arguments: '{}' } }] };
+    const dropped = policy.applyCloudImageBudget([toolMsg, u('c', ['u1'])])[0];
+    assert.equal(dropped.tool_call_id, 'call_1'); assert.equal(dropped.name, 'save_meal'); assert.equal(dropped.tool_calls.length, 1);
+    assert.ok(dropped.content[0].text.endsWith(policy.CHAT_HISTORY_IMAGE_PLACEHOLDER), 'placeholder appended');
+    const imageOnly = policy.applyCloudImageBudget([{ role: 'user', content: [img('h1')] }, u('c', ['u1'])])[0];
+    assert.deepEqual(imageOnly.content.map(p => p.type), ['text'], 'image-only message stays a valid text part');
+    const untouched = [u('a', ['u1'])]; assert.equal(policy.applyCloudImageBudget(untouched)[0], untouched[0], 'no-op keeps identity');
+    // 2) 单一底座：唯一调用点 = CloudModelClient.buildChatRequestBody；上层路径不得再各自裁剪
+    const client = await fs.readFile(new URL('utils/CloudModelClient.ets', root), 'utf8');
+    assert.ok(client.includes('import { applyCloudImageBudget }'), 'client imports the budget');
+    assert.ok(/messages:\s*applyCloudImageBudget\(/.test(client), 'buildChatRequestBody applies budget to requestBody.messages');
+    assert.equal((client.match(/applyCloudImageBudget\(/g) || []).length, 1, 'client calls budget exactly once');
+    const toOptions = await fs.readFile(new URL('adapters/agent/AgentRuntimeAdapters.ets', root), 'utf8');
+    assert.ok(!toOptions.includes('CHAT_CLOUD_IMAGE_MAX_COUNT') && !/applyCloudImageBudget\(/.test(toOptions), 'toOptions must not budget on its own');
+    const ctx = await fs.readFile(new URL('usecases/chat/ChatImageContextUseCase.ets', root), 'utf8');
+    assert.ok(!ctx.includes('CHAT_CLOUD_IMAGE_MAX_COUNT') && !/applyCloudImageBudget\(/.test(ctx), 'ChatImageContextUseCase must not budget on its own');
+    const react = await fs.readFile(new URL('utils/ChatReactAgent.ets', root), 'utf8');
+    assert.ok(!react.includes('CHAT_CLOUD_IMAGE_MAX_COUNT') && !/applyCloudImageBudget\(/.test(react), 'ChatReactAgent must not budget on its own');
   }],
 ];
 

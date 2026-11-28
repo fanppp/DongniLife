@@ -14,6 +14,7 @@ import { WorkflowJsonRepair } from './WorkflowJsonRepair';
 import { cloudApiProvider, normalizeCloudChatUrl } from './CloudApiCompatibility';
 import { GalleryModelJson } from './gallery/GalleryTypes';
 import { RequestGroupRegistry } from '../ports/model/RequestGroupRegistry';
+import { applyCloudImageBudget } from '../domain/chat/ChatImagePolicy';
 import { CloudModelConfig, cloudPlannerApiKey, cloudDeciderApiKey } from '../ports/model/CloudModelConfig';
 import { MainCloudGateway } from '../ports/model/MainCloudGateway';
 import { CloudImageUrl, CloudTextPart, CloudImagePart, CloudContentPart, CloudToolCallFunction, CloudToolCall,
@@ -304,11 +305,11 @@ export class CloudModelClient implements MainCloudGateway {
     let nativeParameters = provider === 'compatible';
     let standardSampling = provider !== 'openai';
     let requestBody: CloudChatRequest = {
-      messages: provider === 'deepseek' ? options.messages : options.messages.map((message: CloudChatMessage): CloudChatMessage => {
+      messages: applyCloudImageBudget(provider === 'deepseek' ? options.messages : options.messages.map((message: CloudChatMessage): CloudChatMessage => {
         if (message.reasoning_content === undefined) { return message; }
         return { role: message.role, content: message.content, name: message.name,
           tool_calls: message.tool_calls, tool_call_id: message.tool_call_id };
-      }),
+      })),
       stream: stream
     };
     // OpenAI reasoning models vary in sampling support; leave optional sampling settings to that service.

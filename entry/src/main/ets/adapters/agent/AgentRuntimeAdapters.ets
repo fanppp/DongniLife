@@ -16,7 +16,6 @@ import { ChatMessage, CHAT_MESSAGE_KIND_CHAT, createChatMessage } from '../../do
 import { ModelPort, ModelRequest, ModelResponse, ModelStreamListener, ModelToolDefinition, ModelToolCall } from '../../agent-core/ports/AgentPorts';
 import { RuntimeMessage, RuntimeSessionPort, RuntimeTool, RuntimeToolContext, RuntimeToolResult } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { CancellationToken } from '../../agent-core/runtime/CancellationToken';
-import { CHAT_CLOUD_IMAGE_MAX_COUNT, CHAT_HISTORY_IMAGE_PLACEHOLDER } from '../../domain/chat/ChatImagePolicy';
 
 export class CloudModelPortAdapter implements ModelPort {
   private port: CloudModelPort;
@@ -77,35 +76,13 @@ export class CloudModelPortAdapter implements ModelPort {
 
   private toOptions(request: ModelRequest): CloudChatCompletionOptions {
     let config = this.configProvider();
-    // 云端每请求图片预算：从最新消息往前，实际放行 N 张 image_url 就停；更早的图片降级为文字占位，
-    // 避免"发过一次图后再发图"撞服务端 limit-mm-per-prompt 400。主/子 Agent 共用此边界。
-    // 注意按"实际送出张数"计预算，而不是按"不同 URL 的个数"——同一张图在多条消息里重复出现时，
-    // 按不同 URL 计数会只扣一次预算却送出多张，服务端仍按张数算，照样 400。
-    let budget = CHAT_CLOUD_IMAGE_MAX_COUNT;
-    // 占预算：消息从后往前，消息内也从后往前，实际放行 N 张就停
-    let allowance: boolean[][] = request.messages.map((): boolean[] => []);
-    for (let i = request.messages.length - 1; i >= 0 && budget > 0; i--) {
-      let urls = request.messages[i].imageDataUrls;
-      if (urls === undefined) continue;
-      let flags = new Array<boolean>(urls.length).fill(false);
-      for (let j = urls.length - 1; j >= 0 && budget > 0; j--) {
-        flags[j] = true;
-        budget -= 1;
-      }
-      allowance[i] = flags;
-    }
-    let messages: CloudChatMessage[] = request.messages.map((message: RuntimeMessage, index: number): CloudChatMessage => {
+    // 纯转换：Runtime 消息 → 云端多模态消息，每条消息的全部图片都转成 image_url part。
+    // 图片预算不在这里做——由 CloudModelClient.buildChatRequestBody（所有云端请求的唯一出口）统一裁，
+    // 主聊天 / 子 Agent / 其它云端路径天然共用同一套，这里不再各裁一遍。
+    let messages: CloudChatMessage[] = request.messages.map((message: RuntimeMessage): CloudChatMessage => {
       let allUrls = message.imageDataUrls === undefined ? [] : message.imageDataUrls;
-      let imageUrls: string[] = [];
-      let droppedCount = 0;
-      for (let i = 0; i < allUrls.length; i++) {
-        if (allowance[index].length > 0 && allowance[index][i]) imageUrls.push(allUrls[i]);
-        else droppedCount += 1;
-      }
-      let contentText = droppedCount > 0 ?
-        (message.content.length > 0 ? message.content + '\n' : '') + CHAT_HISTORY_IMAGE_PLACEHOLDER : message.content;
-      if (imageUrls.length === 0) {
-        let plainMessage: CloudChatMessage = { role: message.role, content: contentText };
+      if (allUrls.length === 0) {
+        let plainMessage: CloudChatMessage = { role: message.role, content: message.content };
         if (message.toolCallId !== undefined) {
           plainMessage.tool_call_id = message.toolCallId;
         }
@@ -119,10 +96,10 @@ export class CloudModelPortAdapter implements ModelPort {
         return plainMessage;
       }
       let parts: CloudContentPart[] = [];
-      let textPart: CloudTextPart = { type: 'text', text: contentText };
+      let textPart: CloudTextPart = { type: 'text', text: message.content };
       parts.push(textPart);
-      for (let i = 0; i < imageUrls.length; i++) {
-        let imageUrl: CloudImageUrl = { url: imageUrls[i] };
+      for (let i = 0; i < allUrls.length; i++) {
+        let imageUrl: CloudImageUrl = { url: allUrls[i] };
         let imagePart: CloudImagePart = { type: 'image_url', image_url: imageUrl };
         parts.push(imagePart);
       }

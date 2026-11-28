@@ -1,7 +1,7 @@
 import { ChatMessage, chatMessageImagePaths } from '../../domain/chat/ChatSessionTypes';
 import { CloudChatMessage } from '../../ports/model/CloudModelPort';
 import { ImageEncodingPort } from '../../ports/platform/ImageEncodingPort';
-import { normalizeChatImageAttachments, chatCloudUserContentWithImages, CHAT_CLOUD_IMAGE_MAX_COUNT } from '../../domain/chat/ChatImagePolicy';
+import { normalizeChatImageAttachments, chatCloudUserContentWithImages } from '../../domain/chat/ChatImagePolicy';
 import { ChatImageContextResult, ChatImagePreparationPort } from '../../ports/chat/ChatTurnPort';
 
 export class ChatImageContextUseCase implements ChatImagePreparationPort {
@@ -19,15 +19,14 @@ export class ChatImageContextUseCase implements ChatImagePreparationPort {
     }
     const encodedUrls = urls.slice();
     urls = normalizeChatImageAttachments(urls);
-    // 云端每请求只携带最新的 CHAT_CLOUD_IMAGE_MAX_COUNT 张；其余附件仍归档在会话里，
-    // 只是不进本轮模型请求（工具上下文与归档用全量 originalPaths）。
+    // 这里只负责编码 + 组装多模态 parts，不做图片预算裁剪——
+    // 预算由 applyCloudImageBudget（唯一实现）在云端 messages 出口统一执行，主/子 Agent 共用。
     const originalPaths = urls.map((url: string): string => {
       const index = encodedUrls.findIndex((encoded: string): boolean => encoded.trim() === url);
       if (index < 0) throw new Error('图片与原图引用不匹配');
       return paths[index];
     });
-    const sentUrls = urls.length > CHAT_CLOUD_IMAGE_MAX_COUNT ?
-      urls.slice(urls.length - CHAT_CLOUD_IMAGE_MAX_COUNT) : urls.slice();
+    const sentUrls = urls.slice();
     if (sentUrls.length === 0) return { messages: messages, imageDataUrls: sentUrls, imagePaths: originalPaths };
     let target = -1;
     for (let i = messages.length - 1; i >= 0; i--) {
