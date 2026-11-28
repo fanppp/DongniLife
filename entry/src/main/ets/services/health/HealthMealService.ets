@@ -92,26 +92,29 @@ export class HealthMealService {
     if (!service.migrateLegacy) { service.migrateLegacy = true; service.migration = undefined; }
   }
   /**
-   * 身份漂移修复：把本机其它身份分区的餐食记录并进当前分区。
-   * 只合并文件层记录（不动 RDB 记忆库）；按 id/sourceKey/内容去重，
-   * 删除标记跨分区生效，图片随迁。调用方须先通过本机数据归属守卫。
+   * 身份漂移修复：把本机其它身份分区的餐食记录并进当前分区，然后删除旧分区。
+   * 只认华为账号后，任何非当前分区都是历史孤儿（免登录设备身份留下的），合并后即清理，
+   * 否则目录会一直"多份"。按 id/sourceKey/内容去重，删除标记跨分区生效，图片随迁。
    */
   async mergeOtherPartitions(): Promise<number> {
     this.check();
     const parent = this.storage.dirname(this.root);
     const currentName = this.storage.basename(this.root);
+    const stale: string[] = [];
     const others: MealRecordDocument[] = [];
     for (const name of this.storage.listDir(parent)) {
       if (name === currentName || !/^[a-f0-9]{64}$/.test(name)) continue;
       const path = this.storage.join(parent, name, 'meals.json');
       const raw = this.storage.readTextForUpdate(path);
       if (raw === null || raw.length === 0) continue;
-      try { others.push(parseJsonCompat<MealRecordDocument>(raw)); }
+      try { others.push(parseJsonCompat<MealRecordDocument>(raw)); stale.push(this.storage.join(parent, name)); }
       catch (_) { /* 损坏的旧分区跳过，不影响当前分区 */ }
     }
     if (others.length === 0) return 0;
     const result = await this.store.mergePartitions(others);
     if (result.imported > 0) this.changed();
+    // 合并成功落盘后才删旧目录；删除失败不影响已合并的数据。
+    for (const dir of stale) this.storage.removeTree(dir);
     return result.imported;
   }
   private relocateMergedAttachment(item: MealAttachment): MealAttachment {

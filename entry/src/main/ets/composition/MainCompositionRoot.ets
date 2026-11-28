@@ -21,7 +21,7 @@ import { HarmonySpeechRecognizerAsrProvider } from '../utils/voice/HarmonySpeech
 import { HarmonyAudioPlayback } from '../utils/voice/HarmonyAudioPlayback';
 import { HarmonyPcmStreamPlayback } from '../utils/voice/HarmonyPcmStreamPlayback';
 import { MimoVoiceClient } from '../utils/voice/MimoVoiceClient';
-import { AiAccessPort } from '../ports/platform/AiAccessPort';
+import { AiAccessPort, AI_LOGIN_REQUIRED_MESSAGE } from '../ports/platform/AiAccessPort';
 import { MainDataManagerService } from '../services/data/MainDataManagerService';
 import { MainDataLifecyclePort } from '../ports/data/MainDataLifecyclePort';
 import { HomeComfortCachePort, MainHomeViewModel } from '../services/home/MainHomeViewModel';
@@ -439,6 +439,8 @@ export interface MainPageVoiceBindings {
 export class MainPageBundle {
   async prepareHealthRecords(filesDir: string): Promise<void> {
     const context = this.recommendationContext();
+    // 只认华为账号：未登录直接报错（与主聊天同一套门禁，会核验账号态），不进入身份初始化。
+    if (!this.aiAccess.ensure(true)) throw new Error(AI_LOGIN_REQUIRED_MESSAGE);
     await HarmonyIntelligenceRuntime.open(context);
     if (HarmonyIntelligenceRuntime.mayImportLocalData(context)) {
       HealthMealService.authorizeLegacyMigration(filesDir);
