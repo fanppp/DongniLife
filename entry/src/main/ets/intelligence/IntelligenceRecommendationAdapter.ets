@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { RecommendationPort } from '../ports/recommend/RecommendationPort';
-import { RecPoolItem, RecTrigger, RecScenario, RecScenarioDeps, RecContext, RecCandidate, RecEvidence, RecMealEntry, RecSignal } from '../recommend/RecTypes';
+import { RecPoolItem, RecTrigger, RecScenario, RecScenarioDeps, RecContext, RecCandidate, RecEvidence, RecMealEntry, RecSignal, copyRecCandidate } from '../recommend/RecTypes';
 import { IntelligenceObservation } from './IntelligenceMemory';
 import { IntelligenceProposal, IntelligenceCard } from './IntelligenceRecommendations';
 import { HarmonyIntelligenceRuntime } from './HarmonyIntelligenceRuntime';
@@ -94,11 +94,12 @@ export class IntelligenceRecommendationAdapter implements RecommendationPort {
     return this.runtime.recommendations.historyItems().map((card: IntelligenceCard): RecPoolItem => this.toPoolItem(card));
   }
   private toPoolItem(card: IntelligenceCard): RecPoolItem {
+    let candidate: RecCandidate = copyRecCandidate({ id: card.id, scenarioId: card.proposal.scenarioId, title: card.proposal.title, desc: card.proposal.desc,
+      reason: card.proposal.reason, topic: card.proposal.key, category: card.proposal.domain, generatedBy: 'personal-intelligence',
+      evidence: card.proposal.evidenceIds.map((id: string): RecEvidence => ({ ref: id, label: '相关个人记忆' })),
+      actions: card.proposal.actions });
     return {
-      candidate: { id: card.id, scenarioId: card.proposal.scenarioId, title: card.proposal.title, desc: card.proposal.desc,
-        reason: card.proposal.reason, topic: card.proposal.key, category: card.proposal.domain, generatedBy: 'personal-intelligence',
-        evidence: card.proposal.evidenceIds.map((id: string): RecEvidence => ({ ref: id, label: '相关个人记忆' })),
-        actions: card.proposal.actions },
+      candidate: candidate,
       score: 1, createdAt: card.feedbackAt ?? card.createdAt, expiresAt: card.proposal.expiresAt, state: card.state };
   }
   recordFeedback(poolItemId: string, kind: string): Promise<void> {

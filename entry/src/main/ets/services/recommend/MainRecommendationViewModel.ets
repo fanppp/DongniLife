@@ -1,14 +1,10 @@
 import { RecommendationCoordinatorPort } from '../../ports/recommend/RecommendationCoordinatorPort';
-import { RecEvidence, RecPoolItem, RecTrigger, REC_TRIGGER_EXPRESS_DETECTED } from '../../recommend/RecTypes';
+import { RecEvidence, RecPoolItem, RecTrigger, REC_TRIGGER_EXPRESS_DETECTED, copyRecCandidate } from '../../recommend/RecTypes';
 import { EXPRESS_SCENARIO_ID } from '../../recommend/express/ExpressScenario';
 import { WallClockPort } from '../../ports/platform/WallClockPort';
 
 function copyItem(item: RecPoolItem): RecPoolItem {
-  let candidate = item.candidate;
-  return { candidate: { id: candidate.id, scenarioId: candidate.scenarioId, title: candidate.title,
-    desc: candidate.desc, reason: candidate.reason, topic: candidate.topic,
-    evidence: candidate.evidence.map((value: RecEvidence): RecEvidence => ({ ref: value.ref, label: value.label })),
-    category: candidate.category, generatedBy: candidate.generatedBy }, score: item.score,
+  return { candidate: copyRecCandidate(item.candidate), score: item.score,
     createdAt: item.createdAt, expiresAt: item.expiresAt, state: item.state };
 }
 

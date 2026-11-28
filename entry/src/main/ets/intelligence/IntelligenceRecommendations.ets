@@ -104,8 +104,47 @@ export class IntelligenceRecommendations {
   }
   async coreService(): Promise<RecommendationService> { this.session.assert(this.generation); return (await this.runtime(this.db)).recommendations; }
   private proposalKey(proposal: IntelligenceProposal): string {
+    // 身份只取"这张卡是关于什么的"：场景 + topic + 证据。desc/reason 是每次生成的文案
+    // （营养总结的建议句每次措辞都不同），参与 hash 会让同一张卡每次记录后都变成"新推荐"重复投递
+    // （真机实锤：3 张"记一餐"卡、4 张"加点蛋白质"卡都是这么来的）。文案更新走快照刷新。
     return JSON.stringify([proposal.scenarioId, proposal.key, this.crypto.hash(JSON.stringify([
-      proposal.domain, proposal.title, proposal.desc, proposal.reason, proposal.evidenceIds.slice().sort()]))]);
+      proposal.domain, proposal.title, proposal.evidenceIds.slice().sort()]))]);
+  }
+  /** 把 state 为空（已投递未反馈）的卡的 proposal 换成 proposals 表里同 item_key 的最新版本；
+   *  同一 topic 的多张未反馈卡只保留最新一张（历史 bug 产物：desc 参与 key 导致每次记录都重复投递）。 */
+  private async refreshDeliveredCardSnapshots(tx: SqlSession, now: string): Promise<void> {
+    const rows = await tx.query<IntelligenceJsonRow>('SELECT id, document FROM dongni_pi_cards WHERE user_id = ?', [this.userId]);
+    // 先按 (scenarioId, key) 分组，组内只留 createdAt 最新且未反馈的那张，其余未反馈的删掉
+    const latestByTopic = new Map<string, string>();
+    const parsed: IntelligenceCard[] = [];
+    for (const row of rows) {
+      const card = JSON.parse(row.document) as IntelligenceCard;
+      parsed.push(card);
+      if (card.state !== '') continue;
+      const topic = JSON.stringify([card.proposal.scenarioId, card.proposal.key]);
+      const current = latestByTopic.get(topic);
+      if (current === undefined || card.createdAt > current) latestByTopic.set(topic, card.createdAt);
+    }
+    const removed = new Set<string>();
+    for (const card of parsed) {
+      if (card.state !== '') continue;
+      const topic = JSON.stringify([card.proposal.scenarioId, card.proposal.key]);
+      if (latestByTopic.get(topic) !== card.createdAt) removed.add(card.id);
+      // 过期的未反馈卡直接清掉，不在表里堆积
+      if (!(Date.parse(card.proposal.expiresAt) > Date.parse(now))) removed.add(card.id);
+    }
+    for (const id of removed) await tx.execute('DELETE FROM dongni_pi_cards WHERE user_id = ? AND id = ?', [this.userId, id]);
+    for (const card of parsed) {
+      if (card.state !== '' || removed.has(card.id)) continue; // 已反馈的卡保留当时快照，不再改写
+      const latest = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_proposals WHERE user_id = ? AND item_key = ?',
+        [this.userId, this.proposalKey(card.proposal)]);
+      if (latest.length !== 1) continue;
+      const proposal = JSON.parse(latest[0].document) as IntelligenceProposal;
+      if (JSON.stringify(proposal) === JSON.stringify(card.proposal)) continue;
+      const next: IntelligenceCard = { id: card.id, proposal, createdAt: card.createdAt, state: card.state,
+        feedbackEpoch: card.feedbackEpoch, feedbackAt: card.feedbackAt };
+      await tx.execute('INSERT OR REPLACE INTO dongni_pi_cards VALUES (?, ?, ?)', [this.userId, card.id, JSON.stringify(next)]);
+    }
   }
   private async currentProposal(tx: SqlSession, card: IntelligenceCard): Promise<IntelligenceProposal | undefined> {
     const rows = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_proposals WHERE user_id = ? AND item_key = ?',
@@ -130,6 +169,9 @@ export class IntelligenceRecommendations {
         [this.userId, scenarioId, this.proposalKey(proposal), JSON.stringify(proposal)]);
       const runtime = await this.runtime(new IntelligenceScopedDatabase(tx));
       await runtime.recommendations.evaluate({ schemaVersion: CORE_SCHEMA_VERSION, userId: this.userId, now });
+      // 已投递且未反馈的卡：proposal 快照同步为本次最新（身份 id/key/state 不变，只更新内容）。
+      // 否则卡是投递那一刻的冻结副本——文案/按钮永远不更新（真机实锤：actions 修了但旧卡没按钮）。
+      await this.refreshDeliveredCardSnapshots(tx, now);
       let cursor: string | undefined;
       do {
         const pending: PendingRecommendationPageDto = await runtime.recommendations.getPending({ schemaVersion: CORE_SCHEMA_VERSION, userId: this.userId, now, limit: 100, cursor });

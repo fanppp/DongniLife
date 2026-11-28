@@ -569,7 +569,15 @@ const agentCancelledSource = await fs.readFile(new URL('../entry/src/main/ets/do
 const { MainAgentViewModel: TestMainAgentViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentCancelledSource + '\n' + agentVmSource, { mode: 'strip' })).toString('base64')}`);
 let recommendationVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/recommend/MainRecommendationViewModel.ets', import.meta.url), 'utf8');
 recommendationVmSource = recommendationVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-const { MainRecommendationViewModel: TestMainRecommendationViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes("const REC_TRIGGER_EXPRESS_DETECTED = 'express_detected', EXPRESS_SCENARIO_ID = 'express';\n" + recommendationVmSource, { mode: 'strip' })).toString('base64')}`);
+// 共享：copyRecCandidate 真实现（RecCandidate 唯一拷贝点；VM 的 copyItem 依赖它）
+if (!globalThis.__copyRecCandidate) {
+  const recTypesSrc = (await fs.readFile(new URL('../entry/src/main/ets/recommend/RecTypes.ets', import.meta.url), 'utf8')).replace(/^import .*$/mg, '');
+  const ca = recTypesSrc.indexOf('export function copyRecCandidate(');
+  let cd = 0, cs = recTypesSrc.indexOf('{', ca), ce = -1;
+  for (let k = cs; k < recTypesSrc.length; k++) { if (recTypesSrc[k] === '{') cd++; else if (recTypesSrc[k] === '}') { cd--; if (cd === 0) { ce = k + 1; break; } } }
+  globalThis.__copyRecCandidate = (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(recTypesSrc.slice(ca, ce), { mode: 'strip' })).toString('base64')}`)).copyRecCandidate;
+}
+const { MainRecommendationViewModel: TestMainRecommendationViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes("const REC_TRIGGER_EXPRESS_DETECTED = 'express_detected', EXPRESS_SCENARIO_ID = 'express';\nconst copyRecCandidate = globalThis.__copyRecCandidate;\n" + recommendationVmSource, { mode: 'strip' })).toString('base64')}`);
 let attachmentVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatAttachmentViewModel.ets', import.meta.url), 'utf8');
 let attachmentPolicySource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatImagePolicy.ets', import.meta.url), 'utf8');
 attachmentVmSource = attachmentVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
@@ -10600,6 +10608,16 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     assert.ok(/JSON\.stringify\(proposal\)/.test(recs), 'proposal persisted whole (actions round-trips through RDB)');
     const types = await fs.readFile(new URL('recommend/RecTypes.ets', root), 'utf8');
     assert.ok(/interface RecCandidate[\s\S]{0,400}actions\?: RecCardAction\[\]/.test(types), 'RecCandidate declares actions');
+    // actions 连丢三次后收敛：copyRecCandidate 是 RecCandidate 的唯一拷贝点，所有复制点必须用它
+    assert.ok(/export function copyRecCandidate\(/.test(types) && /copy\.actions = c\.actions\.map\(/.test(types), 'copyRecCandidate copies actions');
+    const vm = await fs.readFile(new URL('services/recommend/MainRecommendationViewModel.ets', root), 'utf8');
+    assert.ok(/copyRecCandidate\(item\.candidate\)/.test(vm), 'copyItem uses the single copier (this is where actions died the 3rd time)');
+    assert.ok(/= copyRecCandidate\(\{/.test(adapter), 'toPoolItem uses the single copier');
+    // 身份不含文案：desc 参与 key 会让同一张卡每次记录都重复投递
+    const keyFn = recs.slice(recs.indexOf('private proposalKey('), recs.indexOf('private async refreshDeliveredCardSnapshots'));
+    assert.ok(!/proposal\.desc/.test(keyFn) && !/proposal\.reason/.test(keyFn), 'proposalKey excludes desc/reason');
+    assert.ok(/refreshDeliveredCardSnapshots\(tx, now\)/.test(recs), 'delivered card snapshots are refreshed on evaluate');
+    assert.ok(/DELETE FROM dongni_pi_cards/.test(recs), 'duplicate/expired un-fed-back cards are pruned');
   }],
 ];
 

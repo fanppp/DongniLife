@@ -102,6 +102,24 @@ export interface RecCandidate {
   actions?: RecCardAction[];
 }
 
+/**
+ * RecCandidate 的唯一拷贝点（ArkTS 不允许对象 spread）。
+ * 候选从场景到 UI 要穿过 proposal → RDB → pool item → view model 多层，每层都要复制候选；
+ * 以前各处逐字段手抄，actions 就是这样连丢三次（proposal 组装 / toPoolItem / copyItem）。
+ * 给 RecCandidate 加字段时只在这里补一行，所有复制点自动跟上。
+ */
+export function copyRecCandidate(c: RecCandidate): RecCandidate {
+  let copy: RecCandidate = { id: c.id, scenarioId: c.scenarioId, title: c.title, desc: c.desc, reason: c.reason,
+    topic: c.topic, evidence: c.evidence.map((value: RecEvidence): RecEvidence => ({ ref: value.ref, label: value.label })),
+    category: c.category, generatedBy: c.generatedBy };
+  if (c.actions !== undefined) copy.actions = c.actions.map((a: RecCardAction): RecCardAction => {
+    let action: RecCardAction = { kind: a.kind, label: a.label };
+    if (a.message !== undefined) action.message = a.message;
+    return action;
+  });
+  return copy;
+}
+
 /** 推荐卡片按钮。kind 白名单由 UI 层解释（见 HomePage 的 REC_CARD_ACTION-kind 映射）。 */
 export interface RecCardAction {
   kind: string;        // 'record_meal_photo' 拍照/相册记一餐 | 'record_meal_text' 打字记一餐 | 'open_chat' 发消息
