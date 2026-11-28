@@ -22,6 +22,8 @@ export interface MainPageTabActions {
 export interface MainPageForegroundActions {
   visible: () => void;
   share: () => void;
+  /** 桌面卡冷启动意图（挂载前写入 AppStorage 的，@Watch 不会触发，这里主动消费）。 */
+  desktopCard: () => void;
   refreshData: () => void;
   refreshActivities: () => void;
   resumeProgress: () => void;
@@ -110,7 +112,7 @@ export class MainPageViewModel extends MainPageLifecycleViewModel {
   foreground(actions: MainPageForegroundActions): boolean {
     if (!this.show()) return false;
     let token = this.currentRunToken();
-    let steps: Array<() => void> = [actions.visible, actions.share, actions.refreshData, actions.refreshActivities,
+    let steps: Array<() => void> = [actions.visible, actions.share, actions.desktopCard, actions.refreshData, actions.refreshActivities,
       actions.resumeProgress, actions.openReminder, actions.updateTab, actions.refreshRecommendations,
       actions.startServices, actions.refreshDate, actions.startDateTimer, actions.offerConsent];
     return this.visible && this.dispatch(steps, token);

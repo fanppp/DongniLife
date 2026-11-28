@@ -935,6 +935,8 @@ struct Index {
     this.pageLifecycle.foreground({
       visible: (): void => { this.pageLifecycleState = this.pageLifecycle.viewSnapshot(); },
       share: (): void => this.shareImageNavigation.show(),
+      // 冷启动：onCreate 写进 AppStorage 的意图早于 Index 挂载，@Watch 不会为初始值触发，这里主动消费一次
+      desktopCard: (): void => this.onDesktopCardIntentChanged(),
       refreshData: (): void => { if (this.dataManagerActions.isReady()) this.reloadDataManagerViewModels(); },
       refreshActivities: (): void => this.refreshModelActivities(),
       resumeProgress: (): void => {

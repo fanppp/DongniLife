@@ -2171,7 +2171,7 @@ const tests = [
   ['MAIN-PAGE-VM-04 foreground stops dispatching after a reentrant hide', () => {
     const vm = new TestMainPageViewModel(() => ({})), calls = [];
     vm.appear();
-    const actions = { visible: () => calls.push('visible'), share: () => { calls.push('share'); vm.hide(); },
+    const actions = { visible: () => calls.push('visible'), share: () => { calls.push('share'); vm.hide(); }, desktopCard: () => calls.push('desktopCard'),
       refreshData: () => calls.push('data'), refreshActivities: () => calls.push('activities'),
       resumeProgress: () => calls.push('progress'), openReminder: () => calls.push('reminder'),
       updateTab: () => calls.push('tab'), refreshRecommendations: () => calls.push('recommendations'),
@@ -2182,7 +2182,7 @@ const tests = [
   }],
   ['MAIN-PAGE-VM-05 foreground dispatches each action in order', () => {
     const vm = new TestMainPageViewModel(() => ({})), calls = [];
-    const names = ['visible', 'share', 'refreshData', 'refreshActivities', 'resumeProgress', 'openReminder',
+    const names = ['visible', 'share', 'desktopCard', 'refreshData', 'refreshActivities', 'resumeProgress', 'openReminder',
       'updateTab', 'refreshRecommendations', 'startServices', 'refreshDate', 'startDateTimer', 'offerConsent'];
     const actions = Object.fromEntries(names.map(name => [name, () => calls.push(name)]));
     vm.appear();
@@ -10659,6 +10659,15 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     assert.ok((index.match(/this\.publishDesktopCard\(\)/g) || []).length >= 2, 'published on both recommendation and guess updates');
     const chat = await read('ets/pages/chat/ChatPage.ets');
     assert.ok(/\.key\('chatComposer'\)/.test(chat) && /requestFocus\('chatComposer'\)/.test(chat), 'input bar focuses the chat composer');
+    // 冷启动：onCreate 写的意图早于 Index/ChatPage 挂载，@Watch 不为初始值触发 → 两侧都要主动消费
+    assert.ok(/desktopCard: \(\): void => this\.onDesktopCardIntentChanged\(\)/.test(index), 'Index consumes pending card intent on page show (cold start)');
+    const vmSrc = await read('ets/services/home/MainPageViewModel.ets');
+    assert.ok(/actions\.visible, actions\.share, actions\.desktopCard,/.test(vmSrc), 'desktopCard step runs right after visible/share in foreground');
+    assert.ok(/onAppear\(\(\): void => \{ this\.focusComposerIfRequested\(\); \}\)/.test(chat), 'composer also focuses on appear (cold start: signal predates mount)');
+    // 不阉割：快照带全部条目，卡面轮播 + desc 3 行
+    assert.ok(!/fromPool\(moment, \d\)|fromSuggestions\(guess, \d\)/.test(publisher), 'snapshot carries all items (no count cap)');
+    assert.ok(/momentIndex/.test(page) && /点击切换/.test(page), 'moment recommendations rotate on tap');
+    assert.ok(/maxLines\(3\)/.test(page), 'desc is not truncated to 2 lines');
   }],
 ];
 

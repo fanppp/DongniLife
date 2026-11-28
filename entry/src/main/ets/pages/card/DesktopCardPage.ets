@@ -24,6 +24,8 @@ struct DesktopCardPage {
   @State moment: DesktopCardItem[] = [];
   @State guess: DesktopCardItem[] = [];
   @State stamp: string = '';
+  /** 此刻推荐轮播下标（卡片进程无手势，点击切换）。 */
+  @State momentIndex: number = 0;
 
   aboutToAppear(): void {
     this.parseAll();
@@ -35,7 +37,8 @@ struct DesktopCardPage {
 
   private parseAll(): void {
     this.moment = DesktopCardPage.parseItems(this.momentJson);
-    this.guess = DesktopCardPage.parseItems(this.guessJson).slice(0, 2);
+    if (this.momentIndex >= this.moment.length) this.momentIndex = 0;
+    this.guess = DesktopCardPage.parseItems(this.guessJson);
     this.stamp = this.updatedAt;
   }
 
@@ -61,7 +64,7 @@ struct DesktopCardPage {
   private feedback(kind: string): void {
     // 反馈只针对此刻推荐（有 topic 才能进冷却）；猜你喜欢没有反馈闭环
     if (this.moment.length === 0) return;
-    const first: DesktopCardItem = this.moment[0];
+    const first: DesktopCardItem = this.moment[Math.min(this.momentIndex, this.moment.length - 1)];
     const params: Record<string, string> = { 'method': 'feedback', 'kind': kind, 'topic': first.topic, 'itemId': first.id };
     const action: Record<string, Object> = { 'action': 'message', 'params': params as Object };
     postCardAction(this, action as Object);
@@ -77,24 +80,34 @@ struct DesktopCardPage {
 
   build() {
     Column() {
-      // 第一行（40%）：此刻推荐
+      // 第一行（40%）：此刻推荐——全部条目轮播（点内容区切下一条），desc 3 行不阉割
       Column() {
         Row() {
           Text('此刻推荐')
             .fontSize(13).fontWeight(FontWeight.Bold).fontColor('#6658D9')
           Blank()
-          Text('AI生成').fontSize(10).fontColor('#9AA1AE')
+          if (this.moment.length > 1) {
+            Text((this.momentIndex + 1).toString() + '/' + this.moment.length.toString() + ' 点击切换')
+              .fontSize(10).fontColor('#9AA1AE')
+          } else {
+            Text('AI生成').fontSize(10).fontColor('#9AA1AE')
+          }
         }
         .width('100%')
         if (this.moment.length > 0) {
-          Text(this.moment[0].title)
-            .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1A2031')
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .margin({ top: 6 })
-          Text(this.moment[0].desc)
-            .fontSize(12).fontColor('#7B8290')
-            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .margin({ top: 3 })
+          Column() {
+            Text(this.moment[Math.min(this.momentIndex, this.moment.length - 1)].title)
+              .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1A2031')
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.moment[Math.min(this.momentIndex, this.moment.length - 1)].desc)
+              .fontSize(12).fontColor('#7B8290')
+              .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .margin({ top: 3 })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .margin({ top: 6 })
+          .onClick((): void => { this.momentIndex = (this.momentIndex + 1) % this.moment.length; })
           Row() {
             Text('有用').fontSize(11).fontColor('#6658D9')
               .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(10).backgroundColor('#EEECFF')
@@ -135,15 +148,18 @@ struct DesktopCardPage {
         .width('100%')
         if (this.guess.length > 0) {
           ForEach(this.guess, (item: DesktopCardItem) => {
-            Row() {
-              Text('▸').fontSize(13).fontColor('#6658D9')
+            Column() {
               Text(item.title)
                 .fontSize(13).fontColor('#1A2031')
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .margin({ left: 6 })
+              Text(item.desc)
+                .fontSize(11).fontColor('#9AA1AE')
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .margin({ top: 1 })
             }
             .width('100%')
-            .margin({ top: 7 })
+            .alignItems(HorizontalAlign.Start)
+            .margin({ top: 6 })
           }, (item: DesktopCardItem): string => item.id)
         } else {
           Text('暂无推荐')

@@ -22,8 +22,8 @@ export class DesktopCardPublisher {
    */
   publish(moment: RecPoolItem[], guess: HomeTaskSuggestion[]): void {
     const snapshot: DesktopCardSnapshot = {
-      moment: DesktopCardPublisher.fromPool(moment, 1),
-      guess: DesktopCardPublisher.fromSuggestions(guess, 2),
+      moment: DesktopCardPublisher.fromPool(moment),
+      guess: DesktopCardPublisher.fromSuggestions(guess),
       updatedAt: new Date().toISOString()
     };
     try {
@@ -45,20 +45,18 @@ export class DesktopCardPublisher {
   }
 
   /** 只放展示所需字段；不带 evidence/原文/坐标。 */
-  private static fromPool(items: RecPoolItem[], limit: number): DesktopCardItem[] {
+  private static fromPool(items: RecPoolItem[]): DesktopCardItem[] {
     const out: DesktopCardItem[] = [];
     for (const item of items) {
-      if (out.length >= limit) break;
       out.push({ id: item.candidate.id, topic: item.candidate.topic, title: item.candidate.title, desc: item.candidate.desc });
     }
     return out;
   }
 
   /** 猜你喜欢没有 topic/反馈冷却：topic 给空串，卡面不渲染它的反馈按钮。 */
-  private static fromSuggestions(items: HomeTaskSuggestion[], limit: number): DesktopCardItem[] {
+  private static fromSuggestions(items: HomeTaskSuggestion[]): DesktopCardItem[] {
     const out: DesktopCardItem[] = [];
     for (const item of items) {
-      if (out.length >= limit) break;
       out.push({ id: item.id, topic: '', title: item.title, desc: item.reason });
     }
     return out;

@@ -235,13 +235,17 @@ export struct ChatPage {
     this.previewImagePath = '';
   }
 
-  private onDesktopCardFocusRequested(): void {
-    if (this.desktopCardFocusRequest.length === 0) return;
+  private onDesktopCardFocusRequested(): void { this.focusComposerIfRequested(); }
+
+  /** 桌面卡「问问懂你」聚焦输入框。热启动由 @Watch 触发；冷启动时信号早于本页挂载、@Watch 不触发，
+   *  所以 TextArea.onAppear 也调一次。清标记后再聚焦，避免重复。 */
+  private focusComposerIfRequested(): void {
+    const pending = AppStorage.get<string>('desktopCardFocusRequest') ?? '';
+    if (pending.length === 0) return;
     AppStorage.setOrCreate('desktopCardFocusRequest', '');
-    // 切 tab 后页面需要一帧挂载，延迟再请求焦点
     setTimeout((): void => {
-      try { this.getUIContext().getFocusController().requestFocus('chatComposer'); } catch (_) { /* 页面未挂载时忽略 */ }
-    }, 120);
+      try { this.getUIContext().getFocusController().requestFocus('chatComposer'); } catch (_) { /* 未挂载时忽略 */ }
+    }, 160);
   }
 
   private onDesktopCardAttachRequested(): void {
@@ -833,6 +837,7 @@ export struct ChatPage {
             .onClick(() => { this.openAttachmentSourceMenu(); })
           TextArea({ placeholder: chatModePlaceholder(this.chatMode), text: this.activeInput() })
             .key('chatComposer')
+            .onAppear((): void => { this.focusComposerIfRequested(); })
             .placeholderColor($r('app.color.ui_text_placeholder'))
             .caretColor($r('app.color.ui_accent_blue'))
             .layoutWeight(1)
