@@ -77,23 +77,29 @@ export class CloudModelPortAdapter implements ModelPort {
 
   private toOptions(request: ModelRequest): CloudChatCompletionOptions {
     let config = this.configProvider();
-    // 云端每请求图片预算：只保留全上下文最新的 N 张，更早的图片降级为文字占位，
+    // 云端每请求图片预算：从最新消息往前，实际放行 N 张 image_url 就停；更早的图片降级为文字占位，
     // 避免"发过一次图后再发图"撞服务端 limit-mm-per-prompt 400。主/子 Agent 共用此边界。
-    let keptImages = new Set<string>();
+    // 注意按"实际送出张数"计预算，而不是按"不同 URL 的个数"——同一张图在多条消息里重复出现时，
+    // 按不同 URL 计数会只扣一次预算却送出多张，服务端仍按张数算，照样 400。
     let budget = CHAT_CLOUD_IMAGE_MAX_COUNT;
+    // 占预算：消息从后往前，消息内也从后往前，实际放行 N 张就停
+    let allowance: boolean[][] = request.messages.map((): boolean[] => []);
     for (let i = request.messages.length - 1; i >= 0 && budget > 0; i--) {
       let urls = request.messages[i].imageDataUrls;
       if (urls === undefined) continue;
+      let flags = new Array<boolean>(urls.length).fill(false);
       for (let j = urls.length - 1; j >= 0 && budget > 0; j--) {
-        if (!keptImages.has(urls[j])) { keptImages.add(urls[j]); budget -= 1; }
+        flags[j] = true;
+        budget -= 1;
       }
+      allowance[i] = flags;
     }
-    let messages: CloudChatMessage[] = request.messages.map((message: RuntimeMessage): CloudChatMessage => {
+    let messages: CloudChatMessage[] = request.messages.map((message: RuntimeMessage, index: number): CloudChatMessage => {
       let allUrls = message.imageDataUrls === undefined ? [] : message.imageDataUrls;
       let imageUrls: string[] = [];
       let droppedCount = 0;
       for (let i = 0; i < allUrls.length; i++) {
-        if (keptImages.has(allUrls[i])) imageUrls.push(allUrls[i]);
+        if (allowance[index].length > 0 && allowance[index][i]) imageUrls.push(allUrls[i]);
         else droppedCount += 1;
       }
       let contentText = droppedCount > 0 ?

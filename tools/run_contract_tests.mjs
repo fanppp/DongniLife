@@ -10409,6 +10409,29 @@ const tests = [
     assert.deepEqual(noCatalog.tools.map(t => t.definition.name), ['save_meal'], 'no catalog: unchanged');
   }],
 
+
+  ['IMG-BUDGET-01 toOptions counts budget by images actually sent, not distinct urls', async () => {
+    const src = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AgentRuntimeAdapters.ets', import.meta.url), 'utf8');
+    const start = src.indexOf('  private toOptions(');
+    let depth = 0, end = -1;
+    for (let k = src.indexOf('{', start); k < src.length; k++) { if (src[k] === '{') depth++; else if (src[k] === '}') { depth--; if (depth === 0) { end = k + 1; break; } } }
+    assert.ok(start >= 0 && end > start);
+    const code = stripTypeScriptTypes(`const CHAT_CLOUD_IMAGE_MAX_COUNT = 1; const CHAT_HISTORY_IMAGE_PLACEHOLDER = '[历史图片已省略]';
+class T { ${src.slice(start, end)} } export { T };`, { mode: 'strip' });
+    const { T } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+    const t = new T(); t.configProvider = () => ({});
+    const mk = (c, urls) => ({ role: 'user', content: c, imageDataUrls: urls });
+    const sent = (msgs) => { const out = t.toOptions({ messages: msgs, tools: [], maxTokens: 1, temperature: 0 });
+      return out.messages.map(m => Array.isArray(m.content) ? m.content.filter(p => p.type === 'image_url').length : 0); };
+    const total = (per) => per.reduce((a, b) => a + b, 0);
+    assert.deepEqual(sent([mk('a', ['u1'])]), [1]);
+    assert.deepEqual(sent([mk('a', ['h1']), mk('b'), mk('c', ['u1'])]), [0, 0, 1], 'history image dropped');
+    assert.deepEqual(sent([mk('c', ['u1', 'u2'])]), [1], 'multi-image turn keeps newest');
+    // 回归：同一张图出现在多条消息里，按"不同 URL 数"计预算会只扣 1 次却送出 2 张 → 服务端 400
+    assert.equal(total(sent([mk('a', ['x']), mk('c', ['x'])])), 1, 'same image twice must still send exactly 1');
+    assert.equal(total(sent([mk('a', ['h1']), mk('c', ['u1', 'u2'])])), 1);
+    assert.equal(total(sent([mk('a', ['x']), mk('b'), mk('c', ['x']), mk('d', ['x'])])), 1, 'same image 3x still 1');
+  }],
 ];
 
 let failures = 0;
