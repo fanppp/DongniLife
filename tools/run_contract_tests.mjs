@@ -10619,6 +10619,47 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     assert.ok(/refreshDeliveredCardSnapshots\(tx, now\)/.test(recs), 'delivered card snapshots are refreshed on evaluate');
     assert.ok(/DELETE FROM dongni_pi_cards/.test(recs), 'duplicate/expired un-fed-back cards are pruned');
   }],
+
+  ['DESKTOP-CARD-01 HarmonyOS form card is registered, three rows 40/40/20, no send button, read-only snapshot', async () => {
+    const root = new URL('../entry/src/main/', import.meta.url);
+    const read = async (rel) => fs.readFile(new URL(rel, root), 'utf8');
+    // 注册三件套：module.json5 form ability + form_config + 卡面页
+    const module = await read('module.json5');
+    assert.ok(/"name":\s*"DesktopCardFormAbility"[\s\S]{0,200}"type":\s*"form"/.test(module), 'form extension registered');
+    assert.ok(module.includes('"resource": "$profile:form_config"'), 'form_config referenced');
+    const config = JSON.parse(await read('resources/base/profile/form_config.json'));
+    assert.equal(config.forms.length, 1);
+    assert.equal(config.forms[0].defaultDimension, '4*4');
+    assert.deepEqual(config.forms[0].supportDimensions, ['4*4'], 'only 4*4 is offered');
+    assert.equal(config.forms[0].updateDuration, 0, 'no periodic refresh: card only reads what App precomputed');
+    assert.ok(config.forms[0].src.endsWith('pages/card/DesktopCardPage.ets'));
+    // 卡面：三行 40/40/20，无发送钮，输入栏点击 router 拉起 App（卡片进程无键盘）
+    const page = await read('ets/pages/card/DesktopCardPage.ets');
+    assert.equal((page.match(/\.layoutWeight\(40\)/g) || []).length, 2, 'two rows at 40%');
+    assert.equal((page.match(/\.layoutWeight\(20\)/g) || []).length, 1, 'one row at 20%');
+    assert.ok(!/'发送'/.test(page), 'no send button on the card');
+    assert.ok(/openApp\('chat'\)/.test(page) && /openApp\('attach'\)/.test(page), 'input bar / + are router entry points');
+    assert.ok(/'action':\s*'message'/.test(page), 'feedback uses message (does not wake the App)');
+    // FormExtension：onAddForm 同步出卡、onFormEvent 只处理 feedback、不跑模型
+    const ext = await read('ets/entryformability/EntryFormAbility.ets');
+    assert.ok(/onAddForm\(want: Want\):\s*formBindingData\.FormBindingData/.test(ext), 'onAddForm returns BindingData synchronously');
+    assert.ok(!/chatPlanner|chatCompletion|CloudModelClient/.test(ext), 'form process never calls a model');
+    assert.ok(/msg\.method !== 'feedback'/.test(ext), 'only feedback is handled via message');
+    // 快照只带展示字段（隐私：不带 evidence/原文/坐标）
+    const publisher = await read('ets/adapters/card/DesktopCardPublisher.ets');
+    assert.ok(/topic: item\.candidate\.topic, title: item\.candidate\.title, desc: item\.candidate\.desc/.test(publisher), 'snapshot carries id/topic/title/desc only');
+    const publisherCode = publisher.split('\n').filter(l => !l.trim().startsWith('//') && !l.trim().startsWith('*') && !l.trim().startsWith('/*')).join('\n');
+    assert.ok(!/\.evidence|imagePaths|latitude/.test(publisherCode), 'no evidence/coordinates/images leak to the card (code, not comments)');
+    // 跨进程：preferences Sync 系 + 清缓存（SDK 没有 removePreferencesFromCacheSync）
+    const store = await read('ets/services/card/DesktopCardStore.ets');
+    assert.ok(/getPreferencesSync/.test(store) && /putSync/.test(store) && /flushSync/.test(store), 'sync prefs API (onAddForm cannot await)');
+    assert.ok(/removePreferencesFromCache\(this\.context, PREFS_NAME\)/.test(store) && !/removePreferencesFromCacheSync/.test(store), 'cache evicted with the real SDK signature');
+    // App 侧：推荐/猜你喜欢任一刷新都 publish；卡片意图经 Bridge 到 Index → ChatPage 聚焦
+    const index = await read('ets/pages/Index.ets');
+    assert.ok((index.match(/this\.publishDesktopCard\(\)/g) || []).length >= 2, 'published on both recommendation and guess updates');
+    const chat = await read('ets/pages/chat/ChatPage.ets');
+    assert.ok(/\.key\('chatComposer'\)/.test(chat) && /requestFocus\('chatComposer'\)/.test(chat), 'input bar focuses the chat composer');
+  }],
 ];
 
 let failures = 0;

@@ -1,6 +1,14 @@
 {
   "string": [
     {
+      "name": "desktop_card_name",
+      "value": "懂你智能卡"
+    },
+    {
+      "name": "desktop_card_desc",
+      "value": "此刻推荐、猜你喜欢与快捷提问入口"
+    },
+    {
       "name": "reason_for_calendar_memory",
       "value": "用于在您开启日历记忆后读取日程，提供近期安排提醒、聊天查询及个人画像线索"
     },

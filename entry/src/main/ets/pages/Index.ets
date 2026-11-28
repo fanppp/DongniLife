@@ -122,6 +122,8 @@ import { RecommendationPageActions } from '../services/recommend/RecommendationP
 import { RecPoolItem, REC_FEEDBACK_USEFUL } from '../recommend/RecTypes';
 import { buildChatActionCardBlock, latestChatActionCardAgent } from '../domain/chat/ChatActionCard';
 import { mealSavedInFacts } from '../agents/health/HealthMealTools';
+import { DesktopCardBridge, DESKTOP_CARD_INTENT_KEY } from '../adapters/card/DesktopCardBridge';
+import { DesktopCardPublisher } from '../adapters/card/DesktopCardPublisher';
 import { RecStore } from '../recommend/RecStore';
 import { recTimeSlotOf } from '../recommend/RecTime';
 import { HealthMealService } from '../services/health/HealthMealService';
@@ -168,6 +170,7 @@ struct Index {
   private readonly tabPresentation: MainTabPresentationActions = MainCompositionRoot.createTabPresentation(this.floatingMainTabsEnabled);
   @State private pageLifecycleState: MainPageLifecycleSnapshot = { visible: false };
   @StorageProp(DEBUG_ENABLED_STORAGE_KEY) @Watch('onDebugEnabledChanged') private debugEnabled: boolean = false;
+  @StorageProp(DESKTOP_CARD_INTENT_KEY) @Watch('onDesktopCardIntentChanged') private desktopCardIntent: string = '';
   @StorageProp(PENDING_SHARE_IMAGE_REQUEST_KEY) @Watch('onPendingShareImageChanged')
   private pendingShareImageRequest: string = '';
   @State private agentRouteTargetId: string = '';
@@ -232,7 +235,7 @@ struct Index {
     domains: (): HomeDomainViewModel[] => this.homeData.home.domains,
     showFailureToast: (message: string, duration: number): void => showToastSafely(message, duration),
     logError: (scope: string, error: Error): void => AppLogger.errorCause(scope, 'home action failed', error),
-    publishAi: (snapshot: HomeAiSnapshot): void => { this.homeAi = snapshot; },
+    publishAi: (snapshot: HomeAiSnapshot): void => { this.homeAi = snapshot; this.publishDesktopCard(); },
     log: (message: string): void => AppLogger.info('Home', message),
     publishProfile: (): void => this.publishHomeProjection(),
     applyAvatar: (avatar: AvatarHomeViewModel): void => {
@@ -264,7 +267,8 @@ struct Index {
   private readonly recommendation: MainRecommendationViewModel = this.pageBundle.createRecommendation(
     (): string => configuredEndpointSecretOrDefault(this.galleryAmapWebKeyForRec, DEFAULT_GALLERY_AMAP_WEB_KEY),
     (value: RecPoolItem[]): void => { this.momentRecommendations = value;
-      this.momentFeedbackHistory = this.recommendation.historySnapshot(); },
+      this.momentFeedbackHistory = this.recommendation.historySnapshot();
+      this.publishDesktopCard(); },
     (scope: string, error: Error): void => AppLogger.warnCause('RecService', scope, error));
   private readonly recommendationActions: RecommendationPageActions = MainCompositionRoot.createRecommendationActions(this.recommendation);
   @State momentRecommendations: RecPoolItem[] = [];
@@ -854,6 +858,28 @@ struct Index {
       },
       timer: (): void => this.startHomeRecommendationDateTimer()
     });
+  }
+
+  /** 桌面卡快照 = 首页此刻推荐 + 猜你喜欢同一份数据（"算好存着"，卡片进程不跑模型）。 */
+  private publishDesktopCard(): void {
+    try {
+      let context = this.getUIContext().getHostContext();
+      if (context === undefined) return;
+      new DesktopCardPublisher(context).publish(this.momentRecommendations, this.homeAi.suggestions);
+    } catch (error) { AppLogger.warnCause('DesktopCard', 'publish failed', error as Error); }
+  }
+
+  /** 桌面卡入口：chat = 切聊天页聚焦输入框；attach = 切聊天页弹来源菜单。 */
+  private onDesktopCardIntentChanged(): void {
+    const intent = DesktopCardBridge.consume();
+    if (intent.length === 0) return;
+    if (this.cloudThinking) { showToastSafely('助手正在处理上一条消息，稍后再试', 1800); return; }
+    this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Chat).tab;
+    if (intent === 'attach') {
+      AppStorage.setOrCreate('desktopCardAttachRequest', new Date().getTime().toString());
+    } else {
+      AppStorage.setOrCreate('desktopCardFocusRequest', new Date().getTime().toString());
+    }
   }
 
   private onPendingShareImageChanged(): void {

@@ -51,6 +51,10 @@ export struct ChatPage {
   onDetails: () => void = (): void => {};
   private pageScroller: Scroller = new Scroller();
   @StorageProp(DEBUG_ENABLED_STORAGE_KEY) private debugEnabled: boolean = false;
+  // 桌面卡「+」：Index 切到聊天页后发信号，这里弹同一个来源菜单（复用「+」逻辑）。
+  @StorageProp('desktopCardAttachRequest') @Watch('onDesktopCardAttachRequested') private desktopCardAttachRequest: string = '';
+  // 桌面卡「问问懂你」：切到聊天页后聚焦输入框，用户直接打字。
+  @StorageProp('desktopCardFocusRequest') @Watch('onDesktopCardFocusRequested') private desktopCardFocusRequest: string = '';
   @Prop chatMode: string = '';
   @Prop cloudUserInput: string = '';
   onInputChange: (value: string) => void = (_value: string): void => {};
@@ -229,6 +233,21 @@ export struct ChatPage {
 
   private closeDebugImagePreview(): void {
     this.previewImagePath = '';
+  }
+
+  private onDesktopCardFocusRequested(): void {
+    if (this.desktopCardFocusRequest.length === 0) return;
+    AppStorage.setOrCreate('desktopCardFocusRequest', '');
+    // 切 tab 后页面需要一帧挂载，延迟再请求焦点
+    setTimeout((): void => {
+      try { this.getUIContext().getFocusController().requestFocus('chatComposer'); } catch (_) { /* 页面未挂载时忽略 */ }
+    }, 120);
+  }
+
+  private onDesktopCardAttachRequested(): void {
+    if (this.desktopCardAttachRequest.length === 0) return;
+    AppStorage.setOrCreate('desktopCardAttachRequest', '');
+    this.openAttachmentSourceMenu();
   }
 
   private openAttachmentSourceMenu(): void {
@@ -813,6 +832,7 @@ export struct ChatPage {
             .shadow({ radius: 6, color: AppTheme.shadow('#12000000'), offsetX: 0, offsetY: 2 })
             .onClick(() => { this.openAttachmentSourceMenu(); })
           TextArea({ placeholder: chatModePlaceholder(this.chatMode), text: this.activeInput() })
+            .key('chatComposer')
             .placeholderColor($r('app.color.ui_text_placeholder'))
             .caretColor($r('app.color.ui_accent_blue'))
             .layoutWeight(1)

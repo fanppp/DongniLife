@@ -208,7 +208,20 @@
             "resource": "$profile:backup_config"
           }
         ]
+      },
+      {
+        "name": "DesktopCardFormAbility",
+        "srcEntry": "./ets/entryformability/EntryFormAbility.ets",
+        "label": "$string:desktop_card_name",
+        "description": "$string:desktop_card_desc",
+        "type": "form",
+        "metadata": [
+          {
+            "name": "ohos.extension.form",
+            "resource": "$profile:form_config"
+          }
+        ]
       }
-    ]
+]
   }
 }

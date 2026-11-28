@@ -8,6 +8,7 @@ import { personalIntelligenceSession } from '../intelligence/IntelligenceSession
 import { window } from '@kit.ArkUI';
 import { ProfileShareLaunchBridge } from '../utils/ProfileKnockShareService';
 import { ShareImageBridge } from '../utils/ShareImageBridge';
+import { DesktopCardBridge } from '../adapters/card/DesktopCardBridge';
 import { COLLECTION_REMINDER_READY_KEY, CollectionReminderService } from '../utils/CollectionReminderService';
 
 // 应用主 Ability：加载 Index 页面，并维护采集提醒窗口的就绪状态。
@@ -38,6 +39,7 @@ export default class EntryAbility extends UIAbility {
       ', want=' + this.wantBrief(want));
     ProfileShareLaunchBridge.enqueueWant(want, this.isProfileShareRelatedWant(want, launchParam));
     ShareImageBridge.enqueueWant(want);
+    DesktopCardBridge.enqueueWant(want);
   }
 
   onDestroy(): void {
@@ -81,6 +83,7 @@ export default class EntryAbility extends UIAbility {
       ', want=' + this.wantBrief(want));
     ProfileShareLaunchBridge.enqueueWant(want, this.isProfileShareRelatedWant(want, launchParam));
     ShareImageBridge.enqueueWant(want);
+    DesktopCardBridge.enqueueWant(want);
     try { CollectionReminderService.enqueueWant(want); }
     catch (e) { AppLogger.errorCause('CollectionReminder', 'Reminder Want rejected', e as Error); }
     this.syncReminderWindowReady();
