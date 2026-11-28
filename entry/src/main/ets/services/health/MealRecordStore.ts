@@ -1,5 +1,5 @@
 import { copyMeal } from '../../domain/health/MealModels';
-import type { MealDraft, MealRecord } from '../../domain/health/MealModels';
+import type { MealAttachment, MealDraft, MealRecord } from '../../domain/health/MealModels';
 import { canonicalMealTime, findMealDuplicates, validateMealDraft } from '../../domain/health/MealPolicies';
 import type { MealDuplicateMatch } from '../../domain/health/MealPolicies';
 
@@ -21,6 +21,11 @@ export interface LegacyMealEntry {
   createdAt?: string;
 }
 
+export interface MealPartitionMergeResult {
+  imported: number;
+  skippedDeleted: number;
+}
+
 interface SaveAttempt {
   record: MealRecord | null;
   matches: MealDuplicateMatch[];
@@ -33,13 +38,16 @@ export class MealRecordStore {
   private readonly now: () => Date;
   private readonly newId: () => string;
   private readonly assertAccess: () => void;
+  private readonly relocateAttachment: (item: MealAttachment) => MealAttachment;
 
   constructor(persistence: MealRecordPersistence, now: () => Date, newId: () => string,
-    assertAccess: () => void = (): void => {}) {
+    assertAccess: () => void = (): void => {},
+    relocateAttachment: (item: MealAttachment) => MealAttachment = (item: MealAttachment): MealAttachment => ({ path: item.path, hash: item.hash })) {
     this.persistence = persistence;
     this.now = now;
     this.newId = newId;
     this.assertAccess = assertAccess;
+    this.relocateAttachment = relocateAttachment;
   }
 
   list(): MealRecord[] {
@@ -133,6 +141,53 @@ export class MealRecordStore {
       document.legacyMigrationComplete = true;
       await this.commit(document);
       return count;
+    });
+  }
+
+  /**
+   * 合并其它身份分区的餐食记录（身份漂移修复）。
+   * 按 id / sourceKey / 内容指纹去重；任一分区删除过的 sourceKey 绝不复活；
+   * 不改动当前分区已有记录；无新增时不落盘。
+   */
+  async mergePartitions(others: MealRecordDocument[]): Promise<MealPartitionMergeResult> {
+    return this.serial<MealPartitionMergeResult>(async (): Promise<MealPartitionMergeResult> => {
+      const document = this.read();
+      const ids = new Set<string>();
+      const fingerprints = new Set<string>();
+      const fingerprintOf = (record: MealRecord): string => JSON.stringify([
+        record.category, record.eatenAt,
+        record.foods.map((food) => [food.name, food.portion]),
+        record.attachments.map((item) => item.hash)
+      ]);
+      let imported = 0;
+      let skippedDeleted = 0;
+      // 删除标记跨分区生效：任一分区删过的 sourceKey 绝不复活。
+      const deleted = new Set<string>(document.deletedSourceKeys);
+      others.forEach((other: MealRecordDocument): void => {
+        other.deletedSourceKeys.forEach((key: string): void => { deleted.add(key); });
+      });
+      const keys = new Set<string>(deleted);
+      document.records.forEach((record: MealRecord): void => {
+        ids.add(record.id); keys.add(record.sourceKey); fingerprints.add(fingerprintOf(record));
+      });
+      others.forEach((other: MealRecordDocument): void => {
+        other.records.forEach((record: MealRecord): void => {
+          if (deleted.has(record.sourceKey)) { skippedDeleted++; return; }
+          if (keys.has(record.sourceKey) || ids.has(record.id) || fingerprints.has(fingerprintOf(record))) return;
+          const copy = copyMeal(record);
+          if (!Number.isFinite(Date.parse(copy.eatenAt)) || copy.foods.length === 0) return;
+          // 附件随迁：旧分区图片复制到当前分区 images/，路径重写，避免悬空引用。
+          copy.attachments = copy.attachments.map((item) => this.relocateAttachment(item));
+          document.records.push(copy);
+          ids.add(copy.id); keys.add(copy.sourceKey); fingerprints.add(fingerprintOf(copy));
+          imported++;
+        });
+      });
+      if (imported > 0 || deleted.size > document.deletedSourceKeys.length) {
+        document.deletedSourceKeys = Array.from(deleted);
+        await this.commit(document);
+      }
+      return { imported, skippedDeleted };
     });
   }
 

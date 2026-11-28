@@ -259,6 +259,14 @@ export struct AgentsPage {
     }
   }
 
+  // 交互卡片按钮：把 action.message 作为用户消息发回子 Agent（与手动输入同一链路）。
+  private async sendChatCardAction(message: string): Promise<void> {
+    let text = message.trim();
+    if (text.length === 0 || this.chatBusy) return;
+    this.chatInput = text;
+    await this.sendChatMessage();
+  }
+
   @Builder PageHeader() {
     if (this.selectedAgentId.length === 0) {
       AppHeader({ title: '智能体', showBackButton: false })
@@ -488,6 +496,7 @@ export struct AgentsPage {
         onTakePhotoAttachment: async (): Promise<void> => { await this.pickChatImages('camera'); },
         onClearImageAttachment: (): void => { this.pendingImageUris = []; },
         onRunCloudPlanner: async (): Promise<void> => { await this.sendChatMessage(); },
+        onCardAction: (message: string): void => { this.sendChatCardAction(message); },
         onBack: (): void => { this.closeAgent(); },
         onDetails: (): void => { this.openDetails(); }
       })

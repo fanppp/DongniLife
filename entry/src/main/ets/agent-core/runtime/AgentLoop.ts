@@ -104,9 +104,17 @@ export class AgentLoop {
         let tool = toolByName(spec.tools, call.toolName);
         let result: RuntimeToolResult;
         if (tool === null) {
-          result = { content: 'Unknown tool: ' + call.toolName, success: false, terminal: true };
+          result = { content: 'Unknown tool: ' + call.toolName, success: false, terminal: false };
         } else {
-          result = await tool.execute(call.toolCallId, call.argumentsText, token, toolContext);
+          // 工具异常不终结整轮：作为失败结果回灌模型，由模型决定澄清提问或换路。
+          try {
+            result = await tool.execute(call.toolCallId, call.argumentsText, token, toolContext);
+          } catch (error) {
+            token.throwIfCancelled();
+            result = { content: '工具执行失败：' + (error as Error).message +
+              '。不要直接向用户报错终止；若信息缺失请向用户提问澄清，否则说明情况并给出替代方案。',
+              success: false, terminal: false };
+          }
         }
         token.throwIfCancelled();
         let output: RuntimeToolResult = await this.deps.pluginHost.afterToolCall(call, result, pluginContext);

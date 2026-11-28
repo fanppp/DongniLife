@@ -38,7 +38,10 @@ export class IntelligenceRecommendationAdapter implements RecommendationPort {
         HealthMealService.authorizeLegacyMigration(this.context().filesDir);
         ExpressRecordService.importLegacy(this.context().filesDir, new DataManagerStorage(), recordOwnerKey(personalIntelligenceSession.require()));
       }
-      await HealthMealService.forDirectory(this.context().filesDir).list();
+      const meals = HealthMealService.forDirectory(this.context().filesDir);
+      await meals.list();
+      // 身份漂移修复：旧身份分区的餐食并进当前分区（归属守卫通过才执行）。
+      if (HarmonyIntelligenceRuntime.hasForeignPartitions(this.context())) await meals.mergeOtherPartitions();
       if (ownsLegacy) await this.prepare();
       this.runtime = runtime;
       const scenario = this.scenarios.find((item: RecScenario): boolean => item.match(trigger) !== null);

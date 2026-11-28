@@ -70,7 +70,8 @@ export class HealthMealService {
     this.filesDir = filesDir; this.storage = storage; this.check = check; this.migrateLegacy = migrateLegacy;
     this.root = storage.join(filesDir, 'health-records', storage.sha256Text(scope));
     this.store = new MealRecordStore(new MealFilePersistence(storage, storage.join(this.root, 'meals.json'), check),
-      (): Date => new Date(), (): string => util.generateRandomUUID(true), check);
+      (): Date => new Date(), (): string => util.generateRandomUUID(true), check,
+      (item: MealAttachment): MealAttachment => this.relocateMergedAttachment(item));
   }
   static forDirectory(filesDir: string): HealthMealService {
     const identity = personalIntelligenceSession.require();
@@ -89,6 +90,56 @@ export class HealthMealService {
   static authorizeLegacyMigration(filesDir: string): void {
     const service = HealthMealService.forDirectory(filesDir);
     if (!service.migrateLegacy) { service.migrateLegacy = true; service.migration = undefined; }
+  }
+  /**
+   * 身份漂移修复：把本机其它身份分区的餐食记录并进当前分区。
+   * 只合并文件层记录（不动 RDB 记忆库）；按 id/sourceKey/内容去重，
+   * 删除标记跨分区生效，图片随迁。调用方须先通过本机数据归属守卫。
+   */
+  async mergeOtherPartitions(): Promise<number> {
+    this.check();
+    const parent = this.storage.dirname(this.root);
+    const currentName = this.storage.basename(this.root);
+    const others: MealRecordDocument[] = [];
+    for (const name of this.storage.listDir(parent)) {
+      if (name === currentName || !/^[a-f0-9]{64}$/.test(name)) continue;
+      const path = this.storage.join(parent, name, 'meals.json');
+      const raw = this.storage.readTextForUpdate(path);
+      if (raw === null || raw.length === 0) continue;
+      try { others.push(parseJsonCompat<MealRecordDocument>(raw)); }
+      catch (_) { /* 损坏的旧分区跳过，不影响当前分区 */ }
+    }
+    if (others.length === 0) return 0;
+    const result = await this.store.mergePartitions(others);
+    if (result.imported > 0) this.changed();
+    return result.imported;
+  }
+  private relocateMergedAttachment(item: MealAttachment): MealAttachment {
+    const prefix = 'file://';
+    const target = this.storage.join(this.root, 'images', item.hash + '.jpg');
+    if (!item.path.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(item.hash)) return { path: item.path, hash: item.hash };
+    const source = item.path.substring(prefix.length);
+    if (source === target) return { path: item.path, hash: item.hash };
+    try {
+      if (!this.storage.exists(target)) {
+        const bytes = this.readImageBytes(source);
+        if (bytes !== null) this.storage.writeBytesAtomic(target, bytes);
+      }
+      if (this.storage.exists(target)) return { path: prefix + target, hash: item.hash };
+    } catch (_) { /* 复制失败保留原路径，记录本身不丢 */ }
+    return { path: item.path, hash: item.hash };
+  }
+  private readImageBytes(path: string): Uint8Array | null {
+    try {
+      const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+      try {
+        const size = fileIo.statSync(file.fd).size;
+        if (size <= 0 || size > 20000000) return null;
+        const buffer = new ArrayBuffer(size);
+        if (fileIo.readSync(file.fd, buffer) !== size) return null;
+        return new Uint8Array(buffer);
+      } finally { fileIo.closeSync(file); }
+    } catch (_) { return null; }
   }
   private async ready(): Promise<void> {
     this.check();

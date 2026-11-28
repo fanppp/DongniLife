@@ -444,6 +444,9 @@ export class MainPageBundle {
       HealthMealService.authorizeLegacyMigration(filesDir);
       ExpressRecordService.importLegacy(filesDir, new DataManagerStorage(), recordOwnerKey(personalIntelligenceSession.require()));
     }
+    if (HarmonyIntelligenceRuntime.hasForeignPartitions(context)) {
+      await HealthMealService.forDirectory(filesDir).mergeOtherPartitions();
+    }
   }
   readonly model: MainModelBundle;
   readonly data: MainDataBundle;

@@ -29,6 +29,7 @@ import {
   voiceReplayGlobalBlockNeeded
 } from './VoiceInteractionTypes';
 import { MarkdownView, MarkdownViewVariant } from '../../components/MarkdownView';
+import { ChatActionCard, ChatCardAction } from '../../domain/chat/ChatActionCard';
 import { AiGeneratedBadge } from '../../components/AiGeneratedBadge';
 import { isAiGeneratedChatMessage } from '../../utils/AiGeneratedContent';
 import { markdownTitleText } from '../../utils/markdown/MarkdownParser';
@@ -558,6 +559,145 @@ struct ChatMessageImagePreviewView {
 }
 
 @Component
+struct ChatCardInputActionView {
+  @Prop actionLabel: string = '';
+  @Prop actionMessage: string = '';
+  @Prop actionPlaceholder: string = '';
+  @Prop actionsEnabled: boolean = true;
+  @State inputText: string = '';
+  onCardAction: (message: string) => void = () => {};
+
+  private submit(): void {
+    let value = this.inputText.trim();
+    if (!this.actionsEnabled || value.length === 0) return;
+    this.onCardAction(this.actionMessage.split('{input}').join(value));
+    this.inputText = '';
+  }
+
+  build() {
+    Row() {
+      TextInput({ text: this.inputText, placeholder: this.actionPlaceholder.length > 0 ? this.actionPlaceholder : '请输入…' })
+        .fontSize(13)
+        .height(34)
+        .layoutWeight(1)
+        .backgroundColor(AppTheme.background('#FFFFFF'))
+        .borderRadius(17)
+        .enabled(this.actionsEnabled)
+        .onChange((value: string) => {
+          this.inputText = value;
+        })
+        .onSubmit(() => {
+          this.submit();
+        })
+      Text(this.actionLabel)
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(AppTheme.text(Color.White))
+        .height(34)
+        .padding({ left: 16, right: 16 })
+        .backgroundColor(AppTheme.filledBackground('#5968FF'))
+        .borderRadius(17)
+        .opacity(this.actionsEnabled && this.inputText.trim().length > 0 ? 1 : 0.5)
+        .margin({ left: 8 })
+        .onClick(() => {
+          this.submit();
+        })
+    }
+    .width('100%')
+    .margin({ top: 10 })
+  }
+}
+
+@Component
+struct ChatActionCardView {
+  @Prop cardTitle: string = '';
+  @Prop cardText: string = '';
+  @Prop cardActions: ChatCardAction[] = [];
+  @Prop actionsEnabled: boolean = true;
+  onCardAction: (message: string) => void = () => {};
+
+  build() {
+    Column() {
+      if (this.cardTitle.length > 0) {
+        Text(this.cardTitle)
+          .fontSize(14)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.text('#111827'))
+          .width('100%')
+      }
+      if (this.cardText.length > 0) {
+        Text(this.cardText)
+          .fontSize(13)
+          .fontColor(AppTheme.text('#4B5563'))
+          .lineHeight(19)
+          .width('100%')
+          .margin({ top: 6 })
+      }
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(this.cardActions, (action: ChatCardAction, index?: number) => {
+          if (action.input === true) {
+            ChatCardInputActionView({
+              actionLabel: action.label,
+              actionMessage: action.message,
+              actionPlaceholder: action.placeholder ?? '',
+              actionsEnabled: this.actionsEnabled,
+              onCardAction: this.onCardAction
+            })
+          } else {
+            Text(action.label)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(AppTheme.text(Color.White))
+              .height(34)
+              .padding({ left: 16, right: 16 })
+              .backgroundColor(AppTheme.filledBackground('#5968FF'))
+              .borderRadius(17)
+              .opacity(this.actionsEnabled ? 1 : 0.5)
+              .margin({ right: 8, top: 10 })
+              .onClick(() => {
+                if (this.actionsEnabled) this.onCardAction(action.message);
+              })
+          }
+        }, (action: ChatCardAction, index?: number) => String(index === undefined ? 0 : index) + ':' + action.label)
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding(12)
+    .margin({ top: 10 })
+    .backgroundColor(AppTheme.background('#EEF2FF'))
+    .borderRadius(14)
+    .border({ width: 1, color: AppTheme.border('#C7D2FE') })
+  }
+}
+
+@Component
+struct ChatMessageCardsView {
+  @ObjectLink detail: ChatMessageDetailUiModel;
+  @Prop role: ChatMessageRole = 'assistant';
+  @Prop actionsEnabled: boolean = true;
+  onCardAction: (message: string) => void = () => {};
+
+  build() {
+    if (this.role === 'assistant' && !this.detail.streamingActive && this.detail.cards.length > 0) {
+      Column() {
+        ForEach(this.detail.cards, (card: ChatActionCard, index?: number) => {
+          ChatActionCardView({
+            cardTitle: card.title,
+            cardText: card.text,
+            cardActions: card.actions,
+            actionsEnabled: this.actionsEnabled,
+            onCardAction: this.onCardAction
+          })
+        }, (card: ChatActionCard, index?: number) => String(index === undefined ? 0 : index) + ':' + card.title)
+      }
+      .width('100%')
+    }
+  }
+}
+
+@Component
 struct ChatBubbleView {
   @ObjectLink message: ChatMessageUiModel;
   @Prop messageId: string = '';
@@ -569,6 +709,8 @@ struct ChatBubbleView {
   onPreviewDebugImage: (path: string) => void = () => {};
   onPlayVoiceMessage: (messageId: string, text: string) => Promise<void> = async () => {};
   onReplayVoiceMessage: (messageId: string, text: string) => Promise<void> = async () => {};
+  onCardAction: (message: string) => void = () => {};
+  @Prop cardActionsEnabled: boolean = true;
   @Prop voiceActiveMessageId: string = '';
   @Prop voiceStatus: VoiceInteractionStatus = 'idle';
   @Prop voiceReplayGloballyBlocked: boolean = false;
@@ -627,6 +769,12 @@ struct ChatBubbleView {
         onToggleThinking: this.onToggleThinking
       })
       ChatMarkdownContentView({ detail: this.message.detail, role: this.role })
+      ChatMessageCardsView({
+        detail: this.message.detail,
+        role: this.role,
+        actionsEnabled: this.cardActionsEnabled,
+        onCardAction: this.onCardAction
+      })
       ChatVoicePlaybackView({
         detail: this.message.detail,
         messageId: this.messageId,
@@ -797,6 +945,8 @@ struct ChatTraceBubbleView {
 @Component
 struct ChatMessageBubbleBody {
   @ObjectLink message: ChatMessageUiModel;
+  onCardAction: (message: string) => void = () => {};
+  @Prop cardActionsEnabled: boolean = true;
   @Prop messageId: string = '';
   @Prop role: ChatMessageRole = 'assistant';
   @Prop kind: ChatMessageKind = CHAT_MESSAGE_KIND_CHAT;
@@ -839,6 +989,8 @@ struct ChatMessageBubbleBody {
         kind: this.kind,
         createdAt: this.createdAt,
         modeLabel: this.modeLabel,
+        onCardAction: this.onCardAction,
+        cardActionsEnabled: this.cardActionsEnabled,
         onToggleThinking: this.onToggleThinking,
         onPreviewDebugImage: this.onPreviewDebugImage,
         onPlayVoiceMessage: this.onPlayVoiceMessage,
@@ -854,6 +1006,8 @@ struct ChatMessageBubbleBody {
 @Component
 struct ChatMessageContentBlock {
   @ObjectLink message: ChatMessageUiModel;
+  onCardAction: (message: string) => void = () => {};
+  @Prop cardActionsEnabled: boolean = true;
   @Prop messageId: string = '';
   @Prop role: ChatMessageRole = 'assistant';
   @Prop kind: ChatMessageKind = CHAT_MESSAGE_KIND_CHAT;
@@ -883,6 +1037,8 @@ struct ChatMessageContentBlock {
       })
       ChatMessageBubbleBody({
         message: this.message,
+        onCardAction: this.onCardAction,
+        cardActionsEnabled: this.cardActionsEnabled,
         messageId: this.messageId,
         role: this.role,
         kind: this.kind,
@@ -906,6 +1062,8 @@ struct ChatMessageContentBlock {
 @Component
 struct ChatMessageRow {
   @ObjectLink message: ChatMessageUiModel;
+  onCardAction: (message: string) => void = () => {};
+  @Prop cardActionsEnabled: boolean = true;
   @Prop messageId: string = '';
   @Prop role: ChatMessageRole = 'assistant';
   @Prop kind: ChatMessageKind = CHAT_MESSAGE_KIND_CHAT;
@@ -929,6 +1087,8 @@ struct ChatMessageRow {
           .layoutWeight(1)
         ChatMessageContentBlock({
           message: this.message,
+          onCardAction: this.onCardAction,
+          cardActionsEnabled: this.cardActionsEnabled,
           messageId: this.messageId,
           role: this.role,
           kind: this.kind,
@@ -948,6 +1108,8 @@ struct ChatMessageRow {
       } else {
         ChatMessageContentBlock({
           message: this.message,
+          onCardAction: this.onCardAction,
+          cardActionsEnabled: this.cardActionsEnabled,
           messageId: this.messageId,
           role: this.role,
           kind: this.kind,
@@ -992,6 +1154,7 @@ export struct ChatMessageList {
   onPreviewDebugImage: (path: string) => void = () => {};
   onPlayVoiceMessage: (messageId: string, text: string) => Promise<void> = async () => {};
   onReplayVoiceMessage: (messageId: string, text: string) => Promise<void> = async () => {};
+  onCardAction: (message: string) => void = () => {};
   @Prop voiceActiveMessageId: string = '';
   @Prop voiceStatus: VoiceInteractionStatus = 'idle';
   onScrollContent: (yOffset: number) => void = () => {};
@@ -1358,6 +1521,8 @@ export struct ChatMessageList {
             Column() {
               ChatMessageRow({
                 message: message,
+                onCardAction: this.onCardAction,
+                cardActionsEnabled: !this.thinking,
                 messageId: message.id,
                 role: message.role,
                 kind: message.kind,

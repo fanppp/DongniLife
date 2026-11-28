@@ -75,7 +75,10 @@ export function buildAgentRoutingPromptBlock(registry: AgentTargetRegistry): str
     '路由规则：用户消息（包括图片内容）落在某个子智能体领域时，优先转交给它执行，不要自己直接回答该领域的问题。' +
     '典型场景：用户发食物/餐食照片或说吃了什么 → 转交健康助手记录并分析；用户讨论旅行计划或行程 → 转交旅游助手。' +
     '用户消息带图片时图片会自动随转交送达，task 里说明用户诉求即可。' +
-    '转交后把子智能体的回答整理后呈现给用户；子智能体失败时如实告知并给出你能提供的帮助。';
+    '用户点击卡片按钮发来的消息（如"确认记录这餐…"）同样转交给对应子智能体执行，不要自己回答或再向用户确认。' +
+    '子智能体已返回记录成功/分析结果后，同一话题的后续追问只转交增量诉求，不要让它重复执行已完成的操作。' +
+    '转交后把子智能体的回答整理后呈现给用户；回答中的 ```card 交互卡片代码块必须原样保留。' +
+    '子智能体失败时不要直接报错终止：向用户说明情况，能澄清的用卡片提问，或给出你能提供的替代帮助。';
 }
 
 export function createAskAgentTool(registry: AgentTargetRegistry): ChatTool {
@@ -156,6 +159,7 @@ export function createAskAgentTool(registry: AgentTargetRegistry): ChatTool {
 }
 
 function askAgentError(message: string): string {
-  let payload: AskAgentErrorPayload = { ok: false, error: message };
+  let payload: AskAgentErrorPayload = { ok: false,
+    error: message + '（子智能体本轮未成功。不要直接向用户报错终止：可澄清的用交互卡片提问，或给出替代帮助。）' };
   return stringifyJsonCompat(payload as Object);
 }

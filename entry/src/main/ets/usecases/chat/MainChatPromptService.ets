@@ -1,5 +1,6 @@
 import { CloudChatMessage } from '../../ports/model/CloudModelPort';
 import { formatLocalDateKey, localWeekdayLabel, weekRangeTextFromDate } from '../../utils/DateUtils';
+import { CHAT_ACTION_CARD_PROTOCOL_PROMPT } from '../../domain/chat/ChatActionCard';
 
 export interface MainChatPromptInput {
   userProfileBlock: string;
@@ -18,7 +19,8 @@ export class MainChatPromptService {
       '\n\n只传当前任务必要资料，不发送无关个人记忆。' +
       '查询长期事实、偏好和习惯时优先使用 query_personal_memory；检索原始采集事件与日历时使用 query_events。' +
       '个人记忆服务不可用时如实说明，不把空结果解释为用户没有相关经历。' +
-      '回答基于已有资料时说明信息来源或不确定性；资料缺失时主动询问用户是否补充。';
+      '回答基于已有资料时说明信息来源或不确定性；资料缺失时主动询问用户是否补充。' +
+      '\n\n' + CHAT_ACTION_CARD_PROTOCOL_PROMPT;
     if (input.routingBlock.length > 0) content += '\n\n' + input.routingBlock;
     if (input.userProfileBlock.length > 0) content += '\n\n' + input.userProfileBlock;
     if (input.indexedProfileMarkdown.length > 0) {
@@ -30,7 +32,9 @@ export class MainChatPromptService {
   }
 
   static timeBlock(now: Date): string {
-    return '当前日期: ' + formatLocalDateKey(now) + '，' + localWeekdayLabel(now) +
+    let pad = (value: number): string => value.toString().padStart(2, '0');
+    return '当前时间: ' + formatLocalDateKey(now) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) +
+      '，' + localWeekdayLabel(now) +
       '。\n本周的日期范围（周一-周日，你需要据此换算诸如“上周”等表述的日期范围）：' +
       weekRangeTextFromDate(now);
   }

@@ -1,7 +1,7 @@
 import { copyMeal, localMealDate, MEAL_CATEGORIES } from './MealModels';
 import type { MealAttachment, MealDraft, MealFood, MealRecord } from './MealModels';
+import { parseFlexibleMealTime } from './MealTime';
 
-const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?$/;
 const TWO_HOURS = 2 * 60 * 60 * 1000;
 
 export interface MealDuplicateMatch {
@@ -10,27 +10,13 @@ export interface MealDuplicateMatch {
 }
 
 export function canonicalMealTime(value: string): string {
-  const parts = typeof value === 'string' ? DATE_TIME.exec(value) : null;
-  if (parts === null) {
-    throw new Error('用餐时间格式无效');
+  // 宽松归一化：ISO/日期+时刻/仅时刻/仅日期/中文与相对日期都收（MealTime），
+  // 不再只认严格 ISO 而把"今天12:30"这类合理表述一律打成「时间无效」。
+  const iso = parseFlexibleMealTime(value);
+  if (iso === null) {
+    throw new Error('用餐时间无法理解，请用"YYYY-MM-DD HH:mm"或"今天 12:30"这样的写法');
   }
-  const year = Number(parts[1]);
-  const month = Number(parts[2]);
-  const day = Number(parts[3]);
-  const hour = Number(parts[4]);
-  const minute = Number(parts[5]);
-  const second = Number(parts[6] ?? '0');
-  const calendar = new Date(0);
-  calendar.setUTCFullYear(year, month - 1, day);
-  const date = new Date(value);
-  if (year < 1 || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day ||
-    hour > 23 || minute > 59 || second > 59 || !Number.isFinite(date.getTime())) {
-    throw new Error('用餐时间无效');
-  }
-  if (parts[7] === undefined && (date.getHours() !== hour || date.getMinutes() !== minute)) {
-    throw new Error('用餐时间无效');
-  }
-  return date.toISOString();
+  return iso;
 }
 
 function mealText(value: string, limit: number, label: string, required: boolean = true): string {

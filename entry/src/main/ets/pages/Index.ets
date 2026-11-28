@@ -1,5 +1,5 @@
 import { AppTheme } from '../utils/AppTheme';
-import { MealDraft, MealRecord } from '../domain/health/MealModels';
+import { MealDraft, MealRecord, localMealDate } from '../domain/health/MealModels';
 import { DuplicateRecordHost } from '../components/DuplicateRecordHost';
 import { AgentOperationCancelledError } from '../domain/agent/AgentOperationCancelledError';
 import { ChatSessionActions } from '../services/chat/ChatSessionActions';
@@ -117,7 +117,11 @@ import {
 import { AgentsPage } from './agents/AgentsPage';
 import { MainRecommendationViewModel } from '../services/recommend/MainRecommendationViewModel';
 import { RecommendationPageActions } from '../services/recommend/RecommendationPageActions';
-import { RecPoolItem } from '../recommend/RecTypes';
+import { RecPoolItem, REC_FEEDBACK_USEFUL } from '../recommend/RecTypes';
+import { RecStore } from '../recommend/RecStore';
+import { recTimeSlotOf } from '../recommend/RecTime';
+import { HealthMealService } from '../services/health/HealthMealService';
+import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { DEFAULT_GALLERY_AMAP_WEB_KEY } from '../utils/gallery/GallerySettingsDefaults';
 import {
   AvatarGenerationMode,
@@ -559,6 +563,22 @@ struct Index {
   private onHealthMealsChanged(): void {
     this.recommendationActions.invalidate();
     this.refreshMomentRecommendations();
+    this.creditMealLogFeedback();
+  }
+  /**
+   * 记录一餐 = 对「记一餐」推荐主题的一次正向反馈（用户拍板的闭环）。
+   * 只累计 usefulCount 进排序，不改动卡片可见状态；未记录不产生任何负面信号。
+   */
+  private creditMealLogFeedback(): void {
+    const run = async (): Promise<void> => {
+      const records = await HealthMealService.forDirectory(this.filesDir).list();
+      if (records.length === 0) return;
+      const latest = records.reduce((first: MealRecord, second: MealRecord): MealRecord =>
+        first.createdAt.localeCompare(second.createdAt) >= 0 ? first : second);
+      const topic = 'meal-log-this-meal-' + localMealDate(latest.eatenAt) + '-' + recTimeSlotOf(new Date(latest.eatenAt));
+      await new RecStore(this.filesDir, new DataManagerStorage()).recordFeedback(topic, 'meal-recorded-' + latest.id, REC_FEEDBACK_USEFUL, Date.now());
+    };
+    run().catch((error: Error): void => AppLogger.warnCause('RecService', 'meal log feedback failed', error));
   }
   private async prepareHealthRecords(): Promise<void> {
     await this.pageBundle.prepareHealthRecords(this.filesDir);
@@ -1180,6 +1200,34 @@ struct Index {
     await this.chatConversationActions(voiceMetadata).send();
   }
 
+  // 交互卡片按钮：把 action.message 作为用户消息发回模型（与手动输入同一条链路）。
+  private async sendChatCardAction(message: string): Promise<void> {
+    let text = message.trim();
+    if (text.length === 0 || this.cloudThinking) return;
+    this.cloudUserInput = text;
+    await this.runCloudPlannerOnce();
+  }
+
+  // 首页「吃了什么」卡片记录入口：复用主会话「+」的拍照/相册，选图后带图进会话走 save_meal。
+  private async recordMealFromPhoto(source: string): Promise<void> {
+    if (this.cloudThinking) { showToastSafely('助手正在处理上一条消息，稍后再记', 1800); return; }
+    this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Chat).tab;
+    if (source === 'camera') {
+      await this.chatAttachmentActions().takePhoto();
+    } else {
+      await this.chatAttachmentActions().pickPhotos();
+    }
+    if (this.cloudPendingChatImageUris.length === 0) return; // 用户取消选图
+    this.cloudUserInput = '帮我记录这一餐';
+    await this.runCloudPlannerOnce();
+  }
+
+  // 聊天页头部"新会话"：先取消进行中的回复，再新建，避免 busy 拦截导致无法新建。
+  private createNewChatSession(): void {
+    if (this.cloudThinking) this.cancelCurrentCloudChat();
+    this.chatSessionActions().create(this.chatSessionState.mode);
+  }
+
   private cancelCurrentCloudChat(): void {
     this.chatConversationActions().cancel();
   }
@@ -1252,6 +1300,9 @@ struct Index {
         momentFeedbackHistory: this.momentFeedbackHistory,
         onMomentFeedback: (poolItemId: string, kind: string): Promise<void> => {
           return this.onMomentRecommendationFeedback(poolItemId, kind);
+        },
+        onRecordMealPhoto: (source: string): Promise<void> => {
+          return this.recordMealFromPhoto(source);
         }
       })
     }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
@@ -1309,6 +1360,8 @@ struct Index {
         onOpenSessionDrawer: () => { this.chatSessionDrawerOpen = true; },
         onCloseSessionDrawer: () => { this.chatSessionDrawerOpen = false; },
         onCreateSession: (mode: string) => { this.chatSessionActions().create(mode); },
+        onNewSession: () => { this.createNewChatSession(); },
+        onCardAction: (message: string) => { this.sendChatCardAction(message); },
         onSelectSession: async (id: string) => { this.chatSessionActions().select(id); },
         onDeleteSession: async (id: string) => { await this.chatSessionActions().delete(id); },
         onRenameSession: async (id: string, title: string) => {

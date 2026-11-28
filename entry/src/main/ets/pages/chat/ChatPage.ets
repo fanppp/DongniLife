@@ -74,12 +74,14 @@ export struct ChatPage {
   onOpenSessionDrawer: () => void = () => {};
   onCloseSessionDrawer: () => void = () => {};
   onCreateSession: (mode: string) => void = () => {};
+  onNewSession: () => void = () => {};
   onSelectSession: (id: string) => Promise<void> = async () => {};
   onDeleteSession: (id: string) => Promise<void> = async () => {};
   onRenameSession: (id: string, title: string) => Promise<boolean> = async () => false;
   onToggleSessionPinned: (id: string) => Promise<void> = async () => {};
   onToggleTaskTrace: (id: string) => void = () => {};
   onToggleThinking: (id: string) => void = () => {};
+  onCardAction: (message: string) => void = () => {};
   onRunCloudPlanner: () => Promise<void> = async () => {};
   onCancelCloudChat: () => void = () => {};
   onSubmitCloudTask: () => Promise<void> = async () => {};
@@ -391,6 +393,7 @@ export struct ChatPage {
         bottomOverlayInset: this.bottomOverlayInset(),
         onToggleTaskTrace: (id: string) => { this.onToggleTaskTrace(id); },
         onToggleThinking: (id: string) => { this.onToggleThinking(id); },
+        onCardAction: (message: string) => { this.onCardAction(message); },
         onPreviewDebugImage: (path: string) => { this.openDebugImagePreview(path); },
         onPlayVoiceMessage: async (id: string, text: string) => { await this.onPlayVoiceMessage(id, text); },
         onReplayVoiceMessage: async (id: string, text: string) => { await this.onReplayVoiceMessage(id, text); },
@@ -725,6 +728,9 @@ export struct ChatPage {
       if (this.standaloneAgent) {
         Text('详情').fontSize(14).fontColor(AppTheme.text('#5B6472'))
           .padding(10).onClick((): void => this.onDetails())
+      } else {
+        Text('＋新会话').fontSize(14).fontColor(AppTheme.text('#5968FF'))
+          .padding(10).onClick((): void => this.onNewSession())
       }
     }
     .width('100%')

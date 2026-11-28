@@ -1,0 +1,92 @@
+import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
+
+// 回复内嵌交互卡片：assistant 正文里可带 ```card 代码块，UI 渲染成信息+按钮，
+// 点击按钮把 action.message 作为用户消息发回模型，形成"呈现→交互→回传"闭环。
+
+export interface ChatCardAction {
+  label: string;
+  message: string;
+  /** 输入型动作：渲染输入框，用户填写的内容替换 message 里的 {input} 后回传。 */
+  input?: boolean;
+  placeholder?: string;
+}
+
+export interface ChatActionCard {
+  title: string;
+  text: string;
+  actions: ChatCardAction[];
+}
+
+export interface ChatActionCardParseResult {
+  text: string;
+  cards: ChatActionCard[];
+}
+
+interface ChatCardActionProbe { label?: string; message?: string; input?: boolean; placeholder?: string; }
+interface ChatCardProbe { title?: string; text?: string; actions?: ChatCardActionProbe[]; }
+
+const CARD_BLOCK_PATTERN = /```card[ \t]*\r?\n([\s\S]*?)```/g;
+export const CHAT_CARD_MAX_ACTIONS: number = 4;
+
+export const CHAT_ACTION_CARD_PROTOCOL_PROMPT: string =
+  '# 交互卡片协议\n' +
+  '当你需要用户确认、选择或补充信息时，不要只用纯文本提问，而是在回复末尾附加一个卡片代码块，格式：\n' +
+  '```card\n{"title":"简短标题","text":"补充说明（可省略）","actions":[{"label":"按钮文字","message":"点击后以用户身份发给你的完整指令"}]}\n```\n' +
+  '规则：actions 最多 ' + String(CHAT_CARD_MAX_ACTIONS) + ' 个；label 是用户看到的按钮文字（不超过8个字）；' +
+  'message 必须是一句完整、可直接执行的用户指令（例如"确认记录这餐早餐"或"份量按一碗米饭算，请记录"）。' +
+  '需要用户主动输入时（份量/时间/备注等自由信息），用输入型动作：{"label":"自己填写","input":true,"placeholder":"输入提示","message":"…{input}…"}，' +
+  '用户填写的内容会替换 message 中的 {input} 占位符后发给你。' +
+  '卡片之外仍要有正常的文字说明。不需要用户操作时不要输出卡片。' +
+  '子智能体的回答里如果带有 ```card 块，转述时必须原样保留该代码块，不得改写或删除。';
+
+function parseCardBlock(raw: string): ChatActionCard | null {
+  let probe: ChatCardProbe;
+  try { probe = parseJsonCompat<ChatCardProbe>(raw.trim()); } catch (_) { return null; }
+  if (probe === null || typeof probe !== 'object' || !Array.isArray(probe.actions)) return null;
+  let actions: ChatCardAction[] = [];
+  for (let i = 0; i < probe.actions.length && actions.length < CHAT_CARD_MAX_ACTIONS; i++) {
+    let item = probe.actions[i];
+    if (item === null || typeof item !== 'object') continue;
+    let label = typeof item.label === 'string' ? item.label.trim() : '';
+    let message = typeof item.message === 'string' ? item.message.trim() : '';
+    if (label.length === 0 || message.length === 0) continue;
+    let action: ChatCardAction = { label: label, message: message };
+    // 输入型动作必须带 {input} 占位符，否则用户输入无处安放 → 按普通按钮降级。
+    if (item.input === true && message.indexOf('{input}') >= 0) {
+      action.input = true;
+      action.placeholder = typeof item.placeholder === 'string' ? item.placeholder.trim() : '';
+    }
+    actions.push(action);
+  }
+  if (actions.length === 0) return null;
+  let card: ChatActionCard = {
+    title: typeof probe.title === 'string' ? probe.title.trim() : '',
+    text: typeof probe.text === 'string' ? probe.text.trim() : '',
+    actions: actions
+  };
+  return card;
+}
+
+/** 从 assistant 正文中拆出卡片；解析失败的块按原文留在正文里。 */
+export function parseChatActionCards(content: string): ChatActionCardParseResult {
+  let cards: ChatActionCard[] = [];
+  let text = content.replace(CARD_BLOCK_PATTERN, (match: string, raw: string): string => {
+    let card = parseCardBlock(raw);
+    if (card === null) return match;
+    cards.push(card);
+    return '';
+  });
+  let result: ChatActionCardParseResult = { text: text.trim(), cards: cards };
+  return result;
+}
+
+/** 渲染正文时去掉卡片块（流式输出中仍显示原文）。 */
+export function stripChatActionCardBlocks(content: string): string {
+  return parseChatActionCards(content).text;
+}
+
+/** 由代码生成一个卡片块（用于错误重试等固定场景）。 */
+export function buildChatActionCardBlock(title: string, actions: ChatCardAction[]): string {
+  let probe: ChatCardProbe = { title: title, actions: actions };
+  return '```card\n' + stringifyJsonCompat(probe as Object) + '\n```';
+}

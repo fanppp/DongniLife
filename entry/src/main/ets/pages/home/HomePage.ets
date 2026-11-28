@@ -22,6 +22,8 @@ import {
 } from './HomeTaskSuggestion';
 import { HomeComfortChatMessage, HomeComfortConcern } from './HomeEmotionalSupport';
 import { RecPoolItem, REC_FEEDBACK_USEFUL, REC_FEEDBACK_DISMISSED, REC_FEEDBACK_COMPLETED } from '../../recommend/RecTypes';
+import { CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA, CHAT_IMAGE_ATTACHMENT_SOURCE_ALBUM,
+  chatImageAttachmentSourceLabel } from '../chat/ChatAttachmentPolicy';
 import { HomeComfortSection } from './HomeComfortSection';
 import { HomeComfortChatStore } from './HomeComfortChatStore';
 import { HomeCategoryIcon } from '../../components/HomeCategoryIcon';
@@ -59,7 +61,10 @@ export struct HomePage {
   @Prop momentFeedbackHistory: RecPoolItem[] = [];
   @State momentHistoryVisible: boolean = false;
   @State momentFeedbackBusy: boolean = false;
+  @State momentRecordSourceMenuVisible: boolean = false;
   onMomentFeedback: (poolItemId: string, kind: string) => Promise<void> = async (_poolItemId: string, _kind: string): Promise<void> => {};
+  // 「吃了什么」卡片记录入口：复用主会话「+」的拍照/相册逻辑，选图后带图进会话走 save_meal。
+  onRecordMealPhoto: (source: string) => Promise<void> = async (_source: string): Promise<void> => {};
   @Prop avatarVersions: AvatarVersionViewModel[] = [];
   onGenerateAvatar: (mode: AvatarGenerationMode, sourceImage: string) => Promise<void> =
     async (mode: AvatarGenerationMode, sourceImage: string) => {};
@@ -1814,6 +1819,21 @@ export struct HomePage {
       .width('100%')
       .justifyContent(FlexAlign.Start)
       .margin({ top: 12 })
+
+      // 「吃了什么」提醒卡（log-this-meal）：给一个拍照/相册记录入口，复用主会话「+」逻辑。
+      // 兼容两条管线：旧 recommend 池 topic='log-this-meal'；个人智能体 topic=候选id='meal-log-this-meal-…'。
+      if (item.candidate.topic === 'log-this-meal' || item.candidate.topic.indexOf('meal-log-this-meal') === 0) {
+        Button('拍照 / 相册记一餐')
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .width('100%')
+          .height(40)
+          .backgroundColor(AppTheme.background('#6658D9'))
+          .borderRadius(14)
+          .margin({ top: 10 })
+          .onClick((): void => { this.momentRecordSourceMenuVisible = true; })
+      }
     }
     .alignItems(HorizontalAlign.Start)
     .width('92%')
@@ -2157,6 +2177,53 @@ export struct HomePage {
     }.width('100%').height('100%').backgroundColor(AppTheme.background(Color.White)).clip(false)
   }
 
+  // 记录入口来源菜单：与主会话「+」一致，拍照/相册两选一，真正调用在页面宿主完成。
+  @Builder MomentRecordSourceAction(source: string) {
+    Column() {
+      Text(chatImageAttachmentSourceLabel(source))
+        .fontSize(16).fontWeight(FontWeight.Bold).fontColor(AppTheme.text('#111827')).maxLines(1)
+      Text(source === CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA ? '调用相机' : '选择图片')
+        .fontSize(11).fontColor(AppTheme.text('#7B8392')).margin({ top: 4 }).maxLines(1)
+    }
+    .layoutWeight(1).height(64)
+    .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+    .backgroundColor(AppTheme.background('#F8FAFD')).borderRadius(18)
+    .border({ width: 1, color: AppTheme.border('#E8ECF3') })
+    .onClick(async (): Promise<void> => {
+      this.momentRecordSourceMenuVisible = false;
+      await this.onRecordMealPhoto(source);
+    })
+  }
+
+  @Builder MomentRecordSourceMenuOverlay() {
+    if (this.momentRecordSourceMenuVisible) {
+      Stack({ alignContent: Alignment.Bottom }) {
+        Column() {}
+          .width('100%').height('100%')
+          .backgroundColor(AppTheme.background('#33000000'))
+          .onClick((): void => { this.momentRecordSourceMenuVisible = false; })
+        Column() {
+          Row() {
+            Text('记录这一餐').fontSize(16).fontWeight(FontWeight.Bold).fontColor(AppTheme.text('#111827'))
+            Blank().layoutWeight(1)
+            Text('取消').fontSize(14).fontColor(AppTheme.text('#6B7280')).height(32)
+              .padding({ left: 12, right: 12 })
+              .onClick((): void => { this.momentRecordSourceMenuVisible = false; })
+          }.width('100%').alignItems(VerticalAlign.Center)
+          Row() {
+            this.MomentRecordSourceAction(CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA)
+            Blank().width(12)
+            this.MomentRecordSourceAction(CHAT_IMAGE_ATTACHMENT_SOURCE_ALBUM)
+          }.width('100%').margin({ top: 12 })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 16, bottom: 22 + this.navigationBottomInset })
+        .backgroundColor(AppTheme.background(Color.White))
+        .borderRadius({ topLeft: 22, topRight: 22 })
+      }.width('100%').height('100%')
+    }
+  }
+
   build() {
     Stack() {
       FrostedPage({
@@ -2165,6 +2232,7 @@ export struct HomePage {
         headerBuilder: (): void => { this.PageHeader(); },
         contentBuilder: (): void => { this.PageContent(); }
       })
+      this.MomentRecordSourceMenuOverlay()
 
       ForEach(this.selectedRecommendationItems(), (item: HomeRecommendationViewModel) => {
         this.RecommendationDetailOverlay(item)

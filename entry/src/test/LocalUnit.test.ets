@@ -29,6 +29,23 @@ import { HomeTaskSuggestionUseCase } from '../main/ets/usecases/home/HomeTaskSug
 import { HomeComfortConcernUseCase } from '../main/ets/usecases/home/HomeComfortConcernUseCase';
 import { HomeComfortChatUseCase } from '../main/ets/usecases/home/HomeComfortChatUseCase';
 import { HomeComfortConcern, HomeComfortChatMessage } from '../main/ets/usecases/home/HomeEmotionalSupport';
+import { parseFlexibleMealTime, inferMealCategory } from '../main/ets/domain/health/MealTime';
+import { canonicalMealTime } from '../main/ets/domain/health/MealPolicies';
+import { parseChatActionCards } from '../main/ets/domain/chat/ChatActionCard';
+import { MealRecordStore, MealRecordDocument, MealRecordPersistence } from '../main/ets/services/health/MealRecordStore';
+import { MealRecord } from '../main/ets/domain/health/MealModels';
+
+class MemoryMealPersistence implements MealRecordPersistence {
+  document: MealRecordDocument = { records: [], deletedSourceKeys: [] };
+  load(): MealRecordDocument { return JSON.parse(JSON.stringify(this.document)) as MealRecordDocument; }
+  save(document: MealRecordDocument): void { this.document = JSON.parse(JSON.stringify(document)) as MealRecordDocument; }
+}
+
+function mealRecord(id: string, sourceKey: string, eatenAt: string, name: string): MealRecord {
+  return { id, category: 'breakfast', eatenAt,
+    foods: [{ name, portion: '1份', nutritionSource: 'user' }],
+    attachments: [], source: 'chat', sourceKey, createdAt: eatenAt, updatedAt: eatenAt };
+}
 
 class FakeHomePlanner implements HomePlannerPort {
   prompt: string = '';
@@ -415,6 +432,87 @@ export default function localUnitTest() {
       expect(policy.plan('calendar').readCalendar).assertEqual(true);
       expect(policy.plan('collection').collectionOnly).assertEqual(true);
       expect(policy.plan('manual').collectionOnly).assertEqual(false);
+    });
+
+    it('flexible meal time accepts common model/user formats', 0, () => {
+      let now = new Date(2026, 10, 27, 15, 40, 0);
+      let iso = parseFlexibleMealTime('2026-11-27 12:30', now);
+      expect(iso !== null).assertEqual(true);
+      expect(new Date(iso as string).getHours()).assertEqual(12);
+      expect(new Date(iso as string).getDate()).assertEqual(27);
+      let today = parseFlexibleMealTime('今天 12:30', now);
+      expect(today !== null).assertEqual(true);
+      expect(new Date(today as string).getDate()).assertEqual(27);
+      let yesterday = parseFlexibleMealTime('昨天 18:00', now);
+      expect(new Date(yesterday as string).getDate()).assertEqual(26);
+      let timeOnly = parseFlexibleMealTime('下午3:20', now);
+      expect(new Date(timeOnly as string).getHours()).assertEqual(15);
+      let exif = parseFlexibleMealTime('2026:11:27 12:30:05', now);
+      expect(new Date(exif as string).getHours()).assertEqual(12);
+      let chinese = parseFlexibleMealTime('2026年11月27日 8:05', now);
+      expect(new Date(chinese as string).getHours()).assertEqual(8);
+      let dateOnly = parseFlexibleMealTime('2026-11-26', now);
+      expect(new Date(dateOnly as string).getDate()).assertEqual(26);
+      expect(parseFlexibleMealTime('随便什么时候', now)).assertEqual(null);
+      expect(parseFlexibleMealTime('2026-13-40T99:99', now)).assertEqual(null);
+      // canonicalMealTime 不再把合理表述打成「时间无效」
+      expect(canonicalMealTime('今天 12:30') !== '').assertEqual(true);
+      let threw = false;
+      try { canonicalMealTime(' nonsense '); } catch (_) { threw = true; }
+      expect(threw).assertEqual(true);
+    });
+
+    it('meal category inferred from hour', 0, () => {
+      expect(inferMealCategory(new Date(2026, 10, 27, 7, 30).toISOString())).assertEqual('breakfast');
+      expect(inferMealCategory(new Date(2026, 10, 27, 12, 0).toISOString())).assertEqual('lunch');
+      expect(inferMealCategory(new Date(2026, 10, 27, 18, 30).toISOString())).assertEqual('dinner');
+      expect(inferMealCategory(new Date(2026, 10, 27, 23, 0).toISOString())).assertEqual('late');
+    });
+
+    it('chat action card parses button and input actions', 0, () => {
+      let text = '分析结果如下。\n```card\n{"title":"记录这餐","text":"米饭+青菜","actions":[' +
+        '{"label":"记录这餐","message":"确认记录，eaten_at=2026-11-27T12:30"},' +
+        '{"label":"自己填写","input":true,"placeholder":"如：一碗","message":"份量按{input}算，请记录"},' +
+        '{"label":"坏输入","input":true,"message":"没有占位符"}]}\n```';
+      let parsed = parseChatActionCards(text);
+      expect(parsed.cards.length).assertEqual(1);
+      expect(parsed.text.indexOf('```card')).assertEqual(-1);
+      expect(parsed.cards[0].actions.length).assertEqual(3);
+      expect(parsed.cards[0].actions[1].input).assertEqual(true);
+      // 缺 {input} 占位符的输入动作降级为普通按钮
+      expect(parsed.cards[0].actions[2].input === true).assertEqual(false);
+    });
+
+    it('meal partition merge recovers drifted records without resurrecting deletions', 0, async () => {
+      let persistence = new MemoryMealPersistence();
+      persistence.document.records.push(mealRecord('lunch-1', 'chat:lunch-1', '2026-11-27T12:00:00.000Z', '白米饭'));
+      let store = new MealRecordStore(persistence, () => new Date(), () => 'new-id');
+      let oldPartition: MealRecordDocument = {
+        records: [
+          mealRecord('breakfast-1', 'chat:breakfast-1', '2026-11-27T08:30:00.000Z', '茶叶蛋'),
+          mealRecord('lunch-1', 'chat:lunch-1', '2026-11-27T12:00:00.000Z', '白米饭'),
+          mealRecord('deleted-1', 'chat:deleted-1', '2026-11-26T18:00:00.000Z', '已删除晚餐')
+        ],
+        deletedSourceKeys: []
+      };
+      persistence.document.deletedSourceKeys.push('chat:deleted-1');
+      let result = await store.mergePartitions([oldPartition]);
+      expect(result.imported).assertEqual(1);
+      expect(result.skippedDeleted).assertEqual(1);
+      expect(persistence.document.records.length).assertEqual(2);
+      expect(persistence.document.records.some((r: MealRecord): boolean => r.id === 'breakfast-1')).assertEqual(true);
+      expect(persistence.document.records.some((r: MealRecord): boolean => r.sourceKey === 'chat:deleted-1')).assertEqual(false);
+      // 幂等：再合并一次不新增
+      let again = await store.mergePartitions([oldPartition]);
+      expect(again.imported).assertEqual(0);
+      expect(persistence.document.records.length).assertEqual(2);
+      // 内容指纹去重：不同 id/sourceKey 但同一餐不重复导入
+      let duplicateContent: MealRecordDocument = {
+        records: [mealRecord('other-id', 'chat:other-key', '2026-11-27T08:30:00.000Z', '茶叶蛋')],
+        deletedSourceKeys: []
+      };
+      let third = await store.mergePartitions([duplicateContent]);
+      expect(third.imported).assertEqual(0);
     });
   });
 }

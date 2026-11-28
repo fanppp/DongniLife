@@ -16,6 +16,7 @@ import { ChatMessage, CHAT_MESSAGE_KIND_CHAT, createChatMessage } from '../../do
 import { ModelPort, ModelRequest, ModelResponse, ModelStreamListener, ModelToolDefinition, ModelToolCall } from '../../agent-core/ports/AgentPorts';
 import { RuntimeMessage, RuntimeSessionPort, RuntimeTool, RuntimeToolContext, RuntimeToolResult } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { CancellationToken } from '../../agent-core/runtime/CancellationToken';
+import { CHAT_CLOUD_IMAGE_MAX_COUNT, CHAT_HISTORY_IMAGE_PLACEHOLDER } from '../../domain/chat/ChatImagePolicy';
 
 export class CloudModelPortAdapter implements ModelPort {
   private port: CloudModelPort;
@@ -76,10 +77,29 @@ export class CloudModelPortAdapter implements ModelPort {
 
   private toOptions(request: ModelRequest): CloudChatCompletionOptions {
     let config = this.configProvider();
+    // 云端每请求图片预算：只保留全上下文最新的 N 张，更早的图片降级为文字占位，
+    // 避免"发过一次图后再发图"撞服务端 limit-mm-per-prompt 400。主/子 Agent 共用此边界。
+    let keptImages = new Set<string>();
+    let budget = CHAT_CLOUD_IMAGE_MAX_COUNT;
+    for (let i = request.messages.length - 1; i >= 0 && budget > 0; i--) {
+      let urls = request.messages[i].imageDataUrls;
+      if (urls === undefined) continue;
+      for (let j = urls.length - 1; j >= 0 && budget > 0; j--) {
+        if (!keptImages.has(urls[j])) { keptImages.add(urls[j]); budget -= 1; }
+      }
+    }
     let messages: CloudChatMessage[] = request.messages.map((message: RuntimeMessage): CloudChatMessage => {
-      let imageUrls = message.imageDataUrls === undefined ? [] : message.imageDataUrls;
+      let allUrls = message.imageDataUrls === undefined ? [] : message.imageDataUrls;
+      let imageUrls: string[] = [];
+      let droppedCount = 0;
+      for (let i = 0; i < allUrls.length; i++) {
+        if (keptImages.has(allUrls[i])) imageUrls.push(allUrls[i]);
+        else droppedCount += 1;
+      }
+      let contentText = droppedCount > 0 ?
+        (message.content.length > 0 ? message.content + '\n' : '') + CHAT_HISTORY_IMAGE_PLACEHOLDER : message.content;
       if (imageUrls.length === 0) {
-        let plainMessage: CloudChatMessage = { role: message.role, content: message.content };
+        let plainMessage: CloudChatMessage = { role: message.role, content: contentText };
         if (message.toolCallId !== undefined) {
           plainMessage.tool_call_id = message.toolCallId;
         }
@@ -93,7 +113,7 @@ export class CloudModelPortAdapter implements ModelPort {
         return plainMessage;
       }
       let parts: CloudContentPart[] = [];
-      let textPart: CloudTextPart = { type: 'text', text: message.content };
+      let textPart: CloudTextPart = { type: 'text', text: contentText };
       parts.push(textPart);
       for (let i = 0; i < imageUrls.length; i++) {
         let imageUrl: CloudImageUrl = { url: imageUrls[i] };

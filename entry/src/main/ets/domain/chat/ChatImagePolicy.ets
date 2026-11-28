@@ -2,6 +2,10 @@ import { CloudContentPart } from '../../ports/model/CloudModelPort';
 
 export const CHAT_IMAGE_ATTACHMENT_ONLY_PROMPT: string = '请分析这张图片。';
 export const CHAT_IMAGE_ATTACHMENT_MAX_COUNT: number = 9;
+// 云端 planner（vLLM limit-mm-per-prompt）每个请求最多携带的图片数；
+// 历史图片与本轮多附件都按此预算裁剪，只保留最新的若干张。
+export const CHAT_CLOUD_IMAGE_MAX_COUNT: number = 1;
+export const CHAT_HISTORY_IMAGE_PLACEHOLDER: string = '（历史图片已省略，仅保留最新图片）';
 
 export function normalizeChatImageAttachments(uris: string[]): string[] {
   let normalized: string[] = [];

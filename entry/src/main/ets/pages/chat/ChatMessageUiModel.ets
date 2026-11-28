@@ -12,10 +12,12 @@ import {
   chatMessageVoiceMetadata
 } from './ChatSessionTypes';
 import { ChatVoiceMetadata, createEmptyChatVoiceMetadata } from './VoiceInteractionTypes';
+import { ChatActionCard, parseChatActionCards } from '../../domain/chat/ChatActionCard';
 
 @Observed
 export class ChatMessageDetailUiModel {
   content: string = '';
+  cards: ChatActionCard[] = [];
   thinkingContent: string = '';
   thinkingCollapsed: boolean = true;
   trace: string[] = [];
@@ -27,8 +29,15 @@ export class ChatMessageDetailUiModel {
   voice: ChatVoiceMetadata = createEmptyChatVoiceMetadata();
 
   apply(message: ChatMessage): void {
-    if (this.content !== message.content) {
-      this.content = message.content;
+    let parsed = parseChatActionCards(message.content);
+    let nextContent = parsed.cards.length > 0 ? parsed.text : message.content;
+    if (this.content !== nextContent) {
+      this.content = nextContent;
+    }
+    // 卡片按内容比较而不是只比数量：同数量但内容变了（新一轮确认卡）必须刷新，
+    // 否则点击发出去的还是旧卡片的 message → "点了又来"死循环。
+    if (JSON.stringify(this.cards) !== JSON.stringify(parsed.cards)) {
+      this.cards = parsed.cards;
     }
     let nextThinkingContent = chatMessageThinkingContent(message);
     if (this.thinkingContent !== nextThinkingContent) {

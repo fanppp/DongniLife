@@ -2,13 +2,30 @@ import type { ChatTool, ChatToolExecutionContext } from '../../utils/ChatToolReg
 import type { CancellationToken } from '../../agent-core/runtime/CancellationToken';
 import type { MealDraft, MealFood, MealRecord, MealDaySummary } from '../../domain/health/MealModels';
 import { localMealDate, summarizeMeals, mealAdvice } from '../../domain/health/MealModels';
+import { parseFlexibleMealTime, inferMealCategory } from '../../domain/health/MealTime';
+import { photoTakenAtIso } from '../../domain/health/PhotoTime';
+import { createChatMessage, CHAT_MESSAGE_KIND_CHAT } from '../../domain/chat/ChatSessionTypes';
+import type { AgentSessionStore } from '../../adapters/agent/AgentAdapterTypes';
 
 export interface HealthMealToolPort {
   list(): Promise<MealRecord[]>;
   save(draft: MealDraft, imageUris: string[], dataUrls: string[], updateId?: string,
     cancellation?: CancellationToken): Promise<MealRecord | null>;
 }
-interface HealthMealArguments { category: string; eaten_at?: string; foods: MealFood[]; notes?: string; }
+// 会话历史回调：点卡片确认那一轮通常没有新图，附件从最近带图的用户消息回溯。
+export type HealthMealHistoryPort = () => Promise<MealHistoryEntry[]>;
+export interface MealHistoryEntry { role: string; imagePaths: string[]; }
+// 成功回执写入会话：子Agent历史只存user+最终assistant，工具结果不落盘的话
+// 下一轮不知道已记录 → 重复转交/重复确认。回执是资料不是指令（prompt已声明）。
+export type HealthMealReceiptPort = (text: string) => Promise<void>;
+export function mealSessionReceipt(store: AgentSessionStore): HealthMealReceiptPort {
+  return async (text: string): Promise<void> => {
+    const message = createChatMessage('receipt-' + new Date().getTime().toString(),
+      'assistant', CHAT_MESSAGE_KIND_CHAT, text, new Date().getTime());
+    await store.appendAssistant(message);
+  };
+}
+interface HealthMealArguments { category?: string; eaten_at?: string; foods: MealFood[]; notes?: string; }
 interface HealthMealQueryArguments { date?: string; }
 interface HealthMealResultProbe { cancelled?: boolean; }
 interface HealthMealToolResult { ok: boolean; cancelled?: boolean; message?: string; record?: MealRecord;
@@ -24,31 +41,89 @@ function fallbackMealOperation(args: HealthMealArguments): string {
   return (hash >>> 0).toString(16);
 }
 
-export function createHealthMealTools(service: () => HealthMealToolPort): ChatTool[] {
+function normalizeFoods(foods: MealFood[]): MealFood[] {
+  // 必填只有食物名称。份量可空；营养来源缺省按"有没有给数值"推断，
+  // 不再因为模型漏填 portion/nutritionSource 就整单报错。
+  return foods.map<MealFood>((food: MealFood): MealFood => {
+    const hasValue = food.calories !== undefined || food.protein !== undefined ||
+      food.fat !== undefined || food.carbs !== undefined;
+    const source = typeof food.nutritionSource === 'string' && food.nutritionSource.length > 0 ?
+      food.nutritionSource : (hasValue ? 'estimate' : 'unknown');
+    return { name: food.name, portion: typeof food.portion === 'string' ? food.portion : '',
+      calories: food.calories, protein: food.protein, fat: food.fat, carbs: food.carbs, nutritionSource: source };
+  });
+}
+
+export function createHealthMealTools(service: () => HealthMealToolPort, history?: HealthMealHistoryPort,
+  receipt?: HealthMealReceiptPort): ChatTool[] {
   const foodProperties: Record<string, HealthSchema> = {};
-  foodProperties['name'] = { type: 'string' }; foodProperties['portion'] = { type: 'string' };
+  foodProperties['name'] = { type: 'string' };
+  foodProperties['portion'] = { type: 'string', description: '份量描述；说不清可省略，不要编造' };
   foodProperties['calories'] = { type: 'number', description: '该份食物总热量kcal；未知时省略' };
   foodProperties['protein'] = { type: 'number', description: '该份蛋白质g；未知时省略' };
   foodProperties['fat'] = { type: 'number', description: '该份脂肪g；未知时省略' };
   foodProperties['carbs'] = { type: 'number', description: '该份碳水g；未知时省略' };
-  foodProperties['nutritionSource'] = { type: 'string', enum: ['user', 'estimate', 'unknown'] };
+  foodProperties['nutritionSource'] = { type: 'string', enum: ['user', 'estimate', 'unknown'], description: '可省略：给了数值默认estimate，没给默认unknown' };
   const properties: Record<string, HealthSchema> = {};
-  properties['category'] = { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'late', 'snack'] };
-  properties['eaten_at'] = { type: 'string', description: '实际用餐ISO时间；刚刚吃的可省略，过去时间必须显式填写' };
+  properties['category'] = { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'late', 'snack'], description: '可省略：按用餐时刻自动推断' };
+  properties['eaten_at'] = { type: 'string', description: '实际用餐时间，推荐YYYY-MM-DDTHH:mm；也接受"今天 12:30"等写法。省略时优先用照片EXIF拍摄时间，其次当前时间' };
   properties['foods'] = { type: 'array', items: { type: 'object', properties: foodProperties,
-    required: ['name', 'portion', 'nutritionSource'], additionalProperties: false } };
+    required: ['name'], additionalProperties: false } };
   properties['notes'] = { type: 'string' };
   const save: ChatTool = {
-    name: 'save_meal', description: '保存结构化用餐记录。食物逐项记录，数值是该份食物的总量；估算标estimate，未知省略。图片由系统自动附加。疑似重复会等待用户在App弹窗确认，不能自行跳过。',
-    parameters: { type: 'object', properties, required: ['category', 'foods'], additionalProperties: false } as HealthSchema,
+    name: 'save_meal', description: '保存结构化用餐记录。必填只有食物名称；份量/营养/餐别/时间可省略（时间省略时自动取照片拍摄时间或当前时间）。数值是该份食物总量；估算标estimate，未知省略。图片由系统自动附加（含本轮之前用户发过的照片）。疑似重复会等待用户在App弹窗确认，不能自行跳过。',
+    parameters: { type: 'object', properties, required: ['foods'], additionalProperties: false } as HealthSchema,
     execute: async (text: string, context: ChatToolExecutionContext): Promise<string> => {
-      const args = JSON.parse(text) as HealthMealArguments;
-      const draft: MealDraft = { category: args.category, eatenAt: args.eaten_at ?? new Date().toISOString(),
-        foods: args.foods, attachments: [], source: 'chat',
-        sourceKey: 'chat:' + (context.runId ?? context.sessionId) + ':' + (context.toolCallId ?? fallbackMealOperation(args)), notes: args.notes };
-      const record = await service().save(draft, context.imagePaths ?? [], context.imageDataUrls ?? [], undefined, context.cancellation);
-      const result: HealthMealToolResult = record === null ? { ok: false, cancelled: true, message: '用户取消本次记录，未新增用餐记录。' } : { ok: true, record };
-      return JSON.stringify(result);
+      // 参数/校验/存储错误不向上抛（抛错会终结整轮对话）：转成 ok=false 的工具结果，
+      // 由模型按澄清协议向用户提问补齐后重试。用户取消仍走 cancelled 终态。
+      try {
+        const args = JSON.parse(text) as HealthMealArguments;
+        // 附件：本轮有图用本轮；点确认卡片那轮没图 → 回溯会话里最近一条带图用户消息。
+        let imageUris: string[] = context.imagePaths ?? [];
+        if (imageUris.length === 0 && history !== undefined) {
+          const entries = await history();
+          for (let i = entries.length - 1; i >= 0; i--) {
+            if (entries[i].role === 'user' && entries[i].imagePaths.length > 0) {
+              imageUris = entries[i].imagePaths;
+              break;
+            }
+          }
+        }
+        // 用餐时间：显式给出→宽松解析；省略→照片EXIF拍摄时间→当前时间。
+        let eatenAt: string | null = args.eaten_at === undefined ? null : parseFlexibleMealTime(args.eaten_at);
+        if (args.eaten_at !== undefined && eatenAt === null) {
+          throw new Error('用餐时间无法理解：' + args.eaten_at + '。请用"YYYY-MM-DD HH:mm"或"今天 12:30"写法');
+        }
+        if (eatenAt === null) {
+          for (let i = 0; i < imageUris.length && eatenAt === null; i++) {
+            eatenAt = await photoTakenAtIso(imageUris[i]);
+          }
+        }
+        if (eatenAt === null) eatenAt = new Date().toISOString();
+        const category = typeof args.category === 'string' && args.category.length > 0 ?
+          args.category : inferMealCategory(eatenAt);
+        const draft: MealDraft = { category, eatenAt,
+          foods: normalizeFoods(args.foods), attachments: [], source: 'chat',
+          sourceKey: 'chat:' + (context.runId ?? context.sessionId) + ':' + (context.toolCallId ?? fallbackMealOperation(args)), notes: args.notes };
+        const record = await service().save(draft, imageUris, context.imageDataUrls ?? [], undefined, context.cancellation);
+        if (record !== null && receipt !== undefined) {
+          // 成功回执落会话：下一轮模型能看到"这餐已记录"，不再重复确认/重复保存。
+          const names = record.foods.map((food: MealFood): string => food.name).join('、');
+          try {
+            await receipt('[系统回执] save_meal已成功：' + record.eatenAt + ' ' + record.category + '（' + names + '），记录id=' + record.id + '。这餐已入库，无需再次记录。');
+          } catch (_) {}
+        }
+        const result: HealthMealToolResult = record === null ? { ok: false, cancelled: true, message: '用户取消本次记录，未新增用餐记录。' } : { ok: true, record };
+        return JSON.stringify(result);
+      } catch (error) {
+        if (context.cancellation !== undefined && context.cancellation.isCancelled) {
+          const cancelled: HealthMealToolResult = { ok: false, cancelled: true, message: '用户取消本次记录，未新增用餐记录。' };
+          return JSON.stringify(cancelled);
+        }
+        const failed: HealthMealToolResult = { ok: false,
+          message: '保存未成功：' + (error as Error).message + '。请用卡片向用户澄清缺失或有误的信息（份量/单位/时间等），得到答复后重试save_meal。' };
+        return JSON.stringify(failed);
+      }
     },
     terminalResultMessage: (content: string): string | null => {
       try { return (JSON.parse(content) as HealthMealResultProbe).cancelled === true ? '已取消本次用餐记录。' : null; }
@@ -61,13 +136,18 @@ export function createHealthMealTools(service: () => HealthMealToolPort): ChatTo
     name: 'query_meals', description: '查询用餐历史、指定日期的已知营养和热量统计、缺失值及一般饮食建议。date为本地YYYY-MM-DD，省略为今天。',
     parameters: { type: 'object', properties: queryProperties, additionalProperties: false } as HealthSchema,
     execute: async (text: string, _context: ChatToolExecutionContext): Promise<string> => {
-      const args = JSON.parse(text) as HealthMealQueryArguments;
-      const date = args.date ?? localMealDate(new Date());
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || localMealDate(new Date(date + 'T00:00:00')) !== date) throw new Error('日期必须是有效的YYYY-MM-DD');
-      const records = (await service().list()).filter((record: MealRecord): boolean => localMealDate(record.eatenAt) === date);
-      const summary = summarizeMeals(records, date);
-      const result: HealthMealToolResult = { ok: true, summary, advice: mealAdvice(summary), recordCount: records.length, records: records.slice(0, 20) };
-      return JSON.stringify(result);
+      try {
+        const args = JSON.parse(text) as HealthMealQueryArguments;
+        const date = args.date ?? localMealDate(new Date());
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || localMealDate(new Date(date + 'T00:00:00')) !== date) throw new Error('日期必须是有效的YYYY-MM-DD');
+        const records = (await service().list()).filter((record: MealRecord): boolean => localMealDate(record.eatenAt) === date);
+        const summary = summarizeMeals(records, date);
+        const result: HealthMealToolResult = { ok: true, summary, advice: mealAdvice(summary), recordCount: records.length, records: records.slice(0, 20) };
+        return JSON.stringify(result);
+      } catch (error) {
+        const failed: HealthMealToolResult = { ok: false, message: '查询未成功：' + (error as Error).message + '。请向用户澄清后重试。' };
+        return JSON.stringify(failed);
+      }
     }
   };
   return [save, query];

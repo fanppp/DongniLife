@@ -1,7 +1,9 @@
 import { common } from '@kit.AbilityKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { syncFailureMessage, SyncFailureCause } from '../domain/data/SyncFailure';
 import { relationalStore, preferences } from '@kit.ArkData';
+import { util } from '@kit.ArkTS';
 import { SqlDatabase } from '@personal-intelligence/core';
 import { HuaweiAccountSession, HuaweiAccountSessionRecord } from '../utils/HuaweiAccountSession';
 import { HUAWEI_ACCOUNT_SESSION_KEY } from '../utils/AiServiceAccess';
@@ -13,6 +15,7 @@ import { IntelligenceDataOwnership } from './IntelligenceDataOwnership';
 import { GuardedIntelligenceDatabase, personalIntelligenceSession, VerifiedIntelligenceIdentity,
   INTELLIGENCE_IDENTITY_REQUIRED } from './IntelligenceSession';
 import { HarmonySqlDatabase } from './HarmonySqlDatabase';
+import { REQUIRE_LOGIN_FOR_AI } from '../config/AiAccessConfig';
 import { HarmonyRdbTransactionFactory } from './HarmonyRdbTransactionFactory';
 import { HarmonyIntelligenceKeys, intelligenceHash } from './HarmonyIntelligenceKeys';
 
@@ -43,6 +46,28 @@ export class HarmonyIntelligenceRuntime {
     if (previous.length > 0 && previous !== scope) return false;
     HarmonyIntelligenceRuntime.assertLocalDataOwner(context);
     return true;
+  }
+  /**
+   * 本机是否存在其它身份分区（身份漂移修复用）。
+   * 免登录设备身份/账号切换/重装都会产生新 subject 分区，旧记录仍在旧目录。
+   * 只有「当前身份就是本机数据归属者」时才允许把旧分区并进当前分区。
+   */
+  static hasForeignPartitions(context: common.Context): boolean {
+    const identity = personalIntelligenceSession.require();
+    const scope = intelligenceHash(JSON.stringify([identity.subjectGroupId, identity.subjectId]));
+    const store = preferences.getPreferencesSync(context, { name: 'personal-intelligence-data-owner' });
+    const owner = store.getSync('owner', '') as string;
+    if (owner.length > 0 && owner !== scope) return false;
+    const root = context.filesDir + '/health-records';
+    try {
+      const names = fileIo.listFileSync(root);
+      for (const name of names) {
+        if (name === scope || !/^[a-f0-9]{64}$/.test(name)) continue;
+        // 只认确有餐食数据的分区，避免空目录触发无谓合并。
+        if (fileIo.accessSync(root + '/' + name + '/meals.json')) return true;
+      }
+    } catch (_) { return false; }
+    return false;
   }
   private static verifier: IntelligenceIdentityVerifier | undefined;
   private static opening: Promise<HarmonyIntelligenceRuntime> | undefined;
@@ -105,6 +130,12 @@ export class HarmonyIntelligenceRuntime {
     } finally { if (HarmonyIntelligenceRuntime.opening === pending) HarmonyIntelligenceRuntime.opening = undefined; }
   }
   private static async openLocal(context: common.Context): Promise<HarmonyIntelligenceRuntime> {
+    // 免登录模式（REQUIRE_LOGIN_FOR_AI=false）：没有华为账号时用设备本地身份打开记忆服务，
+    // 否则所有落库工具（save_meal 等）都会报"尚未取得已验证的账号身份"。
+    // 发布配置 true 时此分支不存在，仍走账号校验。
+    if (!REQUIRE_LOGIN_FOR_AI) {
+      return HarmonyIntelligenceRuntime.openDeviceLocal(context);
+    }
     const revision = personalIntelligenceSession.revision();
     if (!await HuaweiAccountSession.refresh(context)) throw new Error(INTELLIGENCE_IDENTITY_REQUIRED);
     const before = HuaweiAccountSession.snapshot(context);
@@ -123,6 +154,24 @@ export class HarmonyIntelligenceRuntime {
       return current.openId === before.openId && current.revision === trusted.sessionRevision &&
         AppStorage.get<boolean>(HUAWEI_ACCOUNT_SESSION_KEY) === true;
     });
+    return HarmonyIntelligenceRuntime.openWithIdentity(context, identity);
+  }
+  private static async openDeviceLocal(context: common.Context): Promise<HarmonyIntelligenceRuntime> {
+    // 稳定的设备本地 subject：同一安装内不变；卸载重装/换设备则新身份（数据本就不跨设备）。
+    const store = preferences.getPreferencesSync(context, { name: 'personal-intelligence-device-local' });
+    let deviceKey = store.getSync('device-key', '') as string;
+    if (deviceKey.length === 0) {
+      deviceKey = util.generateRandomUUID(true);
+      store.putSync('device-key', deviceKey);
+      store.flushSync();
+    }
+    const identity: VerifiedIntelligenceIdentity = {
+      subjectId: intelligenceHash('dongni-life-device-local-v1:' + deviceKey),
+      subjectGroupId: 'dongni-life-device-local', keyVersion: 1,
+      sessionRevision: 'device-local-' + deviceKey,
+      expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
+    };
+    personalIntelligenceSession.bind((): boolean => true);
     return HarmonyIntelligenceRuntime.openWithIdentity(context, identity);
   }
   private static async openWithIdentity(context: common.Context, identity: VerifiedIntelligenceIdentity): Promise<HarmonyIntelligenceRuntime> {

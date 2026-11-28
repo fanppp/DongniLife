@@ -3,6 +3,7 @@ import { buildAssistantStreamingRenderContent, createChatStreamThinkingState, pa
 import { ChatStreamPersistencePort } from '../../ports/chat/ChatStreamPersistencePort';
 import { ChatOrchestratorEvent } from '../../ports/chat/ChatOrchestratorPort';
 import { cancelledChatContent } from './ChatRunProjection';
+import { buildChatActionCardBlock, ChatCardAction } from '../../domain/chat/ChatActionCard';
 import { MainChatExecutionPort } from '../../ports/chat/MainChatExecutionPort';
 import { ChatRunStatePort } from '../../ports/chat/ChatRunStatePort';
 import { CloudChatMessage } from '../../ports/model/CloudModelPort';
@@ -97,7 +98,9 @@ export class MainChatStreamRun implements ChatTurnPort {
       return;
     }
     this.persistence.reset();
-    let content = '[错误] ' + error.message;
+    let retryAction: ChatCardAction = { label: '重试', message: '请重试刚才的请求。' };
+    let content = '[错误] ' + error.message + '\n\n' +
+      buildChatActionCardBlock('本次回复失败，可一键重试', [retryAction]);
     if (messageCreated) callbacks.update(content, this.trace());
     else callbacks.append(content);
     callbacks.log('ReAct 云端聊天失败：' + error.message);

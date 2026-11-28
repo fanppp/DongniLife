@@ -6,7 +6,9 @@ import { AppLogger } from '../../utils/AppLogger';
 import { AgentSandbox } from '../../services/agent/AgentSandbox';
 import { AgentMemory } from '../../services/agent/AgentMemory';
 import { createMemoryTools } from '../../services/agent/AgentMemoryTools';
-import { createHealthMealTools } from '../../agents/health/HealthMealTools';
+import { createHealthMealTools, mealSessionReceipt } from '../../agents/health/HealthMealTools';
+import type { MealHistoryEntry } from '../../agents/health/HealthMealTools';
+import { chatMessageImagePaths } from '../../domain/chat/ChatSessionTypes';
 import { HealthMealService } from '../../services/health/HealthMealService';
 import { SandboxSessionStore } from './AgentSessionStore';
 import { AuditEventSubscriber } from './AuditEventSubscriber';
@@ -136,7 +138,13 @@ function createModuleAdapter(subSpec: ModuleAdapterDefinition, moduleTools: Runt
   if (subSpec.id === 'health') {
     // Legacy health memory is global. The structured service alone decides
     // whether the verified original owner may migrate those records.
-    memoryTools = createHealthMealTools((): HealthMealService => HealthMealService.forDirectory(filesDir));
+    // 历史回调：点确认卡片那轮没有新图时，save_meal 回溯会话里最近带图的用户消息做附件。
+    memoryTools = createHealthMealTools((): HealthMealService => HealthMealService.forDirectory(filesDir),
+      async (): Promise<MealHistoryEntry[]> => {
+        const messages = await sessionStore.loadHistory();
+        return messages.map<MealHistoryEntry>((message): MealHistoryEntry => ({
+          role: message.role, imagePaths: chatMessageImagePaths(message) }));
+      }, mealSessionReceipt(sessionStore));
   }
   for (let i = 0; i < memoryTools.length; i++) {
     runtimeTools.push(new ChatToolRuntimeAdapter(memoryTools[i], runtimeToolContext));
@@ -202,7 +210,10 @@ function createModuleAdapter(subSpec: ModuleAdapterDefinition, moduleTools: Runt
 export function buildAgentSystemPrompt(systemPrompt: string, memory: AgentMemory,
   includeMemory: boolean = true): string {
   let now = new Date();
-  let dateLine = '当前日期: ' + formatLocalDateKey(now) + '，' + localWeekdayLabel(now) + '。';
+  let pad = (value: number): string => value.toString().padStart(2, '0');
+  // 日期+时刻都给：只给日期时模型写 eaten_at 只能瞎猜时刻，是「时间无效」的帮凶。
+  let dateLine = '当前时间: ' + formatLocalDateKey(now) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) +
+    '，' + localWeekdayLabel(now) + '。';
   let digest = memory.promptDigest();
   let memoryBlock = includeMemory && digest.length > 0 ? '\n\n# 你的长期记忆（仅本助手可见）\n' + digest : '';
   let userProfileBlock = cachedUserProfilePromptBlock();
