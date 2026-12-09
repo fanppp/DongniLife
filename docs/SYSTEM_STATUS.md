@@ -1,229 +1,95 @@
-# 懂你 Life · 系统现状与待做清单
+# 懂你 Life · 系统现状与路线
 
-> 更新：2026-11-19（截图意图分发落地后）。本文档只描述**当前代码真实状态**；
-> 设计过程稿见 `docs/AgentAdapterDesign.md`、`docs/RecommendationDesign.md`、
-> `docs/TripScenarioDesign.md`（P3 详设，含 codex 4 轮审核记录）、
-> `docs/IntentRoutingDesign.md`（意图分发，一轮窄审），
-> 产品范围见 `docs/PRODUCT_REQUIREMENTS_V1.md`。
+> 更新：2026-12-09。本文按当前仓库代码描述已实现能力、未接回能力和后续工作。参考工程 `D:\000agent\mobiinfra-oh` 中的实现只作为迁移依据，不代表本项目已经具备对应运行能力。
 
-## 一、系统全景（现在的 App 长什么样）
+## 1. 产品定位
 
-鸿蒙 AI 助手 App（`com.dongni.life`，单 HAP，全云端模型）。用户日常用它：分享截图、
-和主 Agent 聊天、看首页提醒/推荐、管理个人资料。系统按授权采集日程/图库/聊天等数据，
-整理成个人记忆（datamanager），在此之上长出三层智能能力：
+懂你 Life 是以个人 Memory 为中心的 HarmonyOS 生活助手。它接收用户主动分享和已授权的数据，整理生活事件与长期记忆，在对话、推荐和桌面卡片中提供帮助。GUI 自动化与 Qwen 是可选扩展方向，分别承担用户授权后的设备操作和云模型服务适配。
 
-```
-┌────────────────────────────────────────────────────────────┐
-│  呈现层：4+1 Tab（首页/汇总/聊天/智能体/我的）                 │
-│          首页「此刻推荐」· 智能体页（子Agent列表+记忆+审计）     │
-├────────────────────────────────────────────────────────────┤
-│  智能层                                                     │
-│   ├─ 主 Agent（ChatReactAgent ReAct 循环，聊天页）            │
-│   ├─ 扩展 Agent 框架 agents/（health/travel，沙箱隔离）         │
-│   └─ 推荐管线 recommend/（触发式推荐，meal+express 场景）      │
-├────────────────────────────────────────────────────────────┤
-│  数据层：datamanager/（daily-log→索引→画像→待办推荐）          │
-│          UserProfileStore（手填资料卡，字段定义驱动）           │
-│          AgentMemory（各子Agent私有记忆，沙箱内）            │
-└────────────────────────────────────────────────────────────┘
-```
+| 层次 | 当前职责与状态 |
+|---|---|
+| 数据入口 | 系统分享、图库、日历、聊天及配置的工作流数据源；来源是否授权及其同步状态由各自入口管理 |
+| 生活理解 | 图片/OCR 分析、分享洞察、意图白名单与用户确认；部分采集数据由 workflow 和索引管线处理 |
+| Memory | PersonalIntelligence HAR 管理可追溯的 Source、Event、Memory、归属和生命周期；旧采集目录仍由本地 datamanager 管理并作为证据导入 |
+| 用户画像 | 手填资料卡与索引整理的推断画像；当前画像展示与证据查看能力仍不完整 |
+| 推荐 | PersonalIntelligence 推荐、反馈与资格控制；本地 `recommend/` 保留餐食、快递、行程场景及展示适配 |
+| Agent | 主 Agent、个人记忆 Agent、健康 Agent、旅游 Agent；Agent Runtime 已具备会话、工具、记忆插件和审计边界 |
+| 服务执行 | 现有对话工具、日历和推荐反馈；手机 GUI 执行运行时尚未接回，购物/外卖/订票交易技能也未完成 |
 
-## 二、各模块现状
+## 2. 当前实现
 
-### 2.1 扩展 Agent 框架（`entry/src/main/ets/agents/`，13 文件）✅ 已实现已接线
+### 2.1 Memory、资料与分享
 
-- **架构**：复用主聊天的 ChatReactAgent adapter，经 `AgentLoop` 端口注入
-  （生产 ReactLoop / 评测 ScriptedLoop）。`AgentModule` 是唯一扩展点：
-  新扩展 Agent = 一个 AgentModule 文件 + 装配处 register。
-- **隔离**：每 Agent 沙箱 `<filesDir>/agents/<id>/{memory,audit,workspace}`，
-  `resolve()` 九条防逃逸校验；记忆串行写队列；子 Agent 间不互通，
-  主 Agent 经 Registry 只读访问（readMemory/listAuditFiles/readAuditRecord）。
-- **可观测/可审计**：三段式审计（started 先落盘→事件→终态），结构化 toolCalls，
-  失败也留痕；hilog 统一走 AppLogger。
-- **可评测**：ScriptedLoop 确定性用例 E1-E4（沙箱逃逸/记忆隔离/审计完整/越权工具），
-  代码就位（执行挂载属 C4 待办）。
-- **已接线**（commit 1b18432）：
-  - 功能1：底部第5个 Tab「智能体」→ AgentsPage 列表（名称/能力/记忆数/任务数）→
-    详情页看该 Agent 的记忆条目（进餐/旅游记录）与审计流水。
-  - 功能2：主→子自动路由 = `ask_sub_agent` 工具注册进主 Agent 工具表，
-    主 Agent 在 ReAct 循环里自主决定转交健康/旅游任务。
-- **边界**：health 领域工具集为空（只有内置 save_memory/recall_memory）；travel 已有
-  `save_trip` 领域工具（P3，行程落结构化信号），领域工具随功能迭代加。
+- 个人资料由 `UserProfileStore` 管理，系统推断画像由 datamanager 整理并供模型上下文使用。
+- `ShareInsightService` 从分享图片分析领域、事实、结构化字段及 trip/express/food 意图；用户确认后才由对应 handler 写入行程信号、快递提醒或健康 Agent 记忆。
+- PersonalIntelligence HAR 已进入推荐及聊天查询链路。完整集成说明、身份隔离、来源归属、证据删除和验证边界见 [PersonalIntelligence 接入说明](PersonalIntelligenceIntegration.md)。
+- 当前仍有两套相邻的数据管理能力：旧 daily-log/index 管线与 HAR 管线。后续需持续明确数据归属、导入、删除和证据映射，避免重复形成长期事实。
+- 分享时间、截图内容中的事件时间和地点是不同信息；模型推断需保留不确定性，不能把攻略收藏视为已出行或把他人订单视为用户行为。
 
-### 2.2 推荐管线（`entry/src/main/ets/recommend/`，17 文件）✅ P1+P2+P3 已实现已接线
+### 2.2 Agent 与模型客户端
 
-- **管线**：信号→触发器→上下文装配→脱敏→候选生成→排序去重→推荐池→呈现。
-  `RecScenario` 是扩展点（P2 express、P3 trip 接入时 meal 框架零改动，已验证）。
-- **P1 多餐饮食（meal）**：饭点 time_window + meal_logged（health memory ID集合hash）
-  触发；4 条端侧规则（外卖偏多/本餐未记录/辛辣偏多/蛋白不足）；首页「此刻推荐」
-  section（空池隐藏）+ 三态反馈（有用/不感兴趣/完成）→ 主题级冷却
-  （dismissed×2→7天，useful/completed 解除，1分钟去重）。
-- **P2 快递取件（express）**：分享截图保存时识别 pickup/order → RecSignals 文件
-  持久化（TTL 3天）→ 触发「取快递」推荐（desc 含驿站+取件码，证据 ref=signal-<id>）；
-  completed 反馈消费信号（一次性语义，onFeedback 钩子）。
-- **P3 行程位置（trip，2026-11-19 落地）**：travel 扩展 Agent `save_trip` 工具落结构化
-  行程信号（`recommend/signals/trip.json`，含 ttlDays/arrived/arrivedCity/arrivedPois）；
-  三触发（trip_planned 首页恒发 / location_fence 围栏迁移 / location_fence 到达城市）；
-  三条端侧规则 R1 行前提醒 / R2 在途推荐（高德 place/around top3 POI）/ R3 到家联动，
-  优先序 R2>R3>R1，每信号≤1条；仅 R2 completed 消费信号。**网络/定位放 probe 探测层**
-  （RecScenarioDeps 全同步，场景内零网络），产物经 `trigger.payload`（TripFencePayload）
-  传入；崩溃恢复靠到达结果随 arrived=true 同一次 add 原子持久化，分支B 零网络补发；
-  改目的地用 `consumeOverlapping`（闭区间）先删重叠旧信号，杜绝旧城市 stale 补发。
-  详设 `docs/TripScenarioDesign.md`（codex 4 轮到「可以开工」）。
-- **幂等**：`scenario+timeSlot+businessDate+contextHash` 键；contextHash 装配期
-  预计算（无循环）；夜宵跨午夜归 21:00 起始日；RecService 单一可注入时钟。
-- **隐私（硬纪律，已评测验证）**：`RecSafeContext` 是所有外发模型请求唯一形态；
-  toSafeContext 丢弃原文/坐标/姓名；标签抽取协议 = 白名单词表 + SYNONYM_TAGS +
-  否定窗（"不吃辣"→avoid:辛辣）+ 正负冲突双丢弃；审计只存白名单摘要；
-  模板文案（title/desc/reason）仅端侧展示与落池，绝不外发。**P3 trip 目的地/城市/POI
-  原文同样只进池与 UI，不进 SafeContext（recToSafeContext 不读 signals，已核实）；
-  trip 场景 llmPrompt 恒 null（评测断言），坐标只发高德做城市反查/周边搜索。**
-- **决策层**：端侧规则粗排（P1/P2/P3 精排关闭）；`IDecisionModelClient` 抽象 +
-  RuleDecisionClient（默认）+ JevClient（配置门控，未启用）+ FakeJevClient（测试）；
-  Jev→Rule 回退链已评测验证。
+- 主 Agent 使用 ReAct 工具循环；健康、旅游和个人记忆 Agent 通过统一 Runtime/Module 装配，记忆和审计按 Agent 隔离。
+- `CloudModelClient` 通过统一模型端口发起聊天、流式、工具调用和图像请求；服务地址、模型名与密钥由配置提供。模型调用能力不绑定某一个厂商。
+- 当前通用云模型接口不能单独证明某个服务商的兼容性。Qwen 的 API 地址、鉴权、模型名、thinking 参数、流式、工具调用及视觉能力需按实际使用的 Qwen 服务逐项联调。
 
-### 2.2b 截图意图分发（`utils/ShareIntentRouter.ets` 等）✅ 新增（本轮）
+### 2.3 推荐与桌面卡片
 
-- **多意图提取**：ShareInsightService 模型输出增 `intents[]`（type/confidence/detail/fields），
-  端侧白名单（trip/express/food）+ confidence≥0.5 门槛 + 降序取前 3；模型不可用 fallback 恒空。
-  搭现有 chatPlanner 调用顺风车，零新增网络请求。
-- **意图→处理器注册表**（照 RecScenario 模式）：`INTENT_HANDLERS` 数组 = 单一扩展点，
-  新意图 = 新 handler + 数组加一行。半自动：结果页出「建议卡」，用户点确认才 execute。
-- **三处理器**：
-  - trip → `agents/travel/TripSignalWriter.ets` 的 `saveTripSignal`（从 executeSaveTrip
-    抽出的单一实现：校验+consumeOverlapping+落信号+travel 沙箱记忆；聊天 save_trip
-    工具改为薄壳调同一函数，两条链路同一代码路径）。
-  - express → 端侧校验 picked_up≠true 才出卡；execute 落 express 信号
-    （place=驿站, order=取件码）。**收编**：ShareMemoryWriter 不再自动落快递信号，
-    统一改为意图确认制（行为变化：保存为事实/待办不再顺带触发取件推荐）。
-  - food → 写 health 沙箱记忆 `用户用餐记录：… 吃了 …`，含 MEAL_KEYWORDS 关键词，
-    meal 场景推荐零改动接通。诚实边界：AgentMemory.createdAt=写入时刻，
-    餐段猜定可能偏移（晚上确认午餐截图会被猜成宵夜段），根治属 T9 结构化餐食。
-- **UI**：ShareResultPage 每张截图卡下 `IntentCards` 区（title/summary/忽略/确认按钮，
-  已执行→"已添加 ✓"禁用），状态一律按 proposal.uid（装配期稳定键）增删，
-  敏感内容过既有 showAlertDialog 确认流。
-- **验证**：node adapter `devecocli check arkts`（新增）实跑
-  pure/integration 两套全过（验收矩阵 1-6：门槛/白名单/降序/uid/信号落盘/
-  consumeOverlapping/express 字段/food→MealScenario.assemble 公开路径消费/fallback 空）；
-  trip adapter 五套回归全过 TOTAL FAILURES:0；assembleHap BUILD SUCCESSFUL+signed hap
-  （编译期 warning 落在 ShareResultPage 新代码行 = 编译图证据）。**装机未测**（设备离线）→ 并入 T1。
+- 个人智能服务层提供带证据的推荐、投递资格、反馈、撤销和冷却控制；应用推荐场景覆盖餐食、快递和行程提醒。
+- 首页包含“此刻推荐”和“猜你喜欢”内容；鸿蒙桌面服务卡片代码已存在，通过快照展示推荐并回传支持的操作。
+- 桌面卡片是轻量展示入口，不在卡片进程运行模型。具体设备/系统版本上的交互验收情况以最新设备记录为准。
 
-### 2.2c 定位服务（`utils/RecLocationService.ets` + `recommend/LocationLabel.ets`）✅ P3 新增
+## 3. GUI 自动化与 Qwen 的状态
 
-- **单次定位**：`geoLocationManager.getCurrentLocation`（首页可见时，10 分钟节流，8s 超时，
-  失败安全不 throw）；不做后台订阅/持续定位（三方 App 功耗与权限边界，产品边界见设计稿 §3）。
-- **围栏语义化**：`recFenceLabel`（P1 写好的 haversine 300m 围栏首次接活）→ 在家/在公司/离家Xkm；
-  家/公司坐标取自 UserProfileStore（资料卡手填的高德经纬度）。
-- **迁移检测**：持久化基线 `recommend/location-state.json`（schemaVersion+lastLabel+updatedAt）；
-  基线新鲜(≤24h)且标签变化才产 transition（首次/过旧/未知版本只重建基线，防长期离线误报到家）。
-- **失效代际**：关「位置服务」开关 → bump generation + 清缓存 + 删基线；在途 probe 写回前
-  校验代际，防旧值回灌。
-- **权限**：module.json5 声明 APPROXIMATELY_LOCATION + LOCATION；设置页「位置服务」开关
-  （采集设置内，默认关）打开时 requestPermissionsFromUser；只授权模糊 → 降级文案（围栏失效、
-  城市级到达仍可用）。
-- **城市反查**：复用 GalleryReverseGeocoder（WGS84→高德 convert + regeo），仅在有活跃 trip
-  信号且不在家/公司时执行（省配额）；到达判定用 normalizeCityName canonical 全等（非包含匹配）。
+### 3.1 GUI 自动化：参考实现可迁移，当前运行时未接回
 
-### 2.3 用户画像（现状答复，无代码变更）
+当前仓库仍有 `WorkflowTypes`、`WorkflowStorage`、场景配置和预置工作流 JSON；但以下 GUI 执行核心文件不存在于当前应用代码中：`WorkflowRunner`、`MobileGuiTaskTool`、`AgentActionParser` 及 `selfhdc` 目录。因此目前不能从本应用启动 GUI 任务，也不能声称已采集淘宝、拼多多、京东、美团、小红书、腾讯视频或支付宝行为。
 
-- **两条来源**：① 手填资料卡（UserProfileStore 字段定义驱动，含家/工作地经纬度，
-  可信度最高）；② 系统推断画像（ConsolidationService 整理 daily-log →
-  IndexService.loadProfileMarkdown）。
-- **消费**：合流进 system prompt 注入**所有**模型入口（主聊天/小艺A2A/情绪陪伴/
-  子Agent/首页推荐/此刻推荐管线，UserProfilePrompt 公共模块）。
-- **已知缺口**：系统推断画像无 UI 展示页（用户看不全"完整画像"，只能看手填一半）。
+参考工程 `D:\000agent\mobiinfra-oh` 提供了迁移起点：
 
-### 2.4 验证现状（诚实边界）
+- `entry/src/main/ets/utils/WorkflowRunner.ets`：工作流步骤、GUI 任务执行与结果抽取；
+- `MobileGuiTaskTool.ets`、`MobileGuiTaskWorkflowAdapter.ets`：主 Agent 工具入口、执行前确认及 workflow 适配；
+- `AgentActionParser.ets`、`selfhdc/PhoneAgentPolicy.ets`：模型动作解析和动作策略校验；
+- `selfhdc/PhoneHdcWorkflowBridge.ets` 及同目录 HDC 客户端：截图、界面布局、设备动作和执行会话。
 
-- **编译**：hvigorw assembleHap BUILD SUCCESSFUL 0 error，signed hap 产出（33MB，
-  entry-default-signed.hap，2026-11-19）。P3 编译图证据：首次构建曾**因 SettingsCenterPage
-  内 P3 新代码的 3 个 ArkTS 错误而 FAIL**（PermissionRequestResult 命名空间/any 联合类型），
-  修复后才转绿——错误定位在新文件内即证明编译器真进入了 P3 代码（Index.ets 有 18 处
-  TripScenario/RecLocationService 引用，新文件均在可达 import 图内）。
-- **逻辑评测**：node adapter（tsc 编 CJS + fs/crypto 真桩）**实跑**（工具 `devecocli build --build-mode debug`）：
-  recommend 五套 pure-meal/integration-meal/integration-express/pure-trip/integration-trip
-  全过（TOTAL FAILURES: 0，本轮实跑输出）。P3 评测覆盖围栏基线/迁移/过旧/未知版本、
-  城市归一化、信号 TTL/到达字段合并/consumeOverlapping、payload 逐字段解析、R1/R2/R3 规则与优先序、
-  反馈消费、幂等复用、SafeContext 脱敏（目的地/城市/POI 零泄漏）、过期时间、代际保护。
-  meal+express 回归同跑全过（证明 P3 改的共享 RecSignals/RecTypes 未破坏 P1/P2）。
-  注：P3 给 AgentAdapterToolEnv 加了 filesDir 字段、travel 加 save_trip 工具；agents E1-E4
-  评测不直接构造 env（走 Runner），未受签名变更影响，但本轮未重跑 agents 套件（仅 recommend 五套）。
-  历史发现并修复的真 bug：时钟源混用（RecService 内部 Date.now 与场景注入时间不一致导致幂等误判）。
-- **装机实测（T1，2026-11-19 真机 4DV0224B07017774 走查）**：已验证 ✅：
-  App 安装启动零 JS_ERROR；智能体 Tab（health 记忆4条/任务4次、travel 列表+详情页记忆/审计/聊天区渲染）；
-  此刻推荐 meal 卡「加点蛋白质？」真实出卡，点「不感兴趣」→ feedback.json(dismissCount=1)+
-  feedback-log(kind=dismissed)+pool item state='dismissed' 全部落盘（60s 去重窗挡住连点，符合设计）；
-  **聊天 save_trip→saveTripSignal 抽取后复用**：发"明天去杭州出差"→trip 信号落盘
-  (place=杭州,time=2026-11-20~2026-11-22,ttlDays=4)+travel 沙箱记忆(source='tool')；
-  **首页 trip R1 行前提醒**「出发去杭州/明天出发今晚收拾行李」出卡；
-  **截图分享→trip 意图卡**：分享高铁票截图→「识别到的意图/上海·11-25/交给旅游助手」卡渲染→
-  点确认→「已添加 ✓」+信号落盘+travel 记忆（与聊天链路同一 saveTripSignal）；
-  **express 负面用例**：分享菜鸟包裹截图（内容含"已从驿站取出"=已取件）→意图卡正确不出；
-  consumeOverlapping 正确性：杭州(11-20~22)与上海(11-25)日期不重叠，两信号共存未误删。
-  未验证（本轮条件不具备）：LOCATION 权限弹窗三分支+真机定位围栏（用户未开位置服务开关）、
-  到达城市→高德 regeo/place-around 在途推荐（人不在目的地城市）、express 意图卡正面用例
-  （未分享未取件截图）、ask_sub_agent 主聊天真实模型转交（历史链路，未重测）。
-  测试数据已清理（trip 信号/travel 记忆/相册测试图/meal dismiss 反馈）。
-- **Jev**：本机实测 api.typesafe.ai 不可达（HTTP=000，2026-11-18）；真实联调 =
-  独立验收项（需网络可达 + API key，key 走 env→rawfile 注入不入库）。
-- **P3 网络依赖诚实边界**：高德 place/around、regeocode、getCurrentLocation 均需真机+
-  网络+权限，adapter 内不打桩这些（纯逻辑段全评测，网络/定位段留真机验收）。
+目标链路应保持为：用户启动任务并授权 → 任务预览与风险确认 → Planner/Decider 形成有界动作 → 解析和策略校验 → Self-HDC 执行 → 截图/界面复核 → 结果、来源和审计记录。模型输出不能直接转换为任意 shell 命令。
 
-## 三、待做清单（按优先级）
+平台采集应从用户主动触发的有限工作流开始，逐个平台定义可读取页面、字段、停止条件、登录/权限前置条件和失败结果。浏览、搜索、收藏、下单、支付必须区分；不能把页面浏览推断成购买。支付、下单、发送、删除和账号修改等操作需要明确确认，并在执行前复核目标、执行后核实结果。第三方应用 UI 和系统版本变化会导致流程失效，需逐 App 真机验收；GUI 采集不能假定为后台持续读取。
 
-### 3.1 近期（等设备/等确认）
+### 3.2 Qwen：客户端具备通用兼容基础，专用接入未验收
 
-| # | 事项 | 依赖 | 说明 |
-|---|---|---|---|
-| T1 | ~~**装机实测**~~ ✅ **主体已走查**（2026-11-19 真机，详见 §2.4）：智能体Tab/此刻推荐反馈落盘/聊天save_trip/trip行前提醒/**截图分享trip意图卡→确认→信号落盘**/express已取件负面用例 均通过。残留待验：LOCATION权限三分支+定位围栏（需开位置服务开关）、到达城市在途推荐（需人在目的地）、express意图卡正面用例（分享未取件截图） | 用户配合开开关/换地点/分享未取件图 | — |
-| T2 | E1-E4 + recommend 评测挂进 `entry/src/test/`（CI 化） | hvigor test 脚手架确认 | 评测代码已就位（agents/health/HealthEvalCases、recommend/*EvalCases、trip/TripEvalCases）；node adapter（devecocli build --build-mode debug）已能实跑，差 hvigor test 入口挂载 |
-| T3 | 完整画像展示页（堵 §2.3 缺口） | 需用户确认做不做 | 把 loadProfileMarkdown 的系统推断画像呈现给用户，与手填资料页并列或合并 |
+- 当前项目有 `CloudModelPort` 和 `CloudModelClient`，可配置 OpenAI 兼容服务地址，并支持流式、工具和多模态请求的通用数据结构。
+- `CloudApiCompatibility` 当前识别 OpenAI、OpenRouter、DeepSeek，其余地址走兼容 URL 规范化；这不等于已验证 Qwen 服务端的完整兼容性。
+- 当前仓库的 `CloudModelClient` 已有 `chatQwenDecider` 专用方法；检索当前代码未发现它接入 Agent/工作流执行链的调用点。方法存在不等于运行时已启用或目标服务已联调，参考工程的其他 Qwen 路径也不能算作本项目已接入。
+- 首轮接入应复用现有模型端口和 Agent Runtime，增加必要的配置或参数适配，再以目标 Qwen endpoint 验证文本对话、流式、工具调用和视觉任务。不能因模型返回成功就开放交易执行。
+- GUI/交易执行由确定性工具层、权限策略和用户确认负责；Qwen 负责理解、规划和生成受限工具请求。
 
-### 3.2 推荐管线后续期（设计稿已定，见 RecommendationDesign §10）
+## 4. 后续工作
 
-| # | 事项 | 依赖 |
+| 优先级 | 工作 | 完成条件 |
 |---|---|---|
-| ~~T4~~ | ✅ **P3 行程位置场景（trip）已落地**（2026-11-19，详设 TripScenarioDesign.md）：LOCATION 权限 + RecLocationService（定位/围栏/迁移）+ 高德 place/around + trip 场景三规则 | 装机实测见 T1 |
-| T5 | P4 桌面主动卡片：FormExtensionAbility + form_config（整个未开工），onUpdateForm 只读 pool.json，postCardAction 反馈回写 | PRD 第4章里程碑 |
-| T6 | Jev 真实联调（配置门控已留好） | 网络可达 + API key |
-| T7 | LLM 文案润色启用（llmPrompt 接口已留位，P1/P2/P3 纯端侧模板） | 真机体验评估后决定 |
-| T8 | 首页三推荐区（待办/此刻/猜你喜欢）长期融合评估 | P3 后 |
-| T13 | P3 遗留（TripScenarioDesign §12）：save_trip storage 依赖注入化、adcode 级城市标识（替代 canonical 字符串全等）（分享截图→trip 信号已由意图分发落地，见 §2.2b） | 产品化阶段按需 |
+| P1 | 更新并维护本状态文档与产品范围一致 | 当前能力、未接回能力、验证证据有明确区分 |
+| P1 | Qwen 服务配置与兼容性联调 | 对目标 endpoint 验证鉴权、错误处理、文本、流式、工具调用；如需图像能力，另验视觉请求 |
+| P1 | GUI 迁移设计与最小执行闭环 | 移植必要的 workflow、动作策略、Self-HDC 和确认入口；动作解析、取消、失败清理与审计有确定性验证 |
+| P2 | 选择首批 1～2 个只读采集工作流 | 对每个平台记录授权范围、字段、页面变化失败策略；真机重复执行并确认不会触发写操作 |
+| P2 | 生活事件与采集来源统一 | 分享、工作流、系统数据形成可追溯事件；区分分享者、事件主体、行为类型、事件发生时间和采集时间 |
+| P2 | Qwen 驱动的查询型服务技能 | 用户确认前只查询并生成方案；对外卖、购物、订票分别接入可验证的工具适配器 |
+| P3 | 交易执行与反馈闭环 | 下单、支付等逐步开放；逐步确认、执行幂等、状态复核、失败恢复和 Memory 反馈均可审计 |
+| P3 | 时间/地点规律与主动服务 | 以多次证据、置信度和时间衰减形成规律；经用户授权后触发，支持查看依据和纠正 |
 
-### 3.3 Agent adapter 后续（设计稿 AgentAdapterDesign §9）
+GUI 迁移和 Qwen 接入是两个可分阶段推进的工作。先完成查询/只读与方案预览，再考虑会产生外部副作用的任务。购物、外卖、订票不能只靠通用 GUI 动作保证成功；优先评估官方服务接口，可用 GUI 时也必须保留用户确认和结果核验。
 
-| # | 事项 | 说明 |
-|---|---|---|
-| T9 | health 领域工具（饮食照片分析→结构化餐食） | 现在餐食靠关键词解析 memory 文本，照片分析可提升信号质量 |
-| ~~T10~~ | ✅ **travel 行程结构化已落地**（P3，save_trip 工具→结构化 trip 信号） | 已作为 P3 trip 场景的数据源接通 |
-| T11 | ChatReactAgent/ChatToolRegistry 依赖抽象（C5/C6）+ save_trip 的 storage 注入化（T13 同批） | 根治 mock 注入与 trace 文本解析，非紧急 |
-| T12 | 扩展 Agent run 完成事件推送（替代首页轮询检查 meal_logged） | 非紧急 |
+## 5. 验证与维护
 
-### 3.4 工程债备忘
+- 文档中的“已实现”依据当前仓库文件、接线和既有集成记录；设计文档或参考工程中的实现不作为当前分支完成证据。
+- 代码变更后分别记录静态/单元检查、HarmonyOS 构建、真机验证和外部 API 联调结果；某一项通过不能替代其他项。
+- GUI 验收至少覆盖用户拒绝、取消、动作越界、截图/布局失败、应用状态变化、步数上限、运行中中断、敏感动作再次确认和执行后结果不符。
+- Qwen 联调记录 endpoint 类型、模型名、日期和覆盖能力，不在仓库或日志中保存 API Key、支付信息或完整敏感页面内容。
+- 隐私授权需允许用户查看、撤回和删除采集数据；记忆结论应能追溯证据并允许修正。位置、账单和订单信息按最小必要范围采集。
 
-- Index.ets 已 4200+ 行，推荐/子Agent/定位探测链接线都在里面；再长下去应考虑把
-  recService/agentRegistry/recTripProbeChain 装配抽成独立 controller 类。
-- 审计与信号文件只增不删（设计如此）；trip 信号有 TTL 惰性清理，但审计/product化时仍需清理策略（按天数滚动）。
-- `docs/PRODUCT_REQUIREMENTS_V1.md` 的六支柱中：桌面卡片（第4章）未开工、
-  **位置采集已开工（P3 定位服务，独立开关+权限）**、剪切板采集未开工、分享链路已通且推荐联动 P2/P3 已补。
+## 6. 相关文档
 
-## 四、架构收口同步（2026-11-23）
-
-架构缺口统一以 [`ArchitectureClosureGoal.md`](ArchitectureClosureGoal.md) 为跟踪入口；`Index` 全量解耦的目标架构、迁移阶段、实现门禁和三轮子 Agent 审核记录见 [`IndexDecouplingRefactorPlan.md`](IndexDecouplingRefactorPlan.md)。本文不重复维护独立状态。
-
-## 五、Git 近况（本轮工作）
-
-```
-11b608f 子Agent路由与聊天（主聊天路由指引+图片透传+智能体页聊天）
-6ba0f66 推荐模块 P3：行程位置场景（trip）+ 定位服务 + save_trip 工具
-f060c66 新增系统现状文档：模块全景/验证边界/待做清单
-b25b49d 推荐模块 P2：快递取件场景（express）
-12e637b 推荐模块 P1：多餐饮食场景 + 首页「此刻推荐」
-1b18432 接入扩展 Agent：智能体 Tab + 主 Agent 自动路由（功能1/2）
-fa648b7 新增扩展 Agent 框架（agents/）
-6c7c05d 补齐资料卡改版+截图分享洞察层
-e02606c 用户资料抽成公共可变区，全模型入口注入
-```
-
-分支 master，无 remote（纯本地）。备份分支 `backup-before-split-c51630f`
-（拆分前快照，确认无误后可删）。
+- [产品需求 V1](PRODUCT_REQUIREMENTS_V1.md)：用户功能范围与 GUI 风险分级。
+- [PersonalIntelligence 接入说明](PersonalIntelligenceIntegration.md)：Memory/推荐服务、身份与证据边界。
+- [RecommendationDesign](RecommendationDesign.md)：推荐管线和反馈设计。
+- [AgentAdapterDesign](AgentAdapterDesign.md)：Agent Runtime 与工具适配设计。
+- `D:\000agent\mobiinfra-oh`：GUI 工作流与 Self-HDC 迁移参考工程。
