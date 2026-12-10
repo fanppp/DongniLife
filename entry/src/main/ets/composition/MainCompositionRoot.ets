@@ -7,6 +7,9 @@ import { DataManagerPageActions } from '../services/data/DataManagerPageActions'
 import { HomePageActions, HomePageActionBindings } from '../services/home/HomePageActions';
 import { HomeDataPageActions, HomeDataPageActionBindings, HomeDataInitializerPort } from '../services/home/HomeDataPageActions';
 import { AgentNavigationActions, AgentNavigationBindings } from '../services/agent/AgentNavigationActions';
+import { PhoneAgentTaskBindings, PhoneAgentTaskRunner } from '../services/agent/PhoneAgentTaskRunner';
+import { PhoneGuiTaskPort, buildPhoneGuiRoutingPromptBlock, createPhoneGuiTaskTool } from '../agents/phone/PhoneGuiTaskTool';
+import nativeApi from 'libentry.so';
 import { SourceSyncPageActions } from '../services/data/SourceSyncPageActions';
 import { StartupSyncActions, StartupSyncActionBindings } from '../services/data/StartupSyncActions';
 import { AvatarPageActions, AvatarPageActionBindings } from '../services/avatar/AvatarPageActions';
@@ -431,6 +434,8 @@ export class MainChatBundle {
 export interface MainPageResourceUiActions {
   chatBusy: (busy: boolean) => void;
   chatCancelled: () => void;
+  /** 页面隐藏时是否允许取消聊天。手机 GUI 任务执行期间返回 false：任务需要切到目标应用，对话必须保留到任务结束。 */
+  chatCancelAllowed: () => boolean;
   report: (phase: string, name: string, error: Error) => void;
 }
 
@@ -527,6 +532,11 @@ export class MainPageBundle {
   pageResources(chat: MainChatBundle, recommendation: MainRecommendationViewModel, profile: ProfileShareViewModel,
     ui: MainPageResourceUiActions): PageResourcePort {
     if (this.resourceCoordinator !== null) return this.resourceCoordinator;
+    let cancelChat = (): void => {
+      try { if (this.plannerTest.isRunning()) this.plannerTest.cancel((busy: boolean): void =>
+        ui.chatBusy(this.chatDisplay.setPlannerBusy(busy))); }
+      finally { if (chat.chat.cancel()) ui.chatCancelled(); }
+    };
     let actions: PageResourceActions = {
       shareHide: (): void => this.shareImageNavigation.hide(), shareDispose: (): void => this.shareImageNavigation.dispose(),
       recommendationHide: (): void => recommendation.invalidate(), recommendationDispose: (): void => recommendation.dispose(),
@@ -535,11 +545,9 @@ export class MainPageBundle {
       mail: (): void => this.data.sourceSync.cancelMail(), dataSync: (): void => this.data.dataManager.cancelSync(),
       avatar: (): void => this.avatar.cancel(), profileCancel: (): void => profile.cancel(), profileDispose: (): void => profile.dispose(),
       homeCancel: (): void => this.data.home.invalidateAi(), homeDispose: (): void => this.data.home.dispose(),
-      chatCancel: (): void => {
-        try { if (this.plannerTest.isRunning()) this.plannerTest.cancel((busy: boolean): void =>
-          ui.chatBusy(this.chatDisplay.setPlannerBusy(busy))); }
-        finally { if (chat.chat.cancel()) ui.chatCancelled(); }
-      },
+      chatCancel: cancelChat,
+      // 页面隐藏：手机 GUI 任务执行期间保留对话（任务会把目标应用切到前台），其余情况照常取消。
+      chatHide: (): void => { if (ui.chatCancelAllowed()) cancelChat(); },
       chatDispose: (): void => {
         try { if (this.plannerTest.isRunning()) this.plannerTest.cancel((busy: boolean): void =>
           ui.chatBusy(this.chatDisplay.setPlannerBusy(busy))); }
@@ -580,7 +588,7 @@ export class MainPageBundle {
     this.data = this.model.createDataBundle(this.homeComfortChatStore, context, this.aiAccess);
     this.agent = this.model.createAgentViewModel(this.dependencies);
     this.chatSystemPrompt = this.data.createChatSystemPrompt(bootstrapContext,
-      (): string => this.agent.routingPromptBlock());
+      (): string => MainCompositionRoot.mainAgentRoutingBlock((): string => this.agent.routingPromptBlock()));
     this.settingsNavigation = MainCompositionRoot.createSettingsNavigationViewModel();
     this.syncProgressTimer = MainCompositionRoot.createSyncProgressTimer();
     this.imageEncoder = MainCompositionRoot.createImageEncoder();
@@ -623,6 +631,19 @@ export class MainCompositionRoot {
   }
   static createHomePageActions(home: MainHomeViewModel, bindings: HomePageActionBindings): HomePageActions {
     return new HomePageActions(home, bindings);
+  }
+  static createPhoneAgentTaskRunner(bindings: PhoneAgentTaskBindings): PhoneAgentTaskRunner {
+    return new PhoneAgentTaskRunner(bindings, new CloudModelClient(), nativeApi);
+  }
+  /** 把手机 GUI 工具注册进主聊天的工具表：模型即可在对话中调用 run_mobile_gui_task。 */
+  static registerPhoneGuiTaskTool(registry: ChatToolRegistry, port: PhoneGuiTaskPort): void {
+    registry.registerTool(createPhoneGuiTaskTool(port));
+  }
+  /** 主聊天 system prompt 的路由指引 = 领域 Agent 路由 + 手机操作工具说明。 */
+  static mainAgentRoutingBlock(agentRouting: () => string): string {
+    let routing = agentRouting();
+    let phoneGui = buildPhoneGuiRoutingPromptBlock();
+    return routing.length === 0 ? phoneGui : routing + '\n\n' + phoneGui;
   }
   static createHomeDataPageActions(data: MainDataLifecyclePort, initializer: HomeDataInitializerPort,
     home: MainHomeViewModel, foreground: AvatarForegroundViewModel, bindings: HomeDataPageActionBindings): HomeDataPageActions {

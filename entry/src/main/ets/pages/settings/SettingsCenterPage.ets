@@ -549,6 +549,44 @@ export struct SettingsCenterPage {
     }.width('92%').padding(16).backgroundColor(AppTheme.background(Color.White)).borderRadius(18).margin({ top: 12 })
   }
 
+  @Builder SelfHdcTestEntry() {
+    Row() {
+      Text('HDC')
+        .fontSize(12)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppTheme.text(Color.White))
+        .width(44)
+        .height(44)
+        .textAlign(TextAlign.Center)
+        .backgroundColor(AppTheme.filledBackground('#287D75'))
+        .borderRadius(14)
+      Column() {
+        Text('手机 HDC')
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.text('#11182F'))
+          .width('100%')
+        Text(this.debugEnabled ? '连接设置 · 自控测试 · 手机任务日志' : '连接设置 · 自控测试')
+          .fontSize(12)
+          .fontColor(AppTheme.text('#7B8290'))
+          .width('100%')
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ top: 4 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      .margin({ left: 12, right: 10 })
+      Text('›').fontSize(28).fontColor(AppTheme.text('#8A93A3'))
+    }
+    .width('92%')
+    .padding(16)
+    .backgroundColor(AppTheme.background(Color.White))
+    .borderRadius(18)
+    .margin({ top: 12 })
+    .onClick(() => { router.pushUrl({ url: 'pages/settings/SelfHdcTestPage' }); })
+  }
+
   private userProfileEntrySubtitle(): string {
     return '姓名、年龄、籍贯、职业等基本信息（选填）';
   }
@@ -600,6 +638,7 @@ export struct SettingsCenterPage {
       this.UserProfileEntryCard()
       HuaweiAccountCard({ sessionActive: this.huaweiAccountSessionActive })
       this.DebugSwitch()
+      this.SelfHdcTestEntry()
       Text('设置与服务')
         .fontSize(14)
         .fontWeight(FontWeight.Medium)

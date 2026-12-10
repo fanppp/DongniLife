@@ -151,12 +151,14 @@ export class CloudModelPortAdapter implements ModelPort {
 
 export class ChatToolRuntimeAdapter implements RuntimeTool {
   definition: ModelToolDefinition;
+  timeoutMs?: number;
   private tool: ChatTool;
   private context: ChatToolExecutionContext;
 
   constructor(tool: ChatTool, context: ChatToolExecutionContext) {
     this.tool = tool;
     this.context = context;
+    this.timeoutMs = tool.timeoutMs;
     this.definition = {
       name: tool.name,
       description: tool.description,

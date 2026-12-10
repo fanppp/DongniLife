@@ -18,8 +18,14 @@ import { ensureAiGeneratedTextNotice } from '../../utils/AiGeneratedContent';
 import {
   HomeTaskSuggestion,
   HomeTaskSuggestionEvidence,
-  homeTaskSuggestionCategoryLabel
+  homeTaskSuggestionCategoryLabel,
+  buildHomeTaskExecutionRequest,
+  buildQwenTaskHandoff,
+  homeTaskShortDraft,
+  homeTaskExecutionDescription,
+  HOME_TASK_DESCRIPTION_LIMIT
 } from './HomeTaskSuggestion';
+import { HomeTaskExecutionSheet } from '../../components/HomeTaskExecutionSheet';
 import { HomeComfortChatMessage, HomeComfortConcern } from './HomeEmotionalSupport';
 import { RecCardAction, RecPoolItem, REC_FEEDBACK_USEFUL, REC_FEEDBACK_DISMISSED, REC_FEEDBACK_COMPLETED } from '../../recommend/RecTypes';
 import { CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA, CHAT_IMAGE_ATTACHMENT_SOURCE_ALBUM,
@@ -57,6 +63,8 @@ export struct HomePage {
   onSendComfortMessage: (concern: HomeComfortConcern, history: HomeComfortChatMessage[]) => Promise<string> =
     async (concern: HomeComfortConcern, history: HomeComfortChatMessage[]): Promise<string> => '';
   onSetRecommendationCompleted: (id: string, completed: boolean) => void = (id: string, completed: boolean) => {};
+  onExecuteAgentTask: (taskDescription: string, keepTargetAppAfterFinish: boolean) => Promise<void> =
+    async (taskDescription: string, keepTargetAppAfterFinish: boolean) => {};
   @Prop momentRecommendations: RecPoolItem[] = [];
   @Prop momentFeedbackHistory: RecPoolItem[] = [];
   @State momentHistoryVisible: boolean = false;
@@ -77,6 +85,11 @@ export struct HomePage {
   @State selectedTaskSuggestionId: string = '';
   @State selectedRecommendationCompletedOverrideId: string = '';
   @State selectedRecommendationCompletedOverrideValue: boolean = false;
+  @State agentTaskDraft: string = '';
+  @State agentTaskSubmitting: boolean = false;
+  @State agentTaskSubmittingAction: string = '';
+  @State private executionSheetOpen: boolean = false;
+  @State private executionCandidate: HomeTaskSuggestion = { id: '', title: '', task: '', reason: '', category: 'life', evidence: [] };
   @State showAllRecommendations: boolean = false;
   private calendarWeekDialogOpen: boolean = false;
   private mailDialogOpen: boolean = false;
@@ -1183,6 +1196,7 @@ export struct HomePage {
     this.selectedRecommendationId = item.id;
     this.selectedRecommendationCompletedOverrideId = item.id;
     this.selectedRecommendationCompletedOverrideValue = item.completed;
+    this.agentTaskDraft = homeTaskShortDraft(item.agentTask, item.title);
   }
 
   private closeRecommendationDetail(): void {
@@ -1350,6 +1364,54 @@ export struct HomePage {
     this.onSetRecommendationCompleted(item.id, completed);
   }
 
+  private buildQwenCollaborationTask(task: string): string {
+    return buildQwenTaskHandoff(task);
+  }
+
+  private agentTaskButtonLabel(action: string, idleLabel: string): string {
+    return this.agentTaskSubmitting && this.agentTaskSubmittingAction === action ? '下发中' : idleLabel;
+  }
+
+  private async submitAgentTask(taskDescription: string, keepTargetAppAfterFinish: boolean,
+    submittingAction: string): Promise<boolean> {
+    let task = taskDescription.trim();
+    if (task.length === 0) {
+      showToastSafely('请输入要执行的任务', 1200);
+      return false;
+    }
+    if (this.agentTaskSubmitting) {
+      return false;
+    }
+    this.agentTaskSubmitting = true;
+    this.agentTaskSubmittingAction = submittingAction;
+    try {
+      await this.onExecuteAgentTask(task, keepTargetAppAfterFinish);
+      this.closeRecommendationDetail();
+      this.closeTaskSuggestionDetail();
+      return true;
+    } catch (e) {
+      let err = e as Error;
+      showToastSafely('任务下发失败：' + err.message, 1800);
+      AppLogger.errorCause('HomeSuggestion', 'Dispatch failed action=' + submittingAction, err);
+      return false;
+    } finally {
+      this.agentTaskSubmitting = false;
+      this.agentTaskSubmittingAction = '';
+    }
+  }
+
+  private async executeAgentTask(): Promise<void> {
+    try {
+      await this.submitAgentTask(homeTaskExecutionDescription(this.agentTaskDraft), false, 'execute');
+    } catch (e) { showToastSafely((e as Error).message, 1800); }
+  }
+
+  private async executeQwenAgentTask(): Promise<void> {
+    try {
+      await this.submitAgentTask(this.buildQwenCollaborationTask(this.agentTaskDraft), true, 'qwen');
+    } catch (e) { showToastSafely((e as Error).message, 1800); }
+  }
+
   @Builder RecommendationFilterButton(label: string, showAll: boolean) {
     Text(label)
       .fontSize(12)
@@ -1475,6 +1537,25 @@ export struct HomePage {
     return this.taskSuggestionError.length > 0 ? '重试' : '生成推荐';
   }
 
+  private executeTaskSuggestion(item: HomeTaskSuggestion): void {
+    if (this.agentTaskSubmitting || this.executionSheetOpen) { return; }
+    this.executionCandidate = item;
+    this.executionSheetOpen = true;
+  }
+
+  @Builder TaskExecutionSheetContent() {
+    HomeTaskExecutionSheet({ suggestion: this.executionCandidate,
+      onExecute: async (method: string, draft: string): Promise<boolean> => {
+        let request = buildHomeTaskExecutionRequest(this.executionCandidate, method, draft);
+        AppLogger.info('HomeSuggestion', 'DISPATCH route=' + method + ' id=' + this.executionCandidate.id +
+          ' chars=' + request.taskDescription.length.toString());
+        let success = await this.submitAgentTask(request.taskDescription, request.keepTargetAppAfterFinish,
+          'guess-' + this.executionCandidate.id);
+        if (success) { this.executionSheetOpen = false; }
+        return success;
+      } })
+  }
+
   private openTaskSuggestionDetail(item: HomeTaskSuggestion): void {
     this.selectedTaskSuggestionId = item.id;
   }
@@ -1528,6 +1609,19 @@ export struct HomePage {
           .fontColor(AppTheme.text(this.taskSuggestionAccent(item.category)))
           .layoutWeight(1)
           .maxLines(1)
+        Button(this.agentTaskButtonLabel('guess-' + item.id, '执行'))
+          .width(58)
+          .height(24)
+          .padding(0)
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(AppTheme.text(this.agentTaskSubmitting ? '#A4A8B3' : this.taskSuggestionAccent(item.category)))
+          .backgroundColor(AppTheme.background(this.agentTaskSubmitting ? '#F1F2F5' : this.taskSuggestionTint(item.category)))
+          .borderRadius(12)
+          .enabled(!this.agentTaskSubmitting)
+          .onClick(() => {
+            this.executeTaskSuggestion(item);
+          })
       }
       .width('100%')
       .margin({ top: 12 })
@@ -1734,6 +1828,24 @@ export struct HomePage {
       .layoutWeight(1)
       .scrollBar(BarState.Off)
 
+      Column() {
+        Button(this.agentTaskButtonLabel('guess-' + item.id, '执行这个任务'))
+          .width('100%')
+          .height(48)
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.text(Color.White))
+          .backgroundColor(AppTheme.filledBackground(this.agentTaskSubmitting ? '#B6BDD0' : this.taskSuggestionAccent(item.category)))
+          .borderRadius(16)
+          .enabled(!this.agentTaskSubmitting)
+          .onClick(() => {
+            this.executeTaskSuggestion(item);
+          })
+      }
+      .width('100%')
+      .padding({ left: 18, right: 18, top: 10, bottom: 16 })
+      .backgroundColor(AppTheme.background(Color.White))
+      .shadow({ radius: 14, color: AppTheme.shadow('#12000000'), offsetX: 0, offsetY: -5 })
     }
     .width('100%')
     .height('100%')
@@ -2094,6 +2206,62 @@ export struct HomePage {
           }.width('100%').constraintSize({ maxHeight: 240 }).scrollBar(BarState.Auto).margin({ top: 12 })
         }
         this.RecommendationCompletedCheckbox(item)
+        if (item.agentTask.length > 0) {
+          Column() {
+            Text('执行任务')
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(AppTheme.text('#151A28'))
+              .width('100%')
+            TextArea({ placeholder: '一句话，只做一件事（最多60字）', text: this.agentTaskDraft })
+              .maxLength(HOME_TASK_DESCRIPTION_LIMIT)
+              .placeholderColor($r('app.color.ui_text_placeholder'))
+              .caretColor($r('app.color.ui_accent_blue'))
+              .width('100%')
+              .height(56)
+              .fontSize(14)
+              .lineHeight(20)
+              .fontColor(AppTheme.text('#222B3A'))
+              .backgroundColor(AppTheme.inputBackground())
+              .borderRadius(12)
+              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+              .margin({ top: 10 })
+              .onChange((value: string) => {
+                this.agentTaskDraft = value;
+              })
+            Row({ space: 10 }) {
+              Button(this.agentTaskButtonLabel('execute', '执行'))
+                .layoutWeight(1)
+                .height(44)
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(AppTheme.text(Color.White))
+                .backgroundColor(AppTheme.filledBackground(this.agentTaskSubmitting ? '#A9B7E9' : item.color))
+                .borderRadius(14)
+                .enabled(!this.agentTaskSubmitting)
+                .onClick(() => {
+                  this.executeAgentTask();
+                })
+              Button(this.agentTaskButtonLabel('qwen', '与千问协同'))
+                .layoutWeight(1)
+                .height(44)
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(AppTheme.text(Color.White))
+                .backgroundColor(AppTheme.filledBackground(this.agentTaskSubmitting ? '#A9B7E9' : item.color))
+                .borderRadius(14)
+                .enabled(!this.agentTaskSubmitting)
+                .onClick(() => {
+                  this.executeQwenAgentTask();
+                })
+            }
+              .width('100%')
+              .margin({ top: 12 })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+          .margin({ top: 18 })
+        }
       }
       .alignItems(HorizontalAlign.Start)
       .width('88%')
@@ -2278,5 +2446,11 @@ export struct HomePage {
     .width('100%')
     .height('100%')
     .backgroundColor(AppTheme.background(Color.White))
+    .bindSheet($$this.executionSheetOpen, this.TaskExecutionSheetContent(), {
+      height: SheetSize.FIT_CONTENT,
+      title: { title: '选择执行方式' },
+      backgroundColor: AppTheme.background('#FFFFFF'),
+      showClose: true
+    })
   }
 }

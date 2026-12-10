@@ -69,7 +69,7 @@ export class PageResourceCoordinator implements PageResourcePort {
       { name: 'sync-readiness', run: a.readiness }, { name: 'sync-operation', run: a.syncInvalidate },
       { name: 'mail', run: a.mail }, { name: 'data-sync', run: a.dataSync }, { name: 'avatar', run: a.avatar },
       { name: 'profile-share', run: a.profileCancel }, { name: 'home-ai', run: a.homeCancel },
-      { name: 'chat', run: a.chatCancel }, { name: 'voice', run: a.voice }, { name: 'sync-timer', run: a.syncTimer },
+      { name: 'chat', run: a.chatHide === undefined ? a.chatCancel : a.chatHide }, { name: 'voice', run: a.voice }, { name: 'sync-timer', run: a.syncTimer },
       { name: 'agent', run: a.agentCancel },
       { name: 'status-bar', run: a.statusBar }, { name: 'home-timer', run: a.homeTimer }
     ]);

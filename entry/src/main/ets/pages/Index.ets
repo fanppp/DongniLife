@@ -106,6 +106,12 @@ import { ProfileShareSnapshotInput } from '../ports/share/ProfileShareSnapshotPo
 import { ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
 import { ProfileShareActions } from '../services/share/ProfileShareActions';
 import { AgentNavigationActions } from '../services/agent/AgentNavigationActions';
+import { PhoneAgentTaskRunner } from '../services/agent/PhoneAgentTaskRunner';
+import {
+  PHONE_GUI_TASK_KEEP_ALIVE_MS,
+  PhoneGuiTaskRequest,
+  PhoneGuiTaskRunResult
+} from '../agents/phone/PhoneGuiTaskTool';
 import { ShareImageNavigationPort, PENDING_SHARE_IMAGE_REQUEST_KEY,
   SHARE_MEMORY_SAVE_REQUEST_KEY } from '../ports/share/ShareImageNavigationPort';
 import { AGENT_ROUTE_REQUEST_KEY } from '../ports/agent/AgentRoutePort';
@@ -257,6 +263,16 @@ struct Index {
   private readonly pageWindow: PageWindowViewModel = this.pageBundle.pageWindow;
   private readonly mainSettings: MainSettingsPort = this.pageBundle.mainSettings;
   private readonly aiAccess: AiAccessPort = this.pageBundle.aiAccess;
+  // 首页「操控手机完成 / 千问协同完成」与聊天工具 run_mobile_gui_task 共用的执行器，日志进聊天调试日志。
+  private readonly phoneAgentTaskRunner: PhoneAgentTaskRunner = MainCompositionRoot.createPhoneAgentTaskRunner({
+    context: (): common.UIAbilityContext => getContext(this) as common.UIAbilityContext,
+    uiContext: (): UIContext => this.getUIContext(),
+    filesDir: (): string => this.filesDir,
+    ensureLogin: (): boolean => this.aiAccess.ensure(true),
+    log: (message: string): void => this.appendCloudLog(message),
+    approve: (response: string): Promise<boolean> => this.approveCloudAgentResponse(response),
+    keepAlive: (): void => this.extendChatDeadline()
+  });
   private readonly collectionReminder: CollectionReminderPort = this.pageBundle.collectionReminder;
   private readonly mainAgentViewModel: MainAgentViewModel = this.pageBundle.agent;
   private readonly agentPageActions: AgentPageActions = MainCompositionRoot.createAgentPageActions(this.mainAgentViewModel);
@@ -548,6 +564,7 @@ struct Index {
   }
 
   private initAgents(): void {
+    this.registerPhoneGuiTaskTool();
     if (this.filesDir.length === 0) {
       dataManagerWarn('initAgents skipped: filesDir is empty');
       return;
@@ -555,6 +572,24 @@ struct Index {
     this.agentPageActions.initialize(this.filesDir);
     this.refreshAgentOverviews();
     dataManagerInfo('initAgents done: agents=' + this.agentPageActions.overviews().length);
+  }
+
+  /** 把手机 GUI 工具接入主 Agent：模型可在对话中调用，执行前弹窗确认，结束后把实际操作结果返回给模型。 */
+  private registerPhoneGuiTaskTool(): void {
+    MainCompositionRoot.registerPhoneGuiTaskTool(this.pageDependencies.chatTools(), {
+      confirm: async (request: PhoneGuiTaskRequest): Promise<boolean> => {
+        return await PageDialogService.confirmPhoneGuiTask(request.task, request.maxSteps);
+      },
+      run: async (request: PhoneGuiTaskRequest): Promise<PhoneGuiTaskRunResult> => {
+        return await this.phoneAgentTaskRunner.runGuiTask(request);
+      },
+      cancel: (): void => { this.phoneAgentTaskRunner.cancelIfActive(); },
+      extendDeadline: (durationMs: number): boolean => this.chatBundle.runState.extendDeadline(durationMs)
+    });
+  }
+
+  private extendChatDeadline(): void {
+    this.chatBundle.runState.extendDeadline(PHONE_GUI_TASK_KEEP_ALIVE_MS);
   }
 
   private initRecService(): void {
@@ -1081,6 +1116,8 @@ struct Index {
     return this.pageBundle.pageResources(this.chatBundle, this.recommendation, this.profileShareViewModel, {
       chatBusy: (busy: boolean): void => { this.cloudThinking = busy; },
       chatCancelled: (): void => this.appendCloudLog('ReAct 云端聊天取消：已中断当前 HTTP 请求。'),
+      // 手机 GUI 任务执行期间页面会隐藏（目标应用在前台），此时不能取消对话，否则工具调用会被连带停掉。
+      chatCancelAllowed: (): boolean => !this.phoneAgentTaskRunner.isGuiTaskActive(),
       report: (phase: string, name: string, error: Error): void => AppLogger.warnCause('PageLifecycle', phase + ' ' + name + ' failed', error)
     });
   }
@@ -1163,6 +1200,16 @@ struct Index {
       // 登录后补上此前静默跳过的首页生成，不恢复被拦截的消息或任务。
       this.initializeStartupServices();
       return;
+    }
+    // 登录失效后不再允许手机 Agent 继续操作其他应用。
+    this.phoneAgentTaskRunner.cancelIfActive();
+  }
+
+  /** 首页推荐与「猜你喜欢」的任务下发：千问协同在发送后停留千问，其余任务完成后回到本应用。 */
+  private async runHomeRecommendationAgentTask(taskText: string, keepTargetAppAfterFinish: boolean): Promise<void> {
+    let result = await this.phoneAgentTaskRunner.submit(taskText, !keepTargetAppAfterFinish);
+    if (!result.success) {
+      throw new Error(result.error.length > 0 ? result.error : '云端 Agent 后端未就绪');
     }
   }
 
@@ -1410,6 +1457,9 @@ struct Index {
         },
         onSetRecommendationCompleted: (id: string, completed: boolean) => {
           this.setHomeRecommendationCompleted(id, completed);
+        },
+        onExecuteAgentTask: async (taskDescription: string, keepTargetAppAfterFinish: boolean) => {
+          await this.runHomeRecommendationAgentTask(taskDescription, keepTargetAppAfterFinish);
         },
         avatarVersions: this.homeData.avatarVersions,
         onGenerateAvatar: async (mode: AvatarGenerationMode, sourceImage: string) => {

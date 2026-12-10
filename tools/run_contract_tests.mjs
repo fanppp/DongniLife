@@ -250,10 +250,20 @@ const accountWatcherEnd = indexConsentSource.indexOf('  private async initialize
 assert.ok(accountWatcherStart >= 0 && accountWatcherEnd > accountWatcherStart);
 const accountWatcherCode = stripTypeScriptTypes(`const AiServiceAccess = { isAllowed: () => globalThis.__accountAllowed !== false };\n` +
   `const runPageCleanup = globalThis.__runPageCleanup, AppLogger = { warnCause() {} }, MAIN_VOICE_OWNER_ID = 'main-index';\n` +
-  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.avatarActions = { invalidate() {} }; this.mainAvatar = this.avatarActions; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
+  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.avatarActions = { invalidate() {} }; this.mainAvatar = this.avatarActions; this.agentCancels = 0; this.phoneAgentTaskRunner = { cancelIfActive: () => { this.agentCancels++; } }; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
   indexConsentSource.slice(accountWatcherStart, accountWatcherEnd) + `}\nexport { AccountWatcherTest };`, { mode: 'strip' });
 globalThis.__runPageCleanup = runPageCleanup;
 const { AccountWatcherTest } = await import(`data:text/javascript;base64,${Buffer.from(accountWatcherCode).toString('base64')}`);
+// 手机 GUI 工具（参考上游 MobileGuiTaskTool）：纯模块，依赖只有 JSON 兼容层和千问交接句的领域函数。
+const stripImports = (source) => source.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+let phoneGuiToolSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agents/phone/PhoneGuiTaskTool.ets', import.meta.url), 'utf8'));
+const handoffDomainSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/domain/home/HomeTaskSuggestion.ets', import.meta.url), 'utf8'));
+const { createPhoneGuiTaskTool, normalizePhoneGuiTaskArguments, phoneGuiTaskTerminalResultMessage, phoneGuiTaskRunResult,
+  buildPhoneGuiRoutingPromptBlock, createPhoneGuiTaskConfirmationCancelledError, PHONE_GUI_TASK_CONFIRM_WAIT_MS } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n' +
+  handoffDomainSource + '\n' + phoneGuiToolSource, { mode: 'strip' })).toString('base64')}`);
+let phoneRunnerSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/PhoneAgentTaskRunner.ets', import.meta.url), 'utf8');
+phoneRunnerSource = phoneRunnerSource.slice(phoneRunnerSource.indexOf('export function classifyPhoneGuiTaskFailure('));
+const { classifyPhoneGuiTaskFailure } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(phoneRunnerSource, { mode: 'strip' })).toString('base64')}`);
 const compositionSource = await fs.readFile(new URL('../entry/src/main/ets/composition/MainCompositionRoot.ets', import.meta.url), 'utf8');
 const modelBundleStart = compositionSource.indexOf('export class MainModelBundle {');
 const modelBundleEnd = compositionSource.indexOf('export class MainPageDependencies', modelBundleStart);
@@ -2294,6 +2304,8 @@ const tests = [
     data.createAvatarForeground = () => created.avatarForeground = {};
     model.createPlannerTestViewModel = preflight => { created.plannerPreflight = preflight; return created.planner = {}; };
     globalThis.__pageBundleRoot = root;
+    // 有意变更：主聊天路由块 = 领域 Agent 路由 + 手机操作工具说明（run_mobile_gui_task）
+    root.mainAgentRoutingBlock = agentRouting => agentRouting() + '\n\n' + buildPhoneGuiRoutingPromptBlock();
     const { MainPageBundle } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
     const bundle = new MainPageBundle(context, bootstrapContext, uiContext, attachmentContext, voiceHost, resources);
     assert.equal(bundle.homeComfortChatStore, conversation);
@@ -2331,12 +2343,21 @@ const tests = [
     bundle.chatDisplay.dispose = () => cleanupEvents.push('display-dispose');
     bundle.avatar.settleCleanup = clean; bundle.avatarForeground.settleCleanup = clean;
     bundle.plannerTest.settleCleanup = clean; bundle.profileKnockShare.settleCleanup = clean;
+    let chatCancelAllowed = true;
     const ui = { chatBusy: value => cleanupEvents.push(['busy', value]),
-      chatCancelled: () => cleanupEvents.push('chat-log'), report() {} };
+      chatCancelled: () => cleanupEvents.push('chat-log'), report() {},
+      chatCancelAllowed: () => chatCancelAllowed };
     const coordinator = bundle.pageResources(chat, rec, profile, ui);
     assert.equal(bundle.pageResources(chat, rec, profile, {}), coordinator);
     assert.equal(creations, 1);
     assert.throws(() => resourceActions.chatCancel(), /planner cancel/);
+    assert.deepEqual(cleanupEvents, [['busy', false], 'chat-cancel', 'chat-log']);
+    // 页面隐藏：默认同样取消聊天；手机 GUI 任务执行期间保留对话（有意变更：对话取消会连带停掉手机操作）
+    cleanupEvents.length = 0;
+    chatCancelAllowed = false; resourceActions.chatHide();
+    assert.deepEqual(cleanupEvents, []);
+    chatCancelAllowed = true;
+    assert.throws(() => resourceActions.chatHide(), /planner cancel/);
     assert.deepEqual(cleanupEvents, [['busy', false], 'chat-cancel', 'chat-log']);
     cleanupEvents.length = 0;
     assert.throws(() => resourceActions.chatDispose(), /planner cancel/);
@@ -2377,7 +2398,7 @@ const tests = [
     assert.equal(await resourceActions.settleChat(), false);
     assert.equal(bundle.chatSystemPrompt, created.prompt);
     assert.equal(created.prompt.host, bootstrapContext);
-    routing = 'updated'; assert.equal(created.prompt.readRouting(), 'updated');
+    routing = 'updated'; assert.equal(created.prompt.readRouting(), 'updated\n\n' + buildPhoneGuiRoutingPromptBlock());
     const key = () => 'key', publish = () => {}, log = () => {};
     assert.equal(bundle.createRecommendation(key, publish, log), created.recommendation);
     const [recDeps, recContext, readMemory, recKey, recPublish, recLog] = created.recommendation.args;
@@ -9656,6 +9677,8 @@ const tests = [
       watcher.onAiAccountSessionChanged();
       assert.deepEqual(calls, ['readiness', 'sync', 'mail', 'data', 'share', 'home', 'chat', 'revoke', 'voice']);
       assert.equal(avatarInvalidations, 1);
+      // 登录失效后不再允许手机 Agent 继续操作其他应用（有意变更：新增取消信号）
+      assert.equal(watcher.agentCancels, 1);
     } finally { globalThis.__accountAllowed = true; }
   }],
   ['SYNC-QUICK-02 account change invalidates a pending source command', async () => {
@@ -9671,6 +9694,7 @@ const tests = [
     assert.equal(watcher.starts, 1);
     assert.equal(watcher.pageLifecycle.accountGeneration, 1);
     assert.equal(runs, 0);
+    assert.equal(watcher.agentCancels, 0);
   }],
   ['SYNC-QUICK-01 serializes source commands and suppresses stale readiness errors', async () => {
     let release, rejectReadiness, visible = true, runs = 0;
@@ -10668,6 +10692,210 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     assert.ok(!/fromPool\(moment, \d\)|fromSuggestions\(guess, \d\)/.test(publisher), 'snapshot carries all items (no count cap)');
     assert.ok(/momentIndex/.test(page) && /点击切换/.test(page), 'moment recommendations rotate on tap');
     assert.ok(/maxLines\(3\)/.test(page), 'desc is not truncated to 2 lines');
+  }],
+
+  ['QWEN-HANDOFF-01 Qwen collaboration keeps the upstream handoff: GUI agent opens Qwen, sends, and stays there', async () => {
+    const root = new URL('../entry/src/main/', import.meta.url);
+    const read = async (rel) => fs.readFile(new URL(rel, root), 'utf8');
+    // 领域层：千问路由 = 打开千问新对话发送需求并停留；手机路由完成后回到本应用
+    let domain = await read('ets/domain/home/HomeTaskSuggestion.ets');
+    domain = domain.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+    const handoff = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const stringifyJsonCompat = JSON.stringify, parseJsonCompat = JSON.parse;\n' + domain, { mode: 'strip' })).toString('base64')}`);
+    const item = { id: 'guess-1', title: '通勤背包', task: '在淘宝搜索300元以内的通勤背包', reason: '', category: 'shopping', evidence: [],
+      qwenSupported: true, qwenTask: '帮我找300元以内的通勤背包' };
+    const qwen = handoff.buildHomeTaskExecutionRequest(item, 'qwen', '帮我找300元以内的通勤背包');
+    assert.equal(qwen.keepTargetAppAfterFinish, true, 'Qwen handoff keeps the target app on screen');
+    assert.match(qwen.taskDescription, /在千问（com\.aliyun\.tongyi4ohos）新对话中发送消息/);
+    assert.match(qwen.taskDescription, /确认发出后结束手机操作并停留千问/);
+    const phone = handoff.buildHomeTaskExecutionRequest(item, 'phone', '在淘宝搜索300元以内的通勤背包');
+    assert.equal(phone.keepTargetAppAfterFinish, false, 'phone tasks return to this app when finished');
+    assert.throws(() => handoff.buildHomeTaskExecutionRequest(item, 'qwen', '点击淘宝首页的搜索框'), /去掉点击、滑动等手机操作步骤/);
+    assert.throws(() => handoff.buildHomeTaskExecutionRequest(item, 'qwen', '在京东买一个保温杯'), /请选择操控手机完成/);
+    // 首页：猜你喜欢「执行」→ 执行方式面板（操控手机 / 千问协同）→ onExecuteAgentTask
+    const home = await read('ets/pages/home/HomePage.ets');
+    assert.ok(/HomeTaskExecutionSheet\(\{ suggestion: this\.executionCandidate/.test(home), 'execution sheet is bound to the selected suggestion');
+    assert.ok(/buildHomeTaskExecutionRequest\(this\.executionCandidate, method, draft\)/.test(home), 'sheet draft goes through the shared request builder');
+    assert.match(home, /bindSheet\(\$\$this\.executionSheetOpen, this\.TaskExecutionSheetContent\(\)/);
+    assert.ok(/this\.executeTaskSuggestion\(item\)/.test(home), 'suggestion cards open the execution sheet');
+    assert.ok(/this\.buildQwenCollaborationTask\(this\.agentTaskDraft\), true, 'qwen'/.test(home), 'recommendation detail offers "与千问协同"');
+    // Index → services（Index 不直接持有模型客户端，符合架构门禁）
+    const index = await read('ets/pages/Index.ets');
+    assert.ok(/onExecuteAgentTask: async \(taskDescription: string, keepTargetAppAfterFinish: boolean\) => \{\s*await this\.runHomeRecommendationAgentTask\(taskDescription, keepTargetAppAfterFinish\);/.test(index));
+    assert.match(index, /this\.phoneAgentTaskRunner\.submit\(taskText, !keepTargetAppAfterFinish\)/);
+    // 执行链：设置守卫 → 手机自控会话 → 云端 Agent 循环（原版 AgentLoopRunner + selfhdc）
+    const runner = await read('ets/services/agent/PhoneAgentTaskRunner.ets');
+    assert.ok(/SelfHdcSetupGuard\.ensure\(/.test(runner) && /PHONE_HDC_SETUP_REQUIRED/.test(runner), 'missing phone HDC setup stops before connecting');
+    assert.ok(/new PhoneHdcRunSession\(/.test(runner) && /\.useDeviceBridgeForPhone\(bridge\)/.test(runner) && /\.runCloudTask\(task, returnOnSuccess\)/.test(runner));
+    assert.match(runner, /AgentExecutionController\.registerCloudCancelHandler\(/, 'floating window "终止" cancels the phone session');
+    const composition = await read('ets/composition/MainCompositionRoot.ets');
+    assert.match(composition, /new PhoneAgentTaskRunner\(bindings, new CloudModelClient\(\), nativeApi\)/);
+    // 入口与浮窗页面已注册；悬浮窗/后台长时任务由 EntryAbility 统一管理
+    const pages = JSON.parse(await read('resources/base/profile/main_pages.json')).src;
+    for (const page of ['pages/FloatWindow', 'pages/EdgeFlowWindow', 'pages/settings/SelfHdcTestPage', 'pages/settings/SelfHdcInputTestPage']) {
+      assert.ok(pages.includes(page), page + ' is routable');
+    }
+    const ability = await read('ets/entryability/EntryAbility.ets');
+    assert.match(ability, /AgentExecutionController\.setReturnToAppHandler\(/);
+    assert.match(ability, /backgroundTaskManager\.startBackgroundRunning\(/);
+    const settings = await read('ets/pages/settings/SettingsCenterPage.ets');
+    assert.ok(/this\.SelfHdcTestEntry\(\)/.test(settings) && /pages\/settings\/SelfHdcTestPage/.test(settings), '"我的" exposes 手机 HDC settings');
+  }],
+
+  ['TOOL-TIMEOUT-01 a long-running tool can opt out of the default per-call timeout', async () => {
+    // 真机复现过的问题：手机 GUI 任务被对话运行时的 30 秒工具级超时取消，模型据此回复"工具执行超时"。
+    const pluginHost = { async beforeToolCall(call) { return call; }, async afterToolCall(_call, result) { return result; } };
+    const slowTool = timeoutMs => ({ definition: { name: 'slow', description: 'slow', parameters: {} }, timeoutMs,
+      async execute(_id, _args, token) { await new Promise(resolve => setTimeout(resolve, 80)); token.throwIfCancelled();
+        return { content: 'slow-done', success: true, terminal: false }; } });
+    const run = async tool => {
+      const events = []; let calls = 0;
+      const model = { async complete() { calls++; return calls === 1 ?
+        { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'c1', name: 'slow', argumentsText: '{}' }] } :
+        { content: 'answer', finishReason: 'stop', toolCalls: [] }; }, cancel() {} };
+      const spec = { model: 'm', maxTokens: 10, temperature: 0, maxIterations: 3, stream: false, tools: [tool], toolTimeoutMs: 30 };
+      const result = await new AgentLoop({ model, pluginHost, emit: event => events.push(event) })
+        .run([{ role: 'user', content: 'q' }], spec, { runId: 'tool-timeout' }, new LoopCancellationToken(), {});
+      return { result, end: events.find(event => event.kind === 'tool_end') };
+    };
+    const timedOut = await run(slowTool(undefined));
+    assert.match(timedOut.end.content, /工具执行超时（30ms）/); assert.equal(timedOut.end.success, false);
+    assert.equal(timedOut.result.content, 'answer', 'a timed-out tool is reported to the model without ending the turn');
+    for (const override of [0, 500]) {
+      const finished = await run(slowTool(override));
+      assert.equal(finished.end.content, 'slow-done', 'timeoutMs=' + override + ' lets the tool finish');
+      assert.equal(finished.end.success, true);
+    }
+    // 手机 GUI 工具声明不受工具级超时限制，并经运行时适配器透传
+    const phoneTool = createPhoneGuiTaskTool({ confirm: async () => false,
+      run: async () => { throw new Error('not executed'); }, cancel: () => {} });
+    assert.equal(phoneTool.timeoutMs, 0);
+    const runtimeAdapters = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AgentRuntimeAdapters.ets', import.meta.url), 'utf8');
+    assert.match(runtimeAdapters, /this\.timeoutMs = tool\.timeoutMs;/);
+  }],
+
+  ['PHONE-GUI-TOOL-01 chat drives the phone through run_mobile_gui_task only after user confirmation', async () => {
+    // 参数规整：task 必填；max_steps 缺省 20、非正数回退 20、超过 50 截断（沿用上游规则）
+    assert.deepEqual(normalizePhoneGuiTaskArguments('{"task":"  在淘宝搜索背包  "}').request, { task: '在淘宝搜索背包', maxSteps: 20 });
+    assert.equal(normalizePhoneGuiTaskArguments('{"task":"a","max_steps":0}').request.maxSteps, 20);
+    assert.equal(normalizePhoneGuiTaskArguments('{"task":"a","max_steps":999}').request.maxSteps, 50);
+    assert.equal(normalizePhoneGuiTaskArguments('{"max_steps":3}').errorCode, 'invalid_arguments');
+    assert.equal(normalizePhoneGuiTaskArguments('{"task":"a","extra":1}').errorCode, 'invalid_arguments');
+    const parse = text => JSON.parse(text);
+    const done = phoneGuiTaskRunResult(true, 'success', '', '', false, '在 淘宝 中依次执行：click 搜索框', true, '淘宝',
+      'com.taobao.taobao4hmos', ['click 搜索框']);
+    let calls = [];
+    const makePort = overrides => Object.assign({ confirm: async () => { calls.push('confirm'); return true; },
+      run: async request => { calls.push('run:' + request.maxSteps); return done; },
+      cancel: () => calls.push('cancel'), extendDeadline: ms => { calls.push('extend:' + ms); return true; } }, overrides);
+    // 用户确认 → 执行 → 目标应用和实际动作作为事实返回给模型；等待确认前先延长本轮时限
+    const ok = parse(await createPhoneGuiTaskTool(makePort()).execute('{"task":"在淘宝搜索背包","max_steps":12}', {}));
+    assert.equal(ok.ok, true); assert.equal(ok.target_app, '淘宝'); assert.deepEqual(ok.actions, ['click 搜索框']);
+    assert.equal(ok.returned_to_app, true); assert.equal(ok.error, undefined);
+    assert.deepEqual(calls, ['extend:' + PHONE_GUI_TASK_CONFIRM_WAIT_MS, 'confirm', 'run:12']);
+    // 用户拒绝：不操作手机，并终止本轮，模型不能再发起同一任务
+    calls = [];
+    const rejected = parse(await createPhoneGuiTaskTool(makePort({ confirm: async () => { calls.push('confirm'); return false; } }))
+      .execute('{"task":"在淘宝下单"}', {}));
+    assert.equal(rejected.status, 'rejected'); assert.equal(rejected.error_code, 'user_rejected');
+    assert.deepEqual(calls, ['extend:' + PHONE_GUI_TASK_CONFIRM_WAIT_MS, 'confirm']);
+    assert.match(phoneGuiTaskTerminalResultMessage(JSON.stringify(rejected)), /拒绝执行手机 GUI 任务/);
+    // 用户关闭确认弹窗：按取消处理并终止本轮
+    calls = [];
+    const cancelled = parse(await createPhoneGuiTaskTool(makePort({ confirm: async () => { throw createPhoneGuiTaskConfirmationCancelledError(); } }))
+      .execute('{"task":"在淘宝下单"}', {}));
+    assert.equal(cancelled.status, 'cancelled'); assert.equal(cancelled.error_code, 'user_cancelled');
+    assert.match(phoneGuiTaskTerminalResultMessage(JSON.stringify(cancelled)), /已取消手机 GUI 任务/);
+    assert.equal(calls.some(name => name.startsWith('run:')), false);
+    // 执行失败：返回可恢复的技术错误交给模型答复，不属于终止态
+    const failed = parse(await createPhoneGuiTaskTool(makePort({ run: async () => { throw new Error('PHONE_HDC_SETUP_REQUIRED: 请先配置手机 HDC'); } }))
+      .execute('{"task":"在淘宝下单"}', {}));
+    assert.equal(failed.ok, false); assert.equal(failed.recoverable, true); assert.match(failed.error, /PHONE_HDC_SETUP_REQUIRED/);
+    assert.equal(phoneGuiTaskTerminalResultMessage(JSON.stringify(failed)), null);
+    // 聊天被停止 → 同步取消手机操作
+    let cancelListener = null; calls = [];
+    const token = { isCancelled: false, throwIfCancelled() {}, onCancel: listener => { cancelListener = listener; return () => {}; } };
+    let finishRun;
+    const pending = createPhoneGuiTaskTool(makePort({ run: () => new Promise(resolve => { finishRun = resolve; }) }))
+      .execute('{"task":"在淘宝下单"}', { cancellation: token });
+    assert.equal(typeof cancelListener, 'function', 'cancellation is subscribed before waiting for confirmation');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    cancelListener(); assert.equal(calls.includes('cancel'), true);
+    finishRun(done); await pending;
+    // 失败分类沿用上游规则，并识别手机自控链路的错误码
+    assert.equal(classifyPhoneGuiTaskFailure('PHONE_HDC_SETUP_REQUIRED: x'), 'hdc_settings_required');
+    assert.equal(classifyPhoneGuiTaskFailure('PHONE_AGENT_CLOUD_CONFIG: x'), 'cloud_config_missing');
+    assert.equal(classifyPhoneGuiTaskFailure('PHONE_AGENT_MAX_STEPS: 未在 20 步内完成任务'), 'timeout');
+    assert.equal(classifyPhoneGuiTaskFailure('Planner output missing app_name/package_name'), 'planner_unavailable');
+    assert.equal(classifyPhoneGuiTaskFailure('boom'), 'workflow_failed');
+    // 路由说明：何时调用、写明停止点、千问交接句
+    const routing = buildPhoneGuiRoutingPromptBlock();
+    assert.match(routing, /run_mobile_gui_task/); assert.match(routing, /com\.aliyun\.tongyi4ohos/); assert.match(routing, /不下单/);
+    const root = new URL('../entry/src/main/', import.meta.url);
+    const read = async (rel) => fs.readFile(new URL(rel, root), 'utf8');
+    const index = await read('ets/pages/Index.ets');
+    assert.match(index, /private registerPhoneGuiTaskTool\(\): void \{[\s\S]*?MainCompositionRoot\.registerPhoneGuiTaskTool\(this\.pageDependencies\.chatTools\(\), \{/);
+    assert.match(index, /this\.registerPhoneGuiTaskTool\(\);/);
+    assert.match(index, /return await PageDialogService\.confirmPhoneGuiTask\(request\.task, request\.maxSteps\);/);
+    assert.match(index, /cancel: \(\): void => \{ this\.phoneAgentTaskRunner\.cancelIfActive\(\); \}/);
+    assert.match(index, /keepAlive: \(\): void => this\.extendChatDeadline\(\)/);
+    // 真机复现过的问题：手机任务把目标应用切到前台 → 页面隐藏流程取消聊天 → 聊天取消又停掉手机任务。
+    // 修复：任务执行期间页面隐藏不再取消聊天；注销登录、页面销毁仍然取消。
+    assert.match(index, /chatCancelAllowed: \(\): boolean => !this\.phoneAgentTaskRunner\.isGuiTaskActive\(\)/);
+    const composition = await read('ets/composition/MainCompositionRoot.ets');
+    assert.match(composition, /registry\.registerTool\(createPhoneGuiTaskTool\(port\)\)/);
+    assert.match(composition, /chatHide: \(\): void => \{ if \(ui\.chatCancelAllowed\(\)\) cancelChat\(\); \}/);
+    const seen = []; const noop = () => {};
+    const hideActions = { report: noop, settleChat: async () => true, chatRevoke: noop,
+      chatCancel: () => seen.push('cancel'), chatHide: () => seen.push('hide') };
+    for (const name of ['shareHide', 'recommendationHide', 'readiness', 'syncInvalidate', 'mail', 'dataSync', 'avatar',
+      'profileCancel', 'homeCancel', 'voice', 'syncTimer', 'agentCancel', 'statusBar', 'homeTimer']) hideActions[name] = noop;
+    const hiding = new PageResourceCoordinator(hideActions);
+    hiding.hide(); await hiding.waitForPendingCleanup();
+    assert.deepEqual(seen, ['hide'], 'page hide uses the hide-phase chat action, not the cancel action');
+    delete hideActions.chatHide; seen.length = 0;
+    new PageResourceCoordinator(hideActions).hide();
+    assert.deepEqual(seen, ['cancel'], 'without a hide-phase action the chat is cancelled as before');
+    seen.length = 0;
+    new PageResourceCoordinator(hideActions).accountChanged(false);
+    assert.deepEqual(seen, ['cancel'], 'logout still cancels the chat regardless of the hide-phase action');
+    assert.match(composition, /MainCompositionRoot\.mainAgentRoutingBlock\(\(\): string => this\.agent\.routingPromptBlock\(\)\)/);
+    const runner = await read('ets/services/agent/PhoneAgentTaskRunner.ets');
+    assert.match(runner, /async runGuiTask\(request: PhoneGuiTaskRequest\): Promise<PhoneGuiTaskRunResult>/);
+    assert.match(runner, /phoneRunner\.useMaxSteps\(maxSteps\)/);
+    const dialog = await read('ets/utils/PageDialogService.ets');
+    assert.match(dialog, /'拒绝', '执行', '#ff0000', '#00cc00', true\)/);
+    const loop = await read('ets/utils/AgentLoopRunner.ets');
+    assert.equal((loop.match(/for \(let i = 0; i < this\.maxSteps; i\+\+\)/g) || []).length, 2, 'both agent loops honour the requested step limit');
+    assert.match(loop, /lastRunSummary\(\): AgentRunSummary/);
+  }],
+
+  ['CHAT-DEADLINE-01 a long-running device tool extends the chat deadline without changing other turns', async () => {
+    let now = 0; const timers = [];
+    const clock = { monotonicNow: () => now };
+    const scheduler = { schedule: (delay, callback) => { const timer = { delay, callback, cancelled: false }; timers.push(timer);
+      return { cancel: () => { timer.cancelled = true; } }; } };
+    const operation = new ManagedOperation('chat-gui', 'trace', { clock, scheduler, deadlineMs: 120000 });
+    assert.equal(operation.start(), true); assert.equal(timers[0].delay, 120000);
+    // 默认时限不变；只有工具显式续期才后移
+    now = 100000; assert.equal(operation.extendDeadline(90000), true);
+    assert.equal(timers[0].cancelled, true); assert.equal(timers[1].delay, 90000); assert.equal(operation.deadlineAt, 190000);
+    now = 125000; assert.equal(operation.cancellation.cancelled, false, 'original deadline no longer aborts an extended turn');
+    now = 190000; timers[1].callback();
+    assert.equal(operation.cancellation.cancelled, true); assert.equal(operation.cancellation.reason, 'timeout');
+    await operation.whenTerminal();
+    // 续期只会后移时限，不会提前
+    now = 0;
+    const later = new ManagedOperation('later', 'trace', { clock, scheduler, deadlineMs: 1000 }); later.start();
+    assert.equal(later.extendDeadline(500), true); assert.equal(later.deadlineAt, 1000);
+    await later.abort('cancelled'); await later.whenTerminal();
+    // 未运行、无时限的操作不支持续期；非法时长报错
+    assert.equal(new ManagedOperation('idle', 'trace', { clock, scheduler, deadlineMs: 1000 }).extendDeadline(1000), false);
+    const unbounded = new ManagedOperation('unbounded', 'trace'); unbounded.start();
+    assert.equal(unbounded.extendDeadline(1000), false);
+    await unbounded.abort('cancelled'); await unbounded.whenTerminal();
+    const invalid = new ManagedOperation('invalid', 'trace', { clock, scheduler, deadlineMs: 1000 }); invalid.start();
+    assert.throws(() => invalid.extendDeadline(-1), /finite non-negative/);
+    await invalid.abort('cancelled'); await invalid.whenTerminal();
   }],
 ];
 

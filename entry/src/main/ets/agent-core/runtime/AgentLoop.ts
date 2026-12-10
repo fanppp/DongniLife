@@ -166,7 +166,9 @@ export class AgentLoop {
    */
   private async executeTool(tool: RuntimeTool, callId: string, argumentsText: string, token: CancellationToken,
     toolContext: RuntimeToolContext, spec: AgentRuntimeSpec): Promise<RuntimeToolResult> {
-    let timeoutMs = spec.toolTimeoutMs === undefined ? 0 : spec.toolTimeoutMs;
+    // 工具自己声明的时限优先：长时间运行的工具（如操作手机设备）可设为 ≤0 表示不受工具级超时限制。
+    let timeoutMs = tool.timeoutMs !== undefined ? tool.timeoutMs :
+      (spec.toolTimeoutMs === undefined ? 0 : spec.toolTimeoutMs);
     if (timeoutMs <= 0) return tool.execute(callId, argumentsText, token, toolContext);
     let toolToken = new RunCancellationToken();
     let unsubscribe = token.onCancel((): void => toolToken.cancel());
