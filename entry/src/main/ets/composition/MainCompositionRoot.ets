@@ -77,6 +77,7 @@ import { HomeAiAdapter } from '../adapters/model/HomeAiAdapter';
 import { readChatCloudConfig } from '../utils/ChatCloudConfig';
 import { initializeMainSettingsStorage } from '../adapters/platform/MainSettingsBootstrap';
 import { MainSettingsAdapter } from '../adapters/platform/MainSettingsAdapter';
+import { PersonalMemoryAdapter } from '../adapters/platform/PersonalMemoryAdapter';
 import { MainSettingsPort } from '../ports/data/MainSettingsPort';
 import { CloudConfigAdapter } from '../adapters/model/CloudConfigAdapter';
 import { CloudConfigPort } from '../ports/model/CloudConfigPort';
@@ -117,6 +118,8 @@ import { ShareImageNavigationCoordinator } from '../services/share/ShareImageNav
 import { ShareImageRouteAdapter } from '../adapters/platform/ShareImageRouteAdapter';
 import { ShareImageNavigationPort } from '../ports/share/ShareImageNavigationPort';
 import { ChatStreamDisplaySnapshot } from '../domain/chat/ChatStreamDisplayPacer';
+import { ChatHandoffAgent } from '../domain/chat/ChatHandoffPolicy';
+import { AgentOverview } from '../domain/agent/AgentTypes';
 import { ProfileShareSnapshotService } from '../services/share/ProfileShareSnapshotService';
 import { ProfileShareTextService } from '../services/share/ProfileShareTextService';
 import { ProfileShareContextService } from '../services/share/ProfileShareContextService';
@@ -158,6 +161,7 @@ import { MainPageViewModel } from '../services/home/MainPageViewModel';
 import { PageResourceCoordinator } from '../services/home/PageResourceCoordinator';
 import { PageResourceActions, PageResourcePort } from '../ports/home/PageResourcePort';
 import { MainSettingsNavigationViewModel } from '../services/settings/MainSettingsNavigationViewModel';
+import { PersonalMemoryViewModel } from '../services/settings/PersonalMemoryViewModel';
 import { isSettingsSectionSelected, settingsParentSection } from '../domain/settings/SettingsNavigationPolicy';
 import { MainTabIndex } from '../domain/home/MainTabIndex';
 import { ChatSessionAdapter } from '../adapters/chat/ChatSessionAdapter';
@@ -191,6 +195,7 @@ import { CloudChatMessage, CloudModelPort } from '../ports/model/CloudModelPort'
 import { AppLogger } from '../utils/AppLogger';
 import { HealthMealService } from '../services/health/HealthMealService';
 import { HarmonyIntelligenceRuntime } from '../intelligence/HarmonyIntelligenceRuntime';
+import { PiHealthRecordObserver } from '../intelligence/PiHealthRecordObserver';
 import { MealRecord, MealFood } from '../domain/health/MealModels';
 import { ExpressRecordService } from '../services/records/ExpressRecordService';
 import { personalIntelligenceSession } from '../intelligence/IntelligenceSession';
@@ -324,10 +329,11 @@ export class MainModelBundle {
       dependencies.createAgentWorkspace(filesDir, this.gateway, (): CloudModelConfig => this.cloudConfig.read(),
         (): boolean => this.cloudConfig.chatReady(), dependencies.chatTools()));
   }
-  createChatExecution(dependencies: MainPageDependencies, filesDir: () => string): MainChatExecutionPort {
+  createChatExecution(dependencies: MainPageDependencies, filesDir: () => string,
+    handoffAgents: () => ChatHandoffAgent[]): MainChatExecutionPort {
     return new MainChatExecutionAdapter(dependencies.createMainChatRunService(filesDir), this.gateway,
       (): CloudModelConfig => this.cloudConfig.read(),
-      (): ChatToolRegistry => dependencies.chatTools(), filesDir);
+      (): ChatToolRegistry => dependencies.chatTools(), filesDir, handoffAgents);
   }
   createMainChatViewModel(state: ChatRunStatePort, persistence: ChatStreamPersistencePort,
     sessions: () => MainChatSessionViewModel, execution: MainChatExecutionPort,
@@ -410,6 +416,8 @@ export class MainPageDependencies {
 
 export interface MainChatBundleBindings {
   filesDir: () => string;
+  /** 可转交的子助手（id 与显示名称），用于把主助手的口头转交变成真实转交。 */
+  handoffAgents?: () => ChatHandoffAgent[];
   initialMode: string;
   settings: () => ChatContextBudgetSettings;
   onFlush: (sessionId: string, messageId: string, content: string, trace: string[]) => void;
@@ -430,7 +438,7 @@ export class MainChatBundle {
 
   constructor(model: MainModelBundle, dependencies: MainPageDependencies, encoder: ImageEncodingPort,
     prompt: ChatSystemPromptPort, bindings: MainChatBundleBindings, preflight: MainChatPreflight) {
-    let execution = model.createChatExecution(dependencies, bindings.filesDir);
+    let execution = model.createChatExecution(dependencies, bindings.filesDir, bindings.handoffAgents ?? ((): ChatHandoffAgent[] => []));
     this.currentSessions = MainCompositionRoot.createChatSessionViewModel('', bindings.initialMode);
     this.runState = model.createChatRunState();
     this.persistence = MainCompositionRoot.createChatStream(bindings.onFlush, bindings.onDisplay);
@@ -513,7 +521,12 @@ export class MainPageBundle {
   createChatBundle(bindings: MainChatBundleBindings): MainChatBundle {
     let preflight: MainChatPreflight = { isBusy: (): boolean => this.plannerTest.isRunning(),
       authorize: (): boolean => this.aiAccess.ensure(true), configured: (): boolean => this.model.chatReady() };
-    return new MainChatBundle(this.model, this.dependencies, this.imageEncoder, this.chatSystemPrompt, bindings, preflight);
+    // 未指定时取已注册的子助手：主助手口头声称转交时，按它们的名字找到应当转交的对象。
+    let handoffAgents = bindings.handoffAgents ?? ((): ChatHandoffAgent[] => this.agent.overviews()
+      .map((item: AgentOverview): ChatHandoffAgent => ({ id: item.id, displayName: item.displayName })));
+    return new MainChatBundle(this.model, this.dependencies, this.imageEncoder, this.chatSystemPrompt,
+      { filesDir: bindings.filesDir, initialMode: bindings.initialMode, settings: bindings.settings,
+        onFlush: bindings.onFlush, onDisplay: bindings.onDisplay, handoffAgents: handoffAgents }, preflight);
   }
   createPageVoiceHost(chat: () => MainChatBundle, context: () => common.UIAbilityContext,
     ui: MainPageVoiceBindings): VoiceHostPort {
@@ -589,6 +602,8 @@ export class MainPageBundle {
     bootstrapContext: () => common.UIAbilityContext, uiContext: () => UIContext, attachmentContext: () => common.Context,
     voiceHost: () => VoiceHostPort, resources: () => PageResourcePort) {
     this.recommendationContext = bootstrapContext;
+    // 餐食记录的下游观察者：经公共领域适配器把规范事件发布到个人智能闭环（Data Core）。
+    HealthMealService.observe(new PiHealthRecordObserver());
     this.homeComfortChatStore = MainCompositionRoot.createHomeComfortChatStore();
     this.model = MainCompositionRoot.createModelBundle();
     this.dependencies = MainCompositionRoot.createPageDependencies();
@@ -847,6 +862,11 @@ export class MainCompositionRoot {
   }
   static createPageResourceCoordinator(actions: PageResourceActions): PageResourcePort {
     return new PageResourceCoordinator(actions);
+  }
+
+  /** 个人记忆页：页面只接触 ViewModel，记忆的读取与管理经端口进入平台适配。 */
+  static createPersonalMemoryViewModel(context: () => common.Context): PersonalMemoryViewModel {
+    return new PersonalMemoryViewModel(new PersonalMemoryAdapter(context));
   }
 
   static createSettingsNavigationViewModel(): MainSettingsNavigationViewModel {

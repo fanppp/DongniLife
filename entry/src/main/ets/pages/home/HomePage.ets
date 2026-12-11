@@ -1892,6 +1892,17 @@ export struct HomePage {
       })
   }
 
+  // 推荐依据：只展示候选声明的人类可读说明（例如"午餐：米饭、青菜"），不展示模型内部评分。
+  private momentReasonText(item: RecPoolItem): string {
+    let reason = item.candidate.reason;
+    const labels: string[] = [];
+    for (let i = 0; i < item.candidate.evidence.length; i++) {
+      const label = item.candidate.evidence[i].label;
+      if (label.length > 0 && labels.indexOf(label) < 0) labels.push(label);
+    }
+    return labels.length > 0 ? reason + ' · 依据：' + labels.join('、') : reason;
+  }
+
   @Builder MomentRecommendationCard(item: RecPoolItem) {
     Column() {
       Row() {
@@ -1915,11 +1926,11 @@ export struct HomePage {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Row() {
-        Text(item.candidate.reason)
+        Text(this.momentReasonText(item))
           .fontSize(11)
           .fontColor(AppTheme.text('#9AA1AE'))
           .layoutWeight(1)
-          .maxLines(1)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
@@ -1963,51 +1974,12 @@ export struct HomePage {
   }
 
   // 「此刻推荐」section（设计稿 §9 P1）：空池时整块隐藏（§7.1 空池契约）。
+  // 「此刻推荐」：有推荐卡片时卡片在上，下面跟着几条猜你喜欢的内容；
+  // 没有卡片时直接显示猜你喜欢，区块不会消失。
   @Builder MomentRecommendationSection() {
-    if (this.momentRecommendations.length > 0 || this.momentFeedbackHistory.length > 0) {
-      Column() {
-        Row() {
-          Text('此刻推荐')
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AppTheme.text('#11182F'))
-            .layoutWeight(1)
-          Button(this.momentHistoryVisible ? '收起记录' : '反馈记录（' + this.momentFeedbackHistory.length.toString() + '）')
-            .fontSize(12).height(32).fontColor(AppTheme.text('#6658D9'))
-            .backgroundColor(AppTheme.background('#EEECFF'))
-            .onClick((): void => { this.momentHistoryVisible = !this.momentHistoryVisible; })
-        }
-        .width('100%')
-
-        ForEach(this.momentRecommendations, (item: RecPoolItem) => {
-          this.MomentRecommendationCard(item)
-        }, (item: RecPoolItem): string => item.candidate.id + '-' + item.state + '-' + item.createdAt)
-        if (this.momentHistoryVisible) {
-          Text('已完成、不感兴趣和有用的记录都保存在这里，误点可撤销。')
-            .fontSize(12).fontColor(AppTheme.text('#7B8290')).width('100%').margin({ top: 12 })
-          ForEach(this.momentFeedbackHistory, (item: RecPoolItem) => {
-            Column({ space: 8 }) {
-              Text(item.candidate.title).fontSize(15).fontWeight(FontWeight.Medium)
-                .fontColor(AppTheme.text('#11182F')).width('100%')
-              Text((item.state === 'completed' ? '已完成' : item.state === 'dismissed' ? '不感兴趣' : '有用') +
-                ' · ' + new Date(item.createdAt).toLocaleString())
-                .fontSize(12).fontColor(AppTheme.text('#7B8290')).width('100%')
-              this.MomentFeedbackButton(item.candidate.id, '撤销', 'undo')
-            }.width('100%').padding(14).backgroundColor(AppTheme.background(Color.White))
-              .borderRadius(14).alignItems(HorizontalAlign.Start).margin({ top: 10 })
-          }, (item: RecPoolItem): string => item.candidate.id + '-' + item.state + '-' + item.createdAt)
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .width('92%')
-      .margin({ top: 30 })
-    }
-  }
-
-  @Builder GuessYouLikeSection() {
     Column() {
       Row() {
-        Text('猜你喜欢')
+        Text('此刻推荐')
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppTheme.text('#11182F'))
@@ -2015,6 +1987,16 @@ export struct HomePage {
         if (this.taskSuggestions.length > 0) {
           AiGeneratedBadge({ compact: true })
             .margin({ right: 10 })
+        }
+        if (this.momentRecommendations.length > 0 || this.momentFeedbackHistory.length > 0) {
+          Button(this.momentHistoryVisible ? '收起记录' : '反馈记录（' + this.momentFeedbackHistory.length.toString() + '）')
+            .fontSize(12)
+            .height(32)
+            .fontColor(AppTheme.text('#6658D9'))
+            .backgroundColor(AppTheme.background('#EEECFF'))
+            .borderRadius(16)
+            .margin({ right: 10 })
+            .onClick((): void => { this.momentHistoryVisible = !this.momentHistoryVisible; })
         }
         Button(this.taskSuggestionRefreshLabel())
           .height(32)
@@ -2030,6 +2012,29 @@ export struct HomePage {
           })
       }
       .width('100%')
+
+      ForEach(this.momentRecommendations, (item: RecPoolItem) => {
+        this.MomentRecommendationCard(item)
+      }, (item: RecPoolItem): string => item.candidate.id + '-' + item.state + '-' + item.createdAt)
+      if (this.momentHistoryVisible) {
+        Text('已完成、不感兴趣和有用的记录都保存在这里，误点可撤销。')
+          .fontSize(12).fontColor(AppTheme.text('#7B8290')).width('100%').margin({ top: 12 })
+        ForEach(this.momentFeedbackHistory, (item: RecPoolItem) => {
+          Column({ space: 8 }) {
+            Text(item.candidate.title).fontSize(15).fontWeight(FontWeight.Medium)
+              .fontColor(AppTheme.text('#11182F')).width('100%')
+            Text((item.state === 'completed' ? '已完成' : item.state === 'dismissed' ? '不感兴趣' : '有用') +
+              ' · ' + new Date(item.createdAt).toLocaleString())
+              .fontSize(12).fontColor(AppTheme.text('#7B8290')).width('100%')
+            this.MomentFeedbackButton(item.candidate.id, '撤销', 'undo')
+          }.width('100%').padding(14).backgroundColor(AppTheme.background(Color.White))
+            .borderRadius(14).alignItems(HorizontalAlign.Start).margin({ top: 10 })
+        }, (item: RecPoolItem): string => item.candidate.id + '-' + item.state + '-' + item.createdAt)
+      }
+
+      if (this.momentRecommendations.length > 0 && this.taskSuggestions.length > 0) {
+        Divider().strokeWidth(0.5).color(AppTheme.border('#E7EAF2')).margin({ top: 16 })
+      }
 
       if (this.taskSuggestions.length === 0) {
         this.TaskSuggestionEmptyState()
@@ -2331,7 +2336,6 @@ export struct HomePage {
 
         this.MomentRecommendationSection()
 
-        this.GuessYouLikeSection()
 
         HomeComfortSection({
           chatStore: this.comfortChatStore,

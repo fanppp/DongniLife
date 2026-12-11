@@ -9,6 +9,7 @@
     "pages/collection/CollectionGroupDetailPage",
     "pages/gallery/GalleryPage",
     "pages/settings/UserProfilePage",
+    "pages/settings/PersonalMemoryPage",
     "pages/share/ShareResultPage"
   ]
 }

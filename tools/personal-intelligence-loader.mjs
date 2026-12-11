@@ -14,11 +14,15 @@ const exports = {
   'bootstrap/SqlRecommendationBootstrap.ts': ['createSqlRecommendationRuntime'],
   'bootstrap/SqlRecommendationEventsBootstrap.ts': ['createSqlRecommendationEventRuntime'],
   'bootstrap/SqlOutboxBootstrap.ts': ['createSqlOutboxDispatcher'],
+  'bootstrap/SqlLifePlanBootstrap.ts': ['createSqlLifePlanService'],
+  'bootstrap/SqlPendingMemoryBootstrap.ts': ['createSqlPendingMemoryService'],
   'memory/application/IngestSource.ts': ['SourceType', 'SourceStatus'],
   'memory/domain/MemoryEvent.ts': ['MemoryEventType'],
-  'memory/domain/Memory.ts': ['MemoryType', 'MemoryConfirmation'],
+  'memory/domain/Memory.ts': ['MemoryType', 'MemoryConfirmation', 'MemoryStatus', 'EvidenceAssertion'],
   'feedback/application/SubmitFeedback.ts': ['FeedbackType'],
   'recommendation/infrastructure/SqlRecommendationEvidenceReader.ts': ['SqlRecommendationEvidenceReader'],
+  'memory/infrastructure/SqlRejectMemory.ts': ['SqlRejectMemory'],
+  'shared/infrastructure/SqlOutbox.ts': ['SqlOutbox'],
 };
 export async function resolve(specifier, context, next) {
   if (specifier === '@personal-intelligence/core') {

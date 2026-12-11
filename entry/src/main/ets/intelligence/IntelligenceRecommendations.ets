@@ -1,5 +1,5 @@
 import { CORE_SCHEMA_VERSION, createSqlRecommendationRuntime, SqlRecommendationEvidenceReader, FeedbackType } from '@personal-intelligence/core';
-import { RecCardAction } from '../recommend/RecTypes';
+import type { PiCandidateAction as ProposalAction, PiScoreFactors } from './contracts/PiContractTypes';
 import type { SqlDatabase, SqlSession, SqlValue, SqlRecommendationRuntime, RecommendationCandidate,
   EvidenceProjection, ScoreDimensions, CandidateTimingContext, RecommendationCommitDecision, RecommendationService, PendingRecommendationPageDto } from '@personal-intelligence/core';
 import { IntelligenceSession } from './IntelligenceSession';
@@ -9,10 +9,19 @@ export interface IntelligenceProposal {
   key: string; scenarioId: string; domain: string; title: string; desc: string; reason: string;
   evidenceIds: string[]; expiresAt: string;
   /** 卡片按钮（候选声明的，随 proposal 持久化，到 UI 原样渲染）。 */
-  actions?: RecCardAction[];
+  actions?: ProposalAction[];
+  // Proactive Intelligence 的可解释决策因素：策略、去重键、意图分、五阶段评分与原因码。
+  strategyId?: string; strategyKind?: string; dedupeKey?: string; intentScore?: number;
+  scores?: PiScoreFactors; reasonCodes?: string[];
+  // 冷却话题与人类可读依据：话题用于"不感兴趣"后的主题冷却，依据随卡片展示。
+  topic?: string; evidenceLabels?: string[];
 }
 export interface IntelligenceCard { id: string; proposal: IntelligenceProposal; createdAt: string; state: string; feedbackEpoch?: number; feedbackAt?: string; }
 interface IntelligenceJsonRow { document: string; }
+interface IntelligenceCardRow { id: string; document: string; }
+
+/** 话题冷却窗口：用户对某话题表示"不感兴趣"后，同一话题在窗口内不再投递。 */
+const TOPIC_COOLDOWN_MS: number = 24 * 60 * 60 * 1000;
 
 // Nested core operations share the outer transaction: core state and host UI projection commit together.
 class IntelligenceScopedDatabase implements SqlDatabase {
@@ -21,6 +30,15 @@ class IntelligenceScopedDatabase implements SqlDatabase {
   execute(sql: string, params: SqlValue[]): Promise<number> { return this.tx.execute(sql, params); }
   query<T>(sql: string, params: SqlValue[]): Promise<T[]> { return this.tx.query<T>(sql, params); }
   transaction<T>(work: (tx: SqlSession) => Promise<T>): Promise<T> { return work(this.tx); }
+}
+
+function piValidScores(scores: PiScoreFactors): boolean {
+  const values: number[] = [scores.relevance, scores.utility, scores.confidence, scores.urgency, scores.timing,
+    scores.interruptionCost];
+  for (let i = 0; i < values.length; i++) {
+    if (!Number.isFinite(values[i]) || values[i] < 0 || values[i] > 1) return false;
+  }
+  return true;
 }
 
 export class IntelligenceRecommendations {
@@ -92,7 +110,8 @@ export class IntelligenceRecommendations {
           proposal.evidenceIds.length === candidate.evidenceIds.length && proposal.evidenceIds.every((id: string): boolean => candidate.evidenceIds.includes(id)) };
       } }, timing: { get: async (candidate: RecommendationCandidate, now: string): Promise<CandidateTimingContext> =>
         ({ completed: false, windows: [{ start: now, end: candidate.validUntil }] }) },
-      scorer: { score: async (): Promise<ScoreDimensions> => ({ relevance: 1, utility: 1, confidence: 1, urgency: 0.5, timing: 1, interruptionCost: 0 }) },
+      // 评分来自 Proactive Intelligence 的五阶段评估；旧提案没有评分时沿用中性档。
+      scorer: { score: async (candidate: RecommendationCandidate): Promise<ScoreDimensions> => this.scoresOf(database, userId, candidate) },
       weights: { relevance: 1, utility: 1, confidence: 1, urgency: 1, timing: 1, interruptionCost: 1 },
       suppression: { threshold: 2, observationWindowMs: 604800000, cooldownMs: 604800000 },
       feedbackTasks: { verify: async (): Promise<void> => { throw new Error('Unexpected task association'); },
@@ -102,6 +121,16 @@ export class IntelligenceRecommendations {
       audit: { nextId: (): string => this.crypto.nextId(), strategies: [{ id: 'dongnilife-scenarios', version: '1' }],
         access: { allowed: async (_tx: SqlSession, user: string): Promise<boolean> => allowed(user) } } });
   }
+  private async scoresOf(database: SqlDatabase, userId: string, candidate: RecommendationCandidate): Promise<ScoreDimensions> {
+    const neutral: ScoreDimensions = { relevance: 1, utility: 1, confidence: 1, urgency: 0.5, timing: 1, interruptionCost: 0 };
+    const rows = await database.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_proposals WHERE user_id = ? AND item_key = ?', [userId, candidate.itemKey]);
+    if (rows.length !== 1) return neutral;
+    const scores = (JSON.parse(rows[0].document) as IntelligenceProposal).scores;
+    if (scores === undefined) return neutral;
+    return { relevance: scores.relevance, utility: scores.utility, confidence: scores.confidence,
+      urgency: scores.urgency, timing: scores.timing, interruptionCost: scores.interruptionCost };
+  }
+
   async coreService(): Promise<RecommendationService> { this.session.assert(this.generation); return (await this.runtime(this.db)).recommendations; }
   private proposalKey(proposal: IntelligenceProposal): string {
     // 身份只取"这张卡是关于什么的"：场景 + topic + 证据。desc/reason 是每次生成的文案
@@ -160,13 +189,21 @@ export class IntelligenceRecommendations {
       if (proposal.scenarioId !== scenarioId || !proposal.key.trim() || keys.has(proposal.key) ||
         !proposal.domain.trim() || !proposal.title.trim() || !Number.isFinite(Date.parse(proposal.expiresAt)) ||
         new Date(proposal.expiresAt).toISOString() !== proposal.expiresAt || proposal.evidenceIds.length === 0 ||
-        new Set<string>(proposal.evidenceIds).size !== proposal.evidenceIds.length) throw new Error('Invalid recommendation proposal');
+        new Set<string>(proposal.evidenceIds).size !== proposal.evidenceIds.length ||
+        (proposal.scores !== undefined && !piValidScores(proposal.scores)) ||
+        (proposal.evidenceLabels !== undefined && proposal.evidenceLabels.length !== proposal.evidenceIds.length))
+        throw new Error('Invalid recommendation proposal');
       keys.add(proposal.key);
     }
     await this.db.transaction(async (tx: SqlSession): Promise<void> => {
       await tx.execute('DELETE FROM dongni_pi_proposals WHERE user_id = ? AND scenario_id = ?', [this.userId, scenarioId]);
-      for (const proposal of proposals) await tx.execute('INSERT INTO dongni_pi_proposals VALUES (?, ?, ?, ?)',
+      // 冷却期内的话题不再进入投递：用户对它表示过"不感兴趣"，同一话题的其它卡片也不应出现。
+      const cooling = await this.readCoolingTopics(tx, now);
+      for (const proposal of proposals) {
+        if (proposal.topic !== undefined && cooling.indexOf(proposal.topic) >= 0) continue;
+        await tx.execute('INSERT INTO dongni_pi_proposals VALUES (?, ?, ?, ?)',
         [this.userId, scenarioId, this.proposalKey(proposal), JSON.stringify(proposal)]);
+      }
       const runtime = await this.runtime(new IntelligenceScopedDatabase(tx));
       await runtime.recommendations.evaluate({ schemaVersion: CORE_SCHEMA_VERSION, userId: this.userId, now });
       // 已投递且未反馈的卡：proposal 快照同步为本次最新（身份 id/key/state 不变，只更新内容）。
@@ -212,6 +249,7 @@ export class IntelligenceRecommendations {
       card.feedbackAt = this.clock();
       if (kind === 'undo') card.feedbackEpoch = epoch + 1;
       await tx.execute('UPDATE dongni_pi_cards SET document = ? WHERE user_id = ? AND id = ?', [JSON.stringify(card), this.userId, id]);
+      if (kind === 'dismissed') await this.hideSiblings(tx, card);
       await tx.execute('INSERT INTO dongni_pi_feedback_requests VALUES (?, ?, ?)', [this.userId, id, action]);
     });
     await this.refresh();
@@ -252,6 +290,36 @@ export class IntelligenceRecommendations {
     try { this.session.assert(this.generation); } catch (_) { this.cards = []; }
     return this.cards.filter((card: IntelligenceCard): boolean => Date.parse(card.proposal.expiresAt) > Date.parse(this.clock()))
       .map((card: IntelligenceCard): IntelligenceCard => JSON.parse(JSON.stringify(card)) as IntelligenceCard);
+  }
+  /** 冷却期内的话题：用户对它给出过"不感兴趣"，且距反馈不足一个冷却窗口。撤销反馈后不再冷却。 */
+  async coolingTopics(now: string): Promise<string[]> {
+    return this.db.transaction<string[]>((tx: SqlSession): Promise<string[]> => this.readCoolingTopics(tx, now));
+  }
+  private async readCoolingTopics(tx: SqlSession, now: string): Promise<string[]> {
+    const rows = await tx.query<IntelligenceJsonRow>('SELECT document FROM dongni_pi_cards WHERE user_id = ?', [this.userId]);
+    const nowMs = Date.parse(now);
+    const topics: string[] = [];
+    for (const row of rows) {
+      const card = JSON.parse(row.document) as IntelligenceCard;
+      const topic = card.proposal.topic;
+      if (card.state !== 'dismissed' || topic === undefined || topic.length === 0 || topics.indexOf(topic) >= 0) continue;
+      const at = Date.parse(card.feedbackAt ?? card.createdAt);
+      if (Number.isFinite(at) && nowMs - at < TOPIC_COOLDOWN_MS) topics.push(topic);
+    }
+    return topics;
+  }
+  /** 用户对某主题表示"不感兴趣"后，同一主题其它尚未反馈的卡片一起隐藏；撤销后在下次评估时恢复。 */
+  private async hideSiblings(tx: SqlSession, dismissed: IntelligenceCard): Promise<void> {
+    const topic = dismissed.proposal.topic;
+    if (topic === undefined || topic.length === 0) return;
+    const rows = await tx.query<IntelligenceCardRow>('SELECT id, document FROM dongni_pi_cards WHERE user_id = ?', [this.userId]);
+    for (const row of rows) {
+      if (row.id === dismissed.id) continue;
+      const other = JSON.parse(row.document) as IntelligenceCard;
+      if (other.state === '' && other.proposal.topic === topic) {
+        await tx.execute('DELETE FROM dongni_pi_cards WHERE user_id = ? AND id = ?', [this.userId, row.id]);
+      }
+    }
   }
   dispose(): void { this.cards = []; this.historyCards = []; this.unsubscribe(); }
 }

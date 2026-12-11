@@ -77,7 +77,14 @@ export class MainChatStreamRun implements ChatTurnPort {
     return result;
   }
   onEvent(event: ChatOrchestratorEvent): void {
-    if (this.closed || (event.kind !== 'message_update' && event.kind !== 'tool_end')) return;
+    if (this.closed) return;
+    if (event.kind === 'message_reset') {
+      // 主助手只是口头声称转交：撤掉这段叙述，只保留随后的真实结果。
+      this.stream.reset();
+      this.persistence.schedule(this.sessionId, this.messageId, this.stream.renderContent(), this.trace());
+      return;
+    }
+    if (event.kind !== 'message_update' && event.kind !== 'tool_end') return;
     let snapshot = this.stream.apply(event.kind, event.content, event.toolName, event.argumentsText);
     this.persistence.schedule(this.sessionId, this.messageId, this.stream.renderContent(), snapshot.toolTraceLines);
   }
@@ -140,7 +147,13 @@ export class MainChatStreamViewModel {
     return this.snapshot();
   }
 
-  close(): void { this.closed = true; }
+  /** 清空已经流出的正文和思考内容，保留工具执行记录。 */
+  reset(): void {
+    if (this.closed) return;
+    this.state = createChatStreamThinkingState(this.thinkingEnabled);
+    this.snapshotValue = { content: '', visibleContent: '', thinkingContent: '',
+      toolTraceLines: this.snapshotValue.toolTraceLines };
+  }
 
   renderContent(): string {
     return this.thinkingEnabled ? buildAssistantStreamingRenderContent(
@@ -152,4 +165,6 @@ export class MainChatStreamViewModel {
       thinkingContent: this.snapshotValue.thinkingContent,
       toolTraceLines: this.snapshotValue.toolTraceLines.slice() };
   }
+
+  close(): void { this.closed = true; }
 }

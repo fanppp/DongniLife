@@ -565,7 +565,8 @@ const mainChatVmFakes = "const CHAT_MESSAGE_KIND_CHAT = 'chat', CHAT_MESSAGE_KIN
 const { MainChatViewModel: TestMainChatViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(mainChatVmFakes + mainChatVmSource, { mode: 'strip' })).toString('base64')}`);
 let chatExecutionSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/chat/MainChatExecutionAdapter.ets', import.meta.url), 'utf8');
 chatExecutionSource = chatExecutionSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-const { MainChatExecutionAdapter: TestMainChatExecutionAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatExecutionSource, { mode: 'strip' })).toString('base64')}`);
+const chatExecutionFakes = "const CHAT_HANDOFF_TOOL_NAME = 'ask_sub_agent'; const announcedHandoffAgent = () => '';\nconst RunCancellationToken = class { constructor() { this.cancelled = false; } cancel() { this.cancelled = true; } throwIfCancelled() { if (this.cancelled) throw new Error('Agent run cancelled.'); } onCancel() { return () => {}; } };\n";
+const { MainChatExecutionAdapter: TestMainChatExecutionAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatExecutionFakes + chatExecutionSource, { mode: 'strip' })).toString('base64')}`);
 let chatPreparationSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/chat/ChatRequestPreparationUseCase.ets', import.meta.url), 'utf8');
 chatPreparationSource = chatPreparationSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatRequestPreparationUseCase: TestChatRequestPreparationUseCase } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatPreparationSource, { mode: 'strip' })).toString('base64')}`);
@@ -2286,7 +2287,9 @@ const tests = [
     const start = compositionSource.indexOf('export class MainPageBundle {');
     const end = compositionSource.indexOf('export class MainCompositionRoot', start);
     assert.ok(start >= 0 && end > start, 'MainPageBundle must be provided by the composition root');
-    const code = stripTypeScriptTypes("const CHAT_MODE_CLOUD_AGENT = 'cloud_agent';\nconst MainCompositionRoot = globalThis.__pageBundleRoot;\n" +
+    // 餐食记录观察者由组合根登记；闭环的发布入口在 PI-LOOP-01 中单独校验。
+    globalThis.__mealObservers = [];
+    const code = stripTypeScriptTypes("const CHAT_MODE_CLOUD_AGENT = 'cloud_agent';\nconst MainCompositionRoot = globalThis.__pageBundleRoot;\nconst PiHealthRecordObserver = class {};\nconst HealthMealService = { observe(value) { globalThis.__mealObservers.push(value); } };\n" +
       compositionSource.slice(start, end), { mode: 'strip' });
     const conversation = {}, context = () => ({}), bootstrapContext = () => ({}), uiContext = () => ({}),
       attachmentContext = () => ({}), voiceHost = () => ({}), resources = () => ({}), dependencies = {}, data = {}, agent = {};
@@ -3907,10 +3910,12 @@ const tests = [
     assert.deepEqual(events, [true, 'clear-pending', '保存用户消息失败，请重试。', false]);
   }],
   ['CHAT-EXECUTION-01 binds current config, tools and isolated image context', async () => {
-    const client = {}, token = {}, tools = [{ name: 'tool' }], images = ['image'];
+    const client = {}, tools = [{ name: 'tool' }], images = ['image'];
+    // 未取消、不可转交任何子助手：执行适配器只运行一次，原样返回运行结果。
+    const token = { cancelled: false, subscribe: () => () => {} };
     let captured;
     const vm = new TestMainChatExecutionAdapter({ run: async options => { captured = options; return {}; } },
-      client, () => ({ plannerModel: 'current' }), () => ({ listTools: () => tools }), () => '/files');
+      client, () => ({ plannerModel: 'current' }), () => ({ listTools: () => tools }), () => '/files', () => []);
     await vm.run({ sessionId: 's', operationId: 'op', cancellation: token, messages: [], requestText: 'ask',
       imageDataUrls: images, onPluginError() {}, onEvent() {} });
     assert.equal(captured.client, client);
@@ -10734,10 +10739,11 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     // 第二次踩"逐字段手抄丢字段"：RecCandidate.actions 在 onTrigger 组 proposal 和 toPoolItem 重建 candidate 两处被丢
     const root = new URL('../entry/src/main/ets/', import.meta.url);
     const adapter = await fs.readFile(new URL('intelligence/IntelligenceRecommendationAdapter.ets', root), 'utf8');
-    assert.ok(/actions: candidate\.actions/.test(adapter), 'onTrigger copies candidate.actions into the proposal');
+    const mapping = await fs.readFile(new URL('intelligence/PiProposalMapping.ets', root), 'utf8');
+    assert.ok(/actions: candidate\.actions/.test(mapping) && /piProposalOf\(inputs\[i\]\)/.test(adapter), 'the single proposal mapping copies candidate.actions into the proposal');
     assert.ok(/actions: card\.proposal\.actions/.test(adapter), 'toPoolItem copies proposal.actions back into the candidate');
     const recs = await fs.readFile(new URL('intelligence/IntelligenceRecommendations.ets', root), 'utf8');
-    assert.ok(/interface IntelligenceProposal[\s\S]{0,300}actions\?: RecCardAction\[\]/.test(recs), 'IntelligenceProposal declares actions');
+    assert.ok(/interface IntelligenceProposal[\s\S]{0,300}actions\?: ProposalAction\[\]/.test(recs) && /PiCandidateAction as ProposalAction/.test(recs), 'IntelligenceProposal declares actions with the public PiCandidateAction contract');
     assert.ok(/JSON\.stringify\(proposal\)/.test(recs), 'proposal persisted whole (actions round-trips through RDB)');
     const types = await fs.readFile(new URL('recommend/RecTypes.ets', root), 'utf8');
     assert.ok(/interface RecCandidate[\s\S]{0,400}actions\?: RecCardAction\[\]/.test(types), 'RecCandidate declares actions');
@@ -10801,6 +10807,133 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     assert.ok(!/fromPool\(moment, \d\)|fromSuggestions\(guess, \d\)/.test(publisher), 'snapshot carries all items (no count cap)');
     assert.ok(/momentIndex/.test(page) && /点击切换/.test(page), 'moment recommendations rotate on tap');
     assert.ok(/maxLines\(3\)/.test(page), 'desc is not truncated to 2 lines');
+  }],
+  ['PI-LOOP-01 personal intelligence loop is layered: pure contracts, pluggable domains, a public event publisher and an engine that never executes tools', async () => {
+    // docs/PersonalIntelligenceLoopArchitecture.md §4 / §7 / §9 的结构约束（行为见 tools/test_personal_intelligence_loop.mjs）
+    const ets = new URL('../entry/src/main/ets/', import.meta.url);
+    const read = async rel => fs.readFile(new URL(rel, ets), 'utf8');
+    const importsOf = source => [...source.matchAll(/from '([^']+)';/g)].map(match => match[1]);
+    // 契约层零外部依赖：可被任何模块引用而不引入耦合
+    assert.equal(importsOf(await read('intelligence/contracts/PiContractValues.ets')).length, 0, 'contract values import nothing');
+    const typeImports = importsOf(await read('intelligence/contracts/PiContractTypes.ets'));
+    assert.ok(typeImports.length > 0 && typeImports.every(target => target === './PiContractValues'), 'contract types import only contract values');
+    // 领域只依赖公共契约与确定性评分，不反向依赖 Agent 或宿主业务模块
+    for (const file of ['intelligence/domains/travel/PiTravelDomain.ets', 'intelligence/domains/health/PiHealthDomain.ets']) {
+      const targets = importsOf(await read(file));
+      assert.ok(targets.length > 0 && targets.every(target => /\/(contracts\/PiContract\w+|proactive\/PiScoring|PiDomainAdapter)$/.test(target)),
+        file + ' depends only on contracts and deterministic scoring');
+    }
+    const catalog = await read('intelligence/domains/PiDomainCatalog.ets');
+    assert.ok(/new PiTravelDomain\(\)/.test(catalog) && /new PiHealthDomain\(\)/.test(catalog), 'travel and health domains are registered once');
+    // Agent 工具与业务存储只经公共入口发布规范事件，不直接接触 HAR
+    const writer = await read('agents/travel/TripSignalWriter.ets');
+    assert.ok(/PiDomainEventPublisher\.publishRecord\(/.test(writer) && !/@personal-intelligence\/core/.test(writer),
+      'save_trip publishes life events through the public domain publisher');
+    // 餐食存储只依赖观察者端口，由组合根接到闭环的公共发布入口
+    const meals = await read('services/health/HealthMealService.ets');
+    const bridge = await read('intelligence/PiHealthRecordObserver.ets');
+    const composition = await read('composition/MainCompositionRoot.ets');
+    assert.ok(/observer\.saved\(this\.filesDir, record, updateId !== undefined\)/.test(meals) && /observer\.removed\(this\.filesDir, id\)/.test(meals) &&
+      !/@personal-intelligence\/core|PiDomainEventPublisher/.test(meals), 'meal storage depends only on the record observer port');
+    assert.ok(/PiDomainEventPublisher\.publishRecord\(/.test(bridge) && /PiDomainEventPublisher\.retract\(/.test(bridge),
+      'meal save and deletion are published through the public domain publisher');
+    assert.ok(/HealthMealService\.observe\(new PiHealthRecordObserver\(\)\)/.test(composition), 'the composition root wires meal records to the loop');
+    // HAR 网关与投递适配不再依赖界面层推荐类型；核心排序使用五阶段评估给出的评分
+    for (const file of ['intelligence/IntelligenceMemory.ets', 'intelligence/IntelligenceRecommendations.ets']) {
+      assert.ok(!/recommend\/RecTypes/.test(await read(file)), file + ' does not depend on UI recommendation types');
+    }
+    const recommendations = await read('intelligence/IntelligenceRecommendations.ets');
+    assert.ok(/scorer: \{ score: async \(candidate: RecommendationCandidate\)/.test(recommendations), 'core ranking uses proactive evaluation scores');
+    // 主动引擎只产出结构化候选，执行仍由 Agent Runtime 与用户确认负责
+    const engine = await read('intelligence/proactive/ProactiveEngine.ets');
+    assert.ok(!/agent-core|RuntimeTool|ChatTool/.test(engine), 'proactive engine never executes agent tools');
+    // 推荐六阶段：变化触发、排序信号、依据展示、主题冷却与决策审计都已接线
+    const recommendationAdapter = await read('intelligence/IntelligenceRecommendationAdapter.ets');
+    const publisher = await read('intelligence/PiDomainEventPublisher.ets');
+    assert.ok(/PiDomainEventPublisher\.addListener\(/.test(recommendationAdapter) && /static notify\(domain: string\): void/.test(publisher),
+      'business record changes trigger a new decision without waiting for a page refresh');
+    const scenarioBridge = await read('intelligence/proactive/PiScenarioStrategy.ets');
+    const signals = await read('intelligence/proactive/PiScenarioSignals.ets');
+    assert.ok(/piScenarioSignals\(signalInput, context\.now\)/.test(scenarioBridge) && !/RecTypes|services|datamanager/.test(signals),
+      'scenario ranking signals are derived deterministically and stay free of host modules');
+    assert.ok(/isCoolingDown: async \(topic: string\)/.test(recommendationAdapter) && /async coolingTopics\(now: string\)/.test(recommendations) &&
+      /cooling\.indexOf\(proposal\.topic\) >= 0\) continue;/.test(recommendations), 'a dismissed topic stops delivering until its cooldown ends');
+    const proposalMapping = await read('intelligence/PiProposalMapping.ets');
+    assert.ok(/piProposalOf\(inputs\[i\]\)/.test(recommendationAdapter) &&
+      /evidenceLabels: candidate\.evidenceLabels\.length === 0 \? undefined : candidate\.evidenceLabels/.test(proposalMapping),
+      'human-readable evidence labels travel with the proposal');
+    const homePage = await read('pages/home/HomePage.ets');
+    assert.ok(/this\.momentReasonText\(item\)/.test(homePage) && !/intentScore|utilityFactors|\.scores/.test(homePage),
+      'the home card shows the stated evidence and never shows internal scores');
+    const intelligenceRuntime = await read('intelligence/HarmonyIntelligenceRuntime.ets');
+    assert.ok(/PiDecisionLog\.open\(/.test(intelligenceRuntime) && /this\.audit\(inputs\[i\]\.result, true\)/.test(recommendationAdapter),
+      'every proactive decision is audited without raw text');
+    // agent-core 不依赖个人智能闭环
+    const coreFiles = await fs.readdir(new URL('agent-core', ets), { recursive: true });
+    for (const name of coreFiles.filter(item => /\.(ts|ets)$/.test(item))) {
+      const source = await fs.readFile(new URL('agent-core/' + String(name).replaceAll('\\', '/'), ets), 'utf8');
+      assert.ok(!/from '[^']*intelligence\//.test(source), 'agent-core stays independent of the intelligence loop: ' + name);
+    }
+  }],
+  ['PI-MEMORY-UI-01 personal memories have one dedicated entry and page that reach the loop only through a port', async () => {
+    // 架构文档 §8.5：用户可以查看记忆内容、依据、允许用途、有效期，并执行删除或确认。
+    const main = new URL('../entry/src/main/', import.meta.url);
+    const read = async rel => fs.readFile(new URL(rel, main), 'utf8');
+    const pages = JSON.parse(await read('resources/base/profile/main_pages.json')).src;
+    assert.ok(pages.includes('pages/settings/PersonalMemoryPage'), 'the personal memory page is registered');
+    const settings = await read('ets/pages/settings/SettingsCenterPage.ets');
+    assert.ok(/@Builder PersonalMemoryEntryCard\(\)/.test(settings) && /this\.PersonalMemoryEntryCard\(\)/.test(settings) &&
+      /router\.pushUrl\(\{ url: 'pages\/settings\/PersonalMemoryPage' \}\)/.test(settings), 'the settings root lists one personal memory entry');
+    const page = await read('ets/pages/settings/PersonalMemoryPage.ets');
+    const viewModel = await read('ets/services/settings/PersonalMemoryViewModel.ets');
+    const adapter = await read('ets/adapters/platform/PersonalMemoryAdapter.ets');
+    assert.ok(/MainCompositionRoot\.createPersonalMemoryViewModel\(/.test(page) &&
+      !/personal-intelligence\/core|HarmonyIntelligenceRuntime|intelligence\//.test(page), 'the page only talks to its ViewModel');
+    assert.ok(!/personal-intelligence\/core|HarmonyIntelligenceRuntime|intelligence\/|@kit\./.test(viewModel),
+      'the ViewModel is free of the intelligence runtime and platform APIs');
+    assert.ok(/HarmonyIntelligenceRuntime\.open\(this\.context\(\)\)/.test(adapter) &&
+      /service\.query\(query\)/.test(adapter), 'the platform adapter reads memories through the Memory Service');
+    assert.ok(/PI_PURPOSE_MANAGE_MEMORY/.test(adapter) && !/PI_PURPOSE_SHARE_WITH_AGENT|PI_PURPOSE_PERSONALIZE_RECOMMENDATION/.test(adapter),
+      'the management page reads with the management purpose only');
+    assert.ok(/第二次点同一条才执行/.test(viewModel) && /confirm\(item\.candidateId\)/.test(page) &&
+      /reject\(item\.candidateId\)/.test(page) && /toggleEvidence\(item\.memoryId\)/.test(page),
+      'confirm, reject, forget (two taps) and evidence are available on the page');
+    const composition = await read('ets/composition/MainCompositionRoot.ets');
+    assert.ok(/static createPersonalMemoryViewModel\(context: \(\) => common\.Context\): PersonalMemoryViewModel/.test(composition),
+      'the composition root wires the page');
+  }],
+  ['HOME-SECTION-01 the home page has one "此刻推荐" section: cards first, suggestions below, never hidden for lack of cards', async () => {
+    const home = await fs.readFile(new URL('../entry/src/main/ets/pages/home/HomePage.ets', import.meta.url), 'utf8');
+    assert.ok(!/Text\('猜你喜欢'\)/.test(home) && !/GuessYouLikeSection/.test(home), 'the separate 猜你喜欢 section is gone');
+    const start = home.indexOf('@Builder MomentRecommendationSection() {');
+    const end = home.indexOf('@Builder ', start + 10);
+    assert.ok(start >= 0 && end > start);
+    const section = home.slice(start, end);
+    assert.ok(/Text\('此刻推荐'\)/.test(section), 'the section is titled 此刻推荐');
+    assert.ok(!/^\s{4}if \(this\.momentRecommendations\.length/m.test(section), 'the section is not hidden when there are no cards');
+    const cards = section.indexOf('this.MomentRecommendationCard(item)');
+    const suggestions = section.indexOf('this.TaskSuggestionRow(item)');
+    assert.ok(cards >= 0 && suggestions > cards, 'recommendation cards are placed above the suggestions');
+  }],
+  ['CHAT-HANDOFF-01 a verbal handoff is turned into a real ask_sub_agent call outside agent-core', async () => {
+    // 真机记录：主助手回答"餐食记录任务已转交健康助手…等待健康助手返回结果"，却没有调用 ask_sub_agent，
+    // 健康助手的运行记录为空。补救放在主聊天执行适配器，agent-core 不参与。
+    const ets = new URL('../entry/src/main/ets/', import.meta.url);
+    const read = async rel => fs.readFile(new URL(rel, ets), 'utf8');
+    const adapter = await read('adapters/chat/MainChatExecutionAdapter.ets');
+    assert.ok(/announcedHandoffAgent\(first\.content/.test(adapter) && /executeToolCall\(call,/.test(adapter) &&
+      /CHAT_HANDOFF_TOOL_NAME/.test(adapter), 'the execution adapter completes an announced handoff with the real tool');
+    assert.ok(/kind: 'message_reset'/.test(adapter), 'the misleading narration is removed from the reply');
+    const stream = await read('services/chat/MainChatStreamViewModel.ets');
+    assert.ok(/event\.kind === 'message_reset'/.test(stream) && /reset\(\): void/.test(stream),
+      'the stream view model clears the narration and keeps the tool trace');
+    const policy = await read('domain/chat/ChatHandoffPolicy.ts');
+    assert.ok(!/^import/m.test(policy), 'the handoff policy has no dependencies');
+    const coreDir = new URL('agent-core', ets);
+    for (const name of (await fs.readdir(coreDir, { recursive: true })).filter(item => /\.(ts|ets)$/.test(item))) {
+      const source = await fs.readFile(new URL('agent-core/' + String(name).replaceAll('\\', '/'), ets), 'utf8');
+      assert.ok(!/HandoffPolicy|announcedHandoffAgent|message_reset/.test(source), 'agent-core stays out of the handoff recovery: ' + name);
+    }
   }],
 
   ['QWEN-HANDOFF-01 Qwen collaboration keeps the upstream handoff: GUI agent opens Qwen, sends, and stays there', async () => {
