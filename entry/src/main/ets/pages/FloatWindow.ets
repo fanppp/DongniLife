@@ -1,5 +1,6 @@
 import { AppTheme } from '../utils/AppTheme';
 import { AgentExecutionController } from '../utils/AgentExecutionController';
+import { MobileCapabilityBridge } from '../capabilities/mobile/MobileCapabilityBridge';
 import { AiGeneratedBadge } from '../components/AiGeneratedBadge';
 
 // 后台浮窗页面：展示 AppStorage.floatText 中的实时模型输出/Agent 状态，
@@ -148,7 +149,7 @@ struct FloatWindow {
           .margin({ left: 6 })
           .hitTestBehavior(HitTestMode.Default)
           .onClick(() => {
-            AgentExecutionController.togglePause();
+            MobileCapabilityBridge.togglePauseActive();
           })
 
           Column() {
@@ -175,7 +176,7 @@ struct FloatWindow {
           .margin({ left: 6 })
           .hitTestBehavior(HitTestMode.Default)
           .onClick(() => {
-            AgentExecutionController.requestCancellation();
+            MobileCapabilityBridge.cancelActive();
           })
         }
         .width('100%')

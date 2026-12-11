@@ -367,6 +367,15 @@ export class ManagedOperation<T = void> implements ManagedEventOperation, Operat
     return !this.terminalPending;
   }
 
+  /**
+   * 把时限至少延长到"此刻 + remainingMs"，remainingMs <= 0 时不动作。
+   * 用于让等待某个长任务的操作（如聊天中的一轮对话）跟随该任务的剩余时限，而不是被自己的默认时限中断。
+   */
+  extendDeadlineBy(remainingMs: number): boolean {
+    if (!Number.isFinite(remainingMs)) throw new Error('deadline extension must be finite');
+    return remainingMs <= 0 ? false : this.extendDeadline(remainingMs);
+  }
+
   private armDeadline(): void {
     if (this.deadline === null || this.deadlineTimer === null) return;
     let timer = this.deadlineTimer;

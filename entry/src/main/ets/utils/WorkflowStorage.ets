@@ -6,7 +6,6 @@ import resourceManager from '@ohos.resourceManager';
 import { AppLogger } from './AppLogger';
 import { parseJsonCompat, stringifyJsonCompat } from './JsonCompat';
 import { decodeUtf8Compat, encodeUtf8Compat } from './TextEncodingCompat';
-import { WECHAT_SUMMARY_PROMPT } from './WechatSummaryPrompt';
 import {
   WorkflowCondition,
   WorkflowDefaults,
@@ -82,18 +81,6 @@ const DEFAULT_WORKFLOW_CONFIGS: DefaultWorkflowConfig[] = [
     rawFilePath: DEFAULT_WORKFLOW_RAW_ROOT + '/default_tencent_video_history.json'
   },
   {
-    id: 'default_weixin_chat',
-    sceneId: 3,
-    fileName: 'default_weixin_chat.json',
-    rawFilePath: DEFAULT_WORKFLOW_RAW_ROOT + '/default_weixin_chat.json'
-  },
-  {
-    id: 'default_weixin_today_chat',
-    sceneId: 3,
-    fileName: 'default_weixin_today_chat.json',
-    rawFilePath: DEFAULT_WORKFLOW_RAW_ROOT + '/default_weixin_today_chat.json'
-  },
-  {
     id: 'default_dianping_order',
     sceneId: 4,
     fileName: 'default_dianping_order.json',
@@ -126,16 +113,6 @@ const DEFAULT_WORKFLOW_CONFIGS: DefaultWorkflowConfig[] = [
 ];
 
 const DEFAULT_WORKFLOW_JSON_CACHE: Record<string, string> = {};
-
-interface VlmJsonSchemaField {
-  type: string;
-  description: string;
-}
-
-interface WeixinTodayJsonSchema {
-  summary: VlmJsonSchemaField;
-  contains_today_chat: VlmJsonSchemaField;
-}
 
 interface DeletedDefaultTaskIndex {
   ids: string[];
@@ -532,7 +509,21 @@ export class WorkflowStorage {
       stepType === 'loop' || stepType === 'if';
   }
 
+  // 懂你 Life 不提供微信聊天记录采集：旧版本已安装到任务列表的微信采集任务不再返回，并从列表中移除。
   static loadTasks(filesDir: string): WorkflowTask[] {
+    let tasks = WorkflowStorage.loadTaskIndex(filesDir);
+    let kept = tasks.filter((task: WorkflowTask): boolean => !WorkflowStorage.isWeixinChatTask(task.id));
+    if (kept.length !== tasks.length) {
+      WorkflowStorage.saveTasks(filesDir, kept);
+    }
+    return kept;
+  }
+
+  private static isWeixinChatTask(taskId: string): boolean {
+    return taskId === 'default_weixin_chat' || taskId === 'default_weixin_today_chat';
+  }
+
+  private static loadTaskIndex(filesDir: string): WorkflowTask[] {
     WorkflowStorage.ensureWorkspace(filesDir);
     let path = WorkflowStorage.indexPath(filesDir);
     try {
@@ -1173,9 +1164,6 @@ export class WorkflowStorage {
     if (sceneId === 2) {
       return WorkflowStorage.defaultWorkflowJsonForTaskId(filesDir, 'default_bilibili_history');
     }
-    if (sceneId === 3) {
-      return WorkflowStorage.defaultWorkflowJsonForTaskId(filesDir, 'default_weixin_chat');
-    }
     if (sceneId === 4) {
       return WorkflowStorage.defaultWorkflowJsonForTaskId(filesDir, 'default_meituan_order');
     }
@@ -1223,12 +1211,6 @@ export class WorkflowStorage {
     }
     if (taskId === 'default_tencent_video_history') {
       return WorkflowStorage.defaultTencentVideoWorkflow();
-    }
-    if (taskId === 'default_weixin_chat') {
-      return WorkflowStorage.defaultWeixinWorkflow();
-    }
-    if (taskId === 'default_weixin_today_chat') {
-      return WorkflowStorage.defaultWeixinTodayWorkflow();
     }
     if (taskId === 'default_dianping_order') {
       return WorkflowStorage.defaultDianpingWorkflow();
@@ -1358,41 +1340,6 @@ export class WorkflowStorage {
     };
   }
 
-  private static contactNameContext(name: string): WorkflowJsonMap {
-    let context: WorkflowJsonMap = {};
-    context['contact_name'] = name;
-    return context;
-  }
-
-  private static weixinTodayJsonSchema(): WeixinTodayJsonSchema {
-    let summary: VlmJsonSchemaField = {
-      type: 'string',
-      description: '对当前截图中可见聊天内容的简要总结'
-    };
-    let containsTodayChat: VlmJsonSchemaField = {
-      type: 'boolean',
-      description: '如果当前截图中的聊天记录属于任务执行日期对应的今天则为 true；如果截图中已经出现早于任务执行日期的聊天日期分隔符、明确更早日期内容，或当前可见聊天记录已经不属于任务执行日期，则为 false'
-    };
-    return {
-      summary: summary,
-      contains_today_chat: containsTodayChat
-    };
-  }
-
-  private static weixinTodaySummaryToolStep(): WorkflowStep {
-    return {
-      id: 2,
-      type: 'tool',
-      tool_name: 'vlm_qa',
-      inputs: {
-        mode: 'summary',
-        image: '${steps.1.output.image_b64}',
-        question: WECHAT_SUMMARY_PROMPT,
-        json_schema: WorkflowStorage.weixinTodayJsonSchema() as Object
-      }
-    };
-  }
-
   static defaultAlipayWorkflow(): string {
     return WorkflowStorage.basicGuiWorkflow('查看支付宝上的用户账单信息', [
       WorkflowStorage.openAppStep('支付宝'),
@@ -1471,38 +1418,6 @@ export class WorkflowStorage {
       WorkflowStorage.screenshotStep(4, 'vlm_input.jpg'),
       WorkflowStorage.summaryToolStep(5, '${steps.4.output.image_b64}', '帮我总结当前界面上新闻的内容。')
     ]);
-  }
-
-  static defaultWeixinWorkflow(): string {
-    return WorkflowStorage.basicGuiWorkflow('收集指定微信用户近3页的聊天记录', [
-      WorkflowStorage.openAppStep('微信'),
-      WorkflowStorage.guiTaskStep(2, '搜索${context.contact_name}，进入聊天界面'),
-      WorkflowStorage.loopStep(3, [
-        WorkflowStorage.screenshotStep(1, 'chat_${loop.index}.jpg'),
-        WorkflowStorage.summaryToolStep(2, '${steps.1.output.image_b64}',
-          WECHAT_SUMMARY_PROMPT),
-        WorkflowStorage.ifStep(3, WorkflowStorage.condition('${loop.last}', '==', false), [
-          WorkflowStorage.swipeWithCoordsStep(1, 540, 800, 540, 2100),
-          WorkflowStorage.sleepStep(2, 1.0)
-        ])
-      ], 3)
-    ], WorkflowStorage.contactNameContext('小赵'));
-  }
-
-  static defaultWeixinTodayWorkflow(): string {
-    return WorkflowStorage.basicGuiWorkflow('收集指定微信用户的今天聊天记录', [
-      WorkflowStorage.openAppStep('微信'),
-      WorkflowStorage.guiTaskStep(2, '搜索${context.contact_name}，进入聊天界面'),
-      WorkflowStorage.loopUntilStep(3, [
-        WorkflowStorage.screenshotStep(1, 'chat_${loop.index}.jpg'),
-        WorkflowStorage.weixinTodaySummaryToolStep(),
-        WorkflowStorage.ifStep(3,
-          WorkflowStorage.condition('${steps.2.output.structured_output.contains_today_chat}', '!=', false), [
-            WorkflowStorage.swipeWithCoordsStep(1, 540, 800, 540, 2100),
-            WorkflowStorage.sleepStep(2, 1.0)
-          ])
-      ], 10, WorkflowStorage.condition('${steps.2.output.structured_output.contains_today_chat}', '==', false))
-    ], WorkflowStorage.contactNameContext('小赵'));
   }
 
   static defaultXiaohongshuWorkflow(): string {

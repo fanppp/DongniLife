@@ -30,18 +30,16 @@ export interface PhoneGuiTaskRunResult {
   actions: string[];
 }
 
+// 工具只负责组织参数和结果：人工确认由 Harness 在任务启动前统一完成，工具本身不弹确认框。
 export interface PhoneGuiTaskPort {
-  confirm: (request: PhoneGuiTaskRequest) => Promise<boolean>;
   run: (request: PhoneGuiTaskRequest) => Promise<PhoneGuiTaskRunResult>;
   cancel: () => void;
-  // 手机任务比普通模型调用耗时得多：用它延长本轮对话的时限，避免任务执行中被判超时。
+  // 手机任务比普通模型调用耗时得多：用它延长本轮对话的时限，覆盖等待用户确认的时间。
   extendDeadline?: (durationMs: number) => boolean;
 }
 
-// 等待用户确认弹窗的时长上限；确认后的执行阶段由执行器定时续期。
+// 等待用户确认弹窗的时长上限；确认后的执行阶段由页面层让对话跟随任务的剩余时限。
 export const PHONE_GUI_TASK_CONFIRM_WAIT_MS: number = 5 * 60 * 1000;
-// 执行阶段每次续期的时长（执行器每 30 秒续一次）。
-export const PHONE_GUI_TASK_KEEP_ALIVE_MS: number = 90 * 1000;
 
 export interface PhoneGuiTaskToolResponse {
   ok: boolean;
@@ -86,31 +84,7 @@ export interface PhoneGuiTaskArgumentValidation {
   error: string;
 }
 
-interface PhoneGuiTaskConfirmationCancelledError extends Error {
-  code?: string;
-  phoneGuiTaskConfirmationCancelled?: boolean;
-}
-
-const PHONE_GUI_TASK_CONFIRMATION_CANCELLED_MARKER: string = 'phone_gui_task_confirmation_cancelled';
-export const PHONE_GUI_TASK_CONFIRMATION_CANCELLED_CODE: string = 'user_cancelled';
-
-export function createPhoneGuiTaskConfirmationCancelledError(message: string = '用户取消手机 GUI 任务确认。'): Error {
-  let error = new Error(message) as PhoneGuiTaskConfirmationCancelledError;
-  error.code = PHONE_GUI_TASK_CONFIRMATION_CANCELLED_CODE;
-  error.phoneGuiTaskConfirmationCancelled = true;
-  error.name = PHONE_GUI_TASK_CONFIRMATION_CANCELLED_MARKER;
-  return error as Error;
-}
-
-export function isPhoneGuiTaskConfirmationCancelledError(value: Object): boolean {
-  if (!(value instanceof Error)) {
-    return false;
-  }
-  let error = value as PhoneGuiTaskConfirmationCancelledError;
-  return error.phoneGuiTaskConfirmationCancelled === true ||
-    error.code === PHONE_GUI_TASK_CONFIRMATION_CANCELLED_CODE ||
-    error.name === PHONE_GUI_TASK_CONFIRMATION_CANCELLED_MARKER;
-}
+const PHONE_GUI_TASK_CONFIRMATION_CANCELLED_CODE: string = 'user_cancelled';
 
 export function phoneGuiTaskRunResult(ok: boolean, status: string, errorCode: string, error: string,
   recoverable: boolean, summary: string = '', returnedToApp: boolean = false, targetApp: string = '',
@@ -152,25 +126,9 @@ export function createPhoneGuiTaskTool(port: PhoneGuiTaskPort): ChatTool {
         unsubscribe = _context.cancellation.onCancel((): void => port.cancel());
       }
       try {
-        let confirmed = false;
-        try {
-          if (port.extendDeadline !== undefined) port.extendDeadline(PHONE_GUI_TASK_CONFIRM_WAIT_MS);
-          confirmed = await port.confirm(validation.request);
-        } catch (e) {
-          let err = e as Error;
-          if (isPhoneGuiTaskConfirmationCancelledError(err)) {
-            return phoneGuiTaskToolResponse(phoneGuiTaskRunResult(false, 'cancelled',
-              PHONE_GUI_TASK_CONFIRMATION_CANCELLED_CODE, err.message, false));
-          }
-          return phoneGuiTaskToolResponse(phoneGuiTaskRunResult(false, 'failed', 'phone_task_failed',
-            '确认手机 GUI 任务失败：' + err.message, true));
-        }
-        if (!confirmed) {
-          return phoneGuiTaskToolResponse(phoneGuiTaskRunResult(false, 'rejected', 'user_rejected',
-            '用户拒绝执行手机 GUI 任务。', false));
-        }
-        // 等待确认期间对话可能已被停止：此时即使后来点了"执行"，也不再操作手机。
-        if (_context.cancellation !== undefined) _context.cancellation.throwIfCancelled();
+        // 人工确认由 Harness 在任务启动前统一完成（未获确认的任务不会启动）；
+        // 等待确认可能较久，先延长本轮对话的时限，执行阶段再跟随任务的剩余时限。
+        if (port.extendDeadline !== undefined) port.extendDeadline(PHONE_GUI_TASK_CONFIRM_WAIT_MS);
         let runResult: PhoneGuiTaskRunResult;
         try {
           runResult = await port.run(validation.request);
@@ -179,6 +137,8 @@ export function createPhoneGuiTaskTool(port: PhoneGuiTaskPort): ChatTool {
           return phoneGuiTaskToolResponse(phoneGuiTaskRunResult(false, 'failed', 'phone_task_failed',
             '手机 GUI 任务执行失败：' + err.message, true));
         }
+        // 等待确认期间对话可能已被停止：此时不再把结果交给模型。
+        if (_context.cancellation !== undefined) _context.cancellation.throwIfCancelled();
         return phoneGuiTaskToolResponse(runResult);
       } finally {
         unsubscribe();

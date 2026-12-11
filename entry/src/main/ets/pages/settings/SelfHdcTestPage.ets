@@ -14,6 +14,7 @@ import { SelfHdcSetupGuide } from '../../components/SelfHdcSetupGuide';
 import {
   SelfHdcTestRunner, SelfHdcTestState
 } from '../../utils/selfhdc/SelfHdcTestRunner';
+import { MobileCapabilityBridge } from '../../capabilities/mobile/MobileCapabilityBridge';
 
 @Entry
 @Component
@@ -65,7 +66,8 @@ struct SelfHdcTestPage {
     try {
       if (!await SelfHdcSetupGuard.ensure(this.getUIContext(),
         (getContext(this) as common.UIAbilityContext).filesDir, 'phone-hdc-test', false)) { return; }
-      await this.runner.run(getContext(this) as common.UIAbilityContext, {
+      // 连接测试同样占用手机：经 Harness 的设备锁执行，手机被其他任务占用时会直接提示。
+      await MobileCapabilityBridge.runDeviceTest({
         ip: this.ip, port: this.port, connectionOnly: connectionOnly
       });
     } catch (e) { this.pageError = (e as Error).message; }
@@ -197,7 +199,7 @@ struct SelfHdcTestPage {
           }.width('100%').margin({ top: 18 })
           if (this.result.running) {
             Button('停止执行').width('100%').height(42).fontSize(14).backgroundColor(AppTheme.background('#FFF0ED')).fontColor(AppTheme.text('#B54708'))
-              .margin({ top: 10 }).onClick(() => { this.runner.cancel(); })
+              .margin({ top: 10 }).onClick(() => { MobileCapabilityBridge.cancelActive(); })
           }
           Button('验证点击 / 聚焦 / 文本输入').width('100%').height(40).fontSize(13)
             .enabled(!this.result.running && !this.refreshingIp).margin({ top: 10 })

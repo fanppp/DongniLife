@@ -5,6 +5,7 @@
     "pages/FloatWindow",
     "pages/settings/SelfHdcTestPage",
     "pages/settings/SelfHdcInputTestPage",
+    "pages/task/WorkflowFileViewer",
     "pages/collection/CollectionGroupDetailPage",
     "pages/gallery/GalleryPage",
     "pages/settings/UserProfilePage",

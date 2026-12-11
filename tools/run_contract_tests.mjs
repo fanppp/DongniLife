@@ -250,7 +250,7 @@ const accountWatcherEnd = indexConsentSource.indexOf('  private async initialize
 assert.ok(accountWatcherStart >= 0 && accountWatcherEnd > accountWatcherStart);
 const accountWatcherCode = stripTypeScriptTypes(`const AiServiceAccess = { isAllowed: () => globalThis.__accountAllowed !== false };\n` +
   `const runPageCleanup = globalThis.__runPageCleanup, AppLogger = { warnCause() {} }, MAIN_VOICE_OWNER_ID = 'main-index';\n` +
-  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.avatarActions = { invalidate() {} }; this.mainAvatar = this.avatarActions; this.agentCancels = 0; this.phoneAgentTaskRunner = { cancelIfActive: () => { this.agentCancels++; } }; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
+  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.avatarActions = { invalidate() {} }; this.mainAvatar = this.avatarActions; this.agentCancels = 0; this.mobileCapability = { cancelActive: (reason) => { this.agentCancels++; this.cancelReason = reason; } }; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
   indexConsentSource.slice(accountWatcherStart, accountWatcherEnd) + `}\nexport { AccountWatcherTest };`, { mode: 'strip' });
 globalThis.__runPageCleanup = runPageCleanup;
 const { AccountWatcherTest } = await import(`data:text/javascript;base64,${Buffer.from(accountWatcherCode).toString('base64')}`);
@@ -259,11 +259,18 @@ const stripImports = (source) => source.replace(/import\s*\{[^}]*\}\s*from\s*['"
 let phoneGuiToolSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agents/phone/PhoneGuiTaskTool.ets', import.meta.url), 'utf8'));
 const handoffDomainSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/domain/home/HomeTaskSuggestion.ets', import.meta.url), 'utf8'));
 const { createPhoneGuiTaskTool, normalizePhoneGuiTaskArguments, phoneGuiTaskTerminalResultMessage, phoneGuiTaskRunResult,
-  buildPhoneGuiRoutingPromptBlock, createPhoneGuiTaskConfirmationCancelledError, PHONE_GUI_TASK_CONFIRM_WAIT_MS } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n' +
+  buildPhoneGuiRoutingPromptBlock, PHONE_GUI_TASK_CONFIRM_WAIT_MS } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n' +
   handoffDomainSource + '\n' + phoneGuiToolSource, { mode: 'strip' })).toString('base64')}`);
-let phoneRunnerSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/PhoneAgentTaskRunner.ets', import.meta.url), 'utf8');
+let phoneRunnerSource = await fs.readFile(new URL('../entry/src/main/ets/capabilities/mobile/PhoneGuiEngine.ets', import.meta.url), 'utf8');
 phoneRunnerSource = phoneRunnerSource.slice(phoneRunnerSource.indexOf('export function classifyPhoneGuiTaskFailure('));
 const { classifyPhoneGuiTaskFailure } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(phoneRunnerSource, { mode: 'strip' })).toString('base64')}`);
+// Harness 统一任务入口：加载真实的 TaskManager + 具名资源调度 + 操作生命周期 + 运行标识（剥 import 后同处一个模块作用域）。
+let resourceSchedulerSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/OperationConcurrency.ts', import.meta.url), 'utf8'));
+let scopeFactorySource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agent-core/module/AgentScopeFactory.ts', import.meta.url), 'utf8'));
+let taskManagerModuleSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agent-core/task/TaskManager.ts', import.meta.url), 'utf8'));
+const { TaskManager, TaskAbortedError, taskDeadlineMs, TASK_DEVICE_BUSY_MESSAGE, TASK_NOT_CONFIRMED_MESSAGE, PHONE_DEVICE_RESOURCE, ManagedResourceScheduler } =
+  await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+    [source, resourceSchedulerSource, agentScopeSource, scopeFactorySource, taskManagerModuleSource].join('\n'), { mode: 'strip' })).toString('base64')}`);
 const compositionSource = await fs.readFile(new URL('../entry/src/main/ets/composition/MainCompositionRoot.ets', import.meta.url), 'utf8');
 const modelBundleStart = compositionSource.indexOf('export class MainModelBundle {');
 const modelBundleEnd = compositionSource.indexOf('export class MainPageDependencies', modelBundleStart);
@@ -9677,8 +9684,9 @@ const tests = [
       watcher.onAiAccountSessionChanged();
       assert.deepEqual(calls, ['readiness', 'sync', 'mail', 'data', 'share', 'home', 'chat', 'revoke', 'voice']);
       assert.equal(avatarInvalidations, 1);
-      // 登录失效后不再允许手机 Agent 继续操作其他应用（有意变更：新增取消信号）
+      // 登录失效后不再允许手机 Agent 继续操作其他应用（有意变更：取消信号交给 Harness，并记录为 login_revoked）
       assert.equal(watcher.agentCancels, 1);
+      assert.equal(watcher.cancelReason, 'login_revoked');
     } finally { globalThis.__accountAllowed = true; }
   }],
   ['SYNC-QUICK-02 account change invalidates a pending source command', async () => {
@@ -10718,17 +10726,17 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     assert.match(home, /bindSheet\(\$\$this\.executionSheetOpen, this\.TaskExecutionSheetContent\(\)/);
     assert.ok(/this\.executeTaskSuggestion\(item\)/.test(home), 'suggestion cards open the execution sheet');
     assert.ok(/this\.buildQwenCollaborationTask\(this\.agentTaskDraft\), true, 'qwen'/.test(home), 'recommendation detail offers "与千问协同"');
-    // Index → services（Index 不直接持有模型客户端，符合架构门禁）
+    // Index → 手机能力统一入口（时限、取消、设备锁、审计都在 Harness 的 TaskManager）
     const index = await read('ets/pages/Index.ets');
     assert.ok(/onExecuteAgentTask: async \(taskDescription: string, keepTargetAppAfterFinish: boolean\) => \{\s*await this\.runHomeRecommendationAgentTask\(taskDescription, keepTargetAppAfterFinish\);/.test(index));
-    assert.match(index, /this\.phoneAgentTaskRunner\.submit\(taskText, !keepTargetAppAfterFinish\)/);
+    assert.match(index, /this\.mobileCapability\.runHomeTask\(taskText, !keepTargetAppAfterFinish\)/);
     // 执行链：设置守卫 → 手机自控会话 → 云端 Agent 循环（原版 AgentLoopRunner + selfhdc）
-    const runner = await read('ets/services/agent/PhoneAgentTaskRunner.ets');
-    assert.ok(/SelfHdcSetupGuard\.ensure\(/.test(runner) && /PHONE_HDC_SETUP_REQUIRED/.test(runner), 'missing phone HDC setup stops before connecting');
+    const capability = await read('ets/capabilities/mobile/MobileCapability.ets');
+    assert.ok(/SelfHdcSetupGuard\.ensure\(/.test(capability) && /hdc_settings_required/.test(capability), 'missing phone HDC setup stops before connecting');
+    const runner = await read('ets/capabilities/mobile/PhoneGuiEngine.ets');
     assert.ok(/new PhoneHdcRunSession\(/.test(runner) && /\.useDeviceBridgeForPhone\(bridge\)/.test(runner) && /\.runCloudTask\(task, returnOnSuccess\)/.test(runner));
-    assert.match(runner, /AgentExecutionController\.registerCloudCancelHandler\(/, 'floating window "终止" cancels the phone session');
     const composition = await read('ets/composition/MainCompositionRoot.ets');
-    assert.match(composition, /new PhoneAgentTaskRunner\(bindings, new CloudModelClient\(\), nativeApi\)/);
+    assert.match(composition, /new PhoneGuiEngine\(bindings, new CloudModelClient\(\), nativeApi\)/);
     // 入口与浮窗页面已注册；悬浮窗/后台长时任务由 EntryAbility 统一管理
     const pages = JSON.parse(await read('resources/base/profile/main_pages.json')).src;
     for (const page of ['pages/FloatWindow', 'pages/EdgeFlowWindow', 'pages/settings/SelfHdcTestPage', 'pages/settings/SelfHdcInputTestPage']) {
@@ -10766,14 +10774,14 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
       assert.equal(finished.end.success, true);
     }
     // 手机 GUI 工具声明不受工具级超时限制，并经运行时适配器透传
-    const phoneTool = createPhoneGuiTaskTool({ confirm: async () => false,
+    const phoneTool = createPhoneGuiTaskTool({
       run: async () => { throw new Error('not executed'); }, cancel: () => {} });
     assert.equal(phoneTool.timeoutMs, 0);
     const runtimeAdapters = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AgentRuntimeAdapters.ets', import.meta.url), 'utf8');
     assert.match(runtimeAdapters, /this\.timeoutMs = tool\.timeoutMs;/);
   }],
 
-  ['PHONE-GUI-TOOL-01 chat drives the phone through run_mobile_gui_task only after user confirmation', async () => {
+  ['PHONE-GUI-TOOL-01 chat drives the phone through run_mobile_gui_task; confirmation is owned by the Harness', async () => {
     // 参数规整：task 必填；max_steps 缺省 20、非正数回退 20、超过 50 截断（沿用上游规则）
     assert.deepEqual(normalizePhoneGuiTaskArguments('{"task":"  在淘宝搜索背包  "}').request, { task: '在淘宝搜索背包', maxSteps: 20 });
     assert.equal(normalizePhoneGuiTaskArguments('{"task":"a","max_steps":0}').request.maxSteps, 20);
@@ -10784,28 +10792,27 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     const done = phoneGuiTaskRunResult(true, 'success', '', '', false, '在 淘宝 中依次执行：click 搜索框', true, '淘宝',
       'com.taobao.taobao4hmos', ['click 搜索框']);
     let calls = [];
-    const makePort = overrides => Object.assign({ confirm: async () => { calls.push('confirm'); return true; },
+    // 工具本身不再弹确认框：人工确认由 Harness 在任务启动前完成，工具只负责延长等待确认期间的对话时限并转交执行。
+    const makePort = overrides => Object.assign({
       run: async request => { calls.push('run:' + request.maxSteps); return done; },
       cancel: () => calls.push('cancel'), extendDeadline: ms => { calls.push('extend:' + ms); return true; } }, overrides);
-    // 用户确认 → 执行 → 目标应用和实际动作作为事实返回给模型；等待确认前先延长本轮时限
+    // 执行 → 目标应用和实际动作作为事实返回给模型
     const ok = parse(await createPhoneGuiTaskTool(makePort()).execute('{"task":"在淘宝搜索背包","max_steps":12}', {}));
     assert.equal(ok.ok, true); assert.equal(ok.target_app, '淘宝'); assert.deepEqual(ok.actions, ['click 搜索框']);
     assert.equal(ok.returned_to_app, true); assert.equal(ok.error, undefined);
-    assert.deepEqual(calls, ['extend:' + PHONE_GUI_TASK_CONFIRM_WAIT_MS, 'confirm', 'run:12']);
-    // 用户拒绝：不操作手机，并终止本轮，模型不能再发起同一任务
-    calls = [];
-    const rejected = parse(await createPhoneGuiTaskTool(makePort({ confirm: async () => { calls.push('confirm'); return false; } }))
+    assert.deepEqual(calls, ['extend:' + PHONE_GUI_TASK_CONFIRM_WAIT_MS, 'run:12']);
+    // Harness 没有获得用户同意时任务不会启动：结果为“已拒绝”，并终止本轮，模型不能再发起同一任务
+    const declined = parse(await createPhoneGuiTaskTool(makePort({
+      run: async () => phoneGuiTaskRunResult(false, 'rejected', 'user_rejected', '用户没有同意执行这个任务。', false) }))
       .execute('{"task":"在淘宝下单"}', {}));
-    assert.equal(rejected.status, 'rejected'); assert.equal(rejected.error_code, 'user_rejected');
-    assert.deepEqual(calls, ['extend:' + PHONE_GUI_TASK_CONFIRM_WAIT_MS, 'confirm']);
-    assert.match(phoneGuiTaskTerminalResultMessage(JSON.stringify(rejected)), /拒绝执行手机 GUI 任务/);
-    // 用户关闭确认弹窗：按取消处理并终止本轮
-    calls = [];
-    const cancelled = parse(await createPhoneGuiTaskTool(makePort({ confirm: async () => { throw createPhoneGuiTaskConfirmationCancelledError(); } }))
+    assert.equal(declined.status, 'rejected'); assert.equal(declined.error_code, 'user_rejected');
+    assert.match(phoneGuiTaskTerminalResultMessage(JSON.stringify(declined)), /拒绝执行手机 GUI 任务/);
+    // 用户中途终止：按取消处理并终止本轮
+    const cancelled = parse(await createPhoneGuiTaskTool(makePort({
+      run: async () => phoneGuiTaskRunResult(false, 'cancelled', 'user_cancelled', '用户终止了手机操作，任务未完成。', false) }))
       .execute('{"task":"在淘宝下单"}', {}));
     assert.equal(cancelled.status, 'cancelled'); assert.equal(cancelled.error_code, 'user_cancelled');
     assert.match(phoneGuiTaskTerminalResultMessage(JSON.stringify(cancelled)), /已取消手机 GUI 任务/);
-    assert.equal(calls.some(name => name.startsWith('run:')), false);
     // 执行失败：返回可恢复的技术错误交给模型答复，不属于终止态
     const failed = parse(await createPhoneGuiTaskTool(makePort({ run: async () => { throw new Error('PHONE_HDC_SETUP_REQUIRED: 请先配置手机 HDC'); } }))
       .execute('{"task":"在淘宝下单"}', {}));
@@ -10835,14 +10842,20 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     const index = await read('ets/pages/Index.ets');
     assert.match(index, /private registerPhoneGuiTaskTool\(\): void \{[\s\S]*?MainCompositionRoot\.registerPhoneGuiTaskTool\(this\.pageDependencies\.chatTools\(\), \{/);
     assert.match(index, /this\.registerPhoneGuiTaskTool\(\);/);
-    assert.match(index, /return await PageDialogService\.confirmPhoneGuiTask\(request\.task, request\.maxSteps\);/);
-    assert.match(index, /cancel: \(\): void => \{ this\.phoneAgentTaskRunner\.cancelIfActive\(\); \}/);
-    assert.match(index, /keepAlive: \(\): void => this\.extendChatDeadline\(\)/);
+    // 人工确认由 Harness 统一完成：页面层不再自己弹确认框，组合根为 TaskManager 注入确认适配器
+    assert.doesNotMatch(index, /confirmPhoneGuiTask/, 'the page layer must not confirm phone tasks itself');
+    const confirmationAdapter = await read('ets/adapters/agent/TaskConfirmationAdapter.ets');
+    assert.match(confirmationAdapter, /return request\.source === 'chat';/, 'model-generated chat tasks are confirmed; explicit home/task-page starts are not asked twice');
+    assert.match(index, /cancel: \(\): void => \{ this\.mobileCapability\.cancelActive\('cancelled_by_user'\); \}/);
     // 真机复现过的问题：手机任务把目标应用切到前台 → 页面隐藏流程取消聊天 → 聊天取消又停掉手机任务。
-    // 修复：任务执行期间页面隐藏不再取消聊天；注销登录、页面销毁仍然取消。
-    assert.match(index, /chatCancelAllowed: \(\): boolean => !this\.phoneAgentTaskRunner\.isGuiTaskActive\(\)/);
+    // 修复：聊天发起的手机任务执行期间，页面隐藏不再取消聊天；注销登录、页面销毁仍然取消。
+    assert.match(index, /chatCancelAllowed: \(\): boolean => !this\.mobileCapability\.hasActiveChatTask\(\)/);
+    // 聊天那一轮等待手机任务时跟随任务的剩余时限（取代引擎里的定时续期）
+    assert.match(index, /this\.chatBundle\.runState\.extendDeadlineBy\(info\.deadlineInMs\)/);
+    assert.doesNotMatch(index, /keepAlive|setInterval\(/, 'no keep-alive timer in the page layer');
     const composition = await read('ets/composition/MainCompositionRoot.ets');
     assert.match(composition, /registry\.registerTool\(createPhoneGuiTaskTool\(port\)\)/);
+    assert.match(composition, /confirmation: new TaskConfirmationAdapter\(\)/, 'the Harness owns phone task confirmation');
     assert.match(composition, /chatHide: \(\): void => \{ if \(ui\.chatCancelAllowed\(\)\) cancelChat\(\); \}/);
     const seen = []; const noop = () => {};
     const hideActions = { report: noop, settleChat: async () => true, chatRevoke: noop,
@@ -10859,9 +10872,54 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     new PageResourceCoordinator(hideActions).accountChanged(false);
     assert.deepEqual(seen, ['cancel'], 'logout still cancels the chat regardless of the hide-phase action');
     assert.match(composition, /MainCompositionRoot\.mainAgentRoutingBlock\(\(\): string => this\.agent\.routingPromptBlock\(\)\)/);
-    const runner = await read('ets/services/agent/PhoneAgentTaskRunner.ets');
-    assert.match(runner, /async runGuiTask\(request: PhoneGuiTaskRequest\): Promise<PhoneGuiTaskRunResult>/);
+    const capability = await read('ets/capabilities/mobile/MobileCapability.ets');
+    assert.match(capability, /async runGuiTask\(request: PhoneGuiTaskRequest\): Promise<PhoneGuiTaskRunResult>/);
+    const runner = await read('ets/capabilities/mobile/PhoneGuiEngine.ets');
     assert.match(runner, /phoneRunner\.useMaxSteps\(maxSteps\)/);
+    // 第 4 步：两个引擎在截图、决策、动作处上报执行细节，由手机能力转成 Harness 的步骤事件
+    assert.match(runner, /useStepListener\(\(step: AgentStepNotice\): void => \{ reportEngineStep\(context, step\); \}\)/);
+    const workflowEngine = await read('ets/capabilities/mobile/PhoneWorkflowEngine.ets');
+    assert.match(workflowEngine, /useStepListener\(\(step: AgentStepNotice\): void => \{ reportEngineStep\(context, step\); \}\)/);
+    const agentLoop = await read('ets/utils/AgentLoopRunner.ets');
+    assert.equal((agentLoop.match(/this\.reportStep\('screenshot'\)/g) || []).length, 2, 'both agent loops report each screenshot');
+    assert.equal((agentLoop.match(/this\.reportStep\('decision', parsed\.action\)/g) || []).length, 2, 'both agent loops report each decision');
+    assert.match(agentLoop, /this\.reportStep\('action', parsed\.action, detail\.substring\(0, 80\)\)/);
+    // 第 6 步：浮窗的暂停与终止交给 Harness，不再直接操作参考工程的执行控制器
+    const floatWindow = await read('ets/pages/FloatWindow.ets');
+    assert.match(floatWindow, /MobileCapabilityBridge\.togglePauseActive\(\);/);
+    assert.match(floatWindow, /MobileCapabilityBridge\.cancelActive\(\);/);
+    assert.doesNotMatch(floatWindow, /AgentExecutionController\.(togglePause|requestCancellation)\(/);
+    assert.match(capability, /taskManager\.onPauseChange\(\(paused: boolean\): void => \{\s*this\.guiEngine\.setHeld\(paused\);\s*this\.workflowEngine\.setHeld\(paused\);/);
+    assert.match(capability, /event\.type === 'task_finished' && AgentExecutionController\.isExecutionActive\(\)/,
+      'the floating window is closed from the Harness task state when the task has really finished');
+    // 第 7 步：引擎不再另写一套执行审计，执行细节统一进入 Harness 的任务级审计
+    assert.doesNotMatch(runner, /self_hdc\/audit|recordRun\(/, 'no parallel audit in the engine');
+    // 手机上普通应用没有能盖在其他应用上方的悬浮窗（全局悬浮窗/闪控窗都是受限权限），
+    // 因此用应用内的任务控制条（OverlayManager）提供暂停、继续、终止，回到应用时自动暂停。
+    const bar = await read('ets/components/TaskControlBar.ets');
+    assert.match(bar, /hitTestBehavior\(HitTestMode\.Transparent\)/, 'the control bar does not block touches on the page below');
+    assert.match(bar, /this\.barState\.onPauseResume\(\)/); assert.match(bar, /this\.barState\.onStop\(\)/);
+    assert.match(index, /this\.mobileCapability\.pauseForHostForeground\(\);/, 'returning to the app pauses the phone task');
+    assert.match(index, /this\.taskControlOverlay\.sync\(info === null \? '' : info\.goal, info !== null && info\.paused\)/);
+    // 真实暂停：闸门设在设备桥接层，暂停期间截图和所有设备动作都先等待；取消不受闸门影响。
+    const bridge = await read('ets/utils/selfhdc/PhoneHdcWorkflowBridge.ets');
+    const waitForAction = bridge.slice(bridge.indexOf('private async waitForAction(): Promise<void> {'),
+      bridge.indexOf('private async guiAction('));
+    assert.match(waitForAction, /await this\.waitIfHeld\(\);/, 'every device action waits at the pause gate');
+    const screenshot = bridge.slice(bridge.indexOf('async screenshotWithFactor('),
+      bridge.indexOf('private async waitForAction(): Promise<void> {'));
+    assert.match(screenshot, /await this\.waitIfHeld\(\);/, 'screenshots also wait at the pause gate');
+    assert.match(bridge, /while \(this\.held && !this\.cancelled && !this\.hasExpired\(\) &&/, 'cancel and expiry still pass through the gate');
+    // 真实继续：先把目标应用切回前台、重新申请后台额度，再放开闸门；切回应用的操作本身不经过闸门。
+    const relaunch = bridge.slice(bridge.indexOf('async relaunchTarget(): Promise<boolean> {'),
+      bridge.indexOf('private check(): void {'));
+    assert.doesNotMatch(relaunch, /waitIfHeld|waitForAction/, 'relaunching the target app must not wait at the pause gate');
+    const resume = capability.slice(capability.indexOf('async resumeActive(): Promise<boolean> {'),
+      capability.indexOf('isPaused(): boolean {'));
+    assert.ok(resume.indexOf('prepareResume()') < resume.indexOf('this.taskManager.resumeActive()'),
+      'the target app is back in front before the pause gate opens');
+    assert.match(resume, /task stays paused/, 'a task that cannot leave the app stays paused');
+    assert.match(bridge, /async prepareResume|renewBackgroundBudget\(\): void/, 'the background budget is renewed on resume');
     const dialog = await read('ets/utils/PageDialogService.ets');
     assert.match(dialog, /'拒绝', '执行', '#ff0000', '#00cc00', true\)/);
     const loop = await read('ets/utils/AgentLoopRunner.ets');
@@ -10896,6 +10954,219 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     const invalid = new ManagedOperation('invalid', 'trace', { clock, scheduler, deadlineMs: 1000 }); invalid.start();
     assert.throws(() => invalid.extendDeadline(-1), /finite non-negative/);
     await invalid.abort('cancelled'); await invalid.whenTerminal();
+  }],
+
+  ['GUI-COLLECT-01 GUI collection tasks run on the phone only, without WeChat chat collection or PC control', async () => {
+    const root = new URL('../entry/src/main/', import.meta.url);
+    const read = async (rel) => fs.readFile(new URL(rel, root), 'utf8');
+    // 执行链（参考上游）：WorkflowRunner 经手机自控桥接执行，结果写回任务最近运行状态
+    const runner = await read('ets/utils/WorkflowRunner.ets');
+    assert.match(runner, /export class WorkflowRunner/); assert.match(runner, /async runTask\(task: WorkflowTask\): Promise<WorkflowRunResult>/);
+    const workflowEngine = await read('ets/capabilities/mobile/PhoneWorkflowEngine.ets');
+    assert.match(workflowEngine, /runner\.useDeviceBridgeForPhone\(bridge\)/); assert.match(workflowEngine, /runner\.useCancellation\(cancellation\)/);
+    assert.match(workflowEngine, /WorkflowStorage\.updateTaskRun\(filesDir, task\.id, outcome, message\)/);
+    const capability = await read('ets/capabilities/mobile/MobileCapability.ets');
+    assert.match(capability, /AgentExecutionController\.registerLocalCancelHandler\(/, 'floating window "终止" is forwarded to the Harness');
+    // 任务页：只保留“手机自己控制”，没有电脑控制面板与微信采集入口
+    const taskPage = await read('ets/pages/task/TaskPage.ets');
+    assert.doesNotMatch(taskPage, /onEnsureDesktopCompanion|TaskDeviceControlPanel|onRunWorkflow\b/, 'PC control path is not migrated');
+    assert.match(taskPage, /this\.taskControlMode = 'phone';/);
+    assert.match(taskPage, /onRunPhoneWorkflow: \(task: WorkflowTask, cancellation: WorkflowCancellation\) => Promise<void> =/);
+    // 微信聊天记录不采集：默认配置、内置工作流与提示词均不在工程内；旧版本已安装的微信任务加载时被移除
+    const configs = await fs.readdir(new URL('resources/rawfile/workflows/configs/', root));
+    assert.equal(configs.some(name => /weixin|wechat/i.test(name)), false, 'no WeChat collection config ships with the app');
+    const storage = await read('ets/utils/WorkflowStorage.ets');
+    assert.doesNotMatch(storage, /defaultWeixin(Workflow|TodayWorkflow)\(|default_weixin_chat\.json/);
+    assert.match(storage, /isWeixinChatTask\(task\.id\)/);
+    assert.equal(await fs.access(new URL('ets/utils/WechatSummaryPrompt.ets', root)).then(() => true, () => false), false);
+    // 入口：「任务」Tab 承载任务页；采集提醒点击后进入任务页执行已开启的任务
+    const tabIndex = await read('ets/domain/home/MainTabIndex.ets');
+    assert.match(tabIndex, /Task = 5/);
+    const tabs = await read('ets/pages/main/MainTabConfig.ets');
+    assert.match(tabs, /\{ index: MainTabIndex\.Task, icon: 'tab_task', label: '任务' \}/);
+    const index = await read('ets/pages/Index.ets');
+    assert.match(index, /this\.TaskTabContent\(\);/);
+    assert.match(index, /active: this\.pageLifecycleState\.visible && this\.currentTab === MainTabIndex\.Task/);
+    assert.match(index, /await this\.mobileCapability\.runWorkflow\(task, cancellation\);/);
+    assert.match(index, /await this\.syncCollectedWorkflowTasks\(\);/);
+    assert.match(index, /onCancelActiveTask: \(\): void => \{ this\.mobileCapability\.cancelActive\('cancelled_by_user'\); \}/);
+    assert.match(index, /this\.currentTab = this\.pageLifecycle\.setTab\(MainTabIndex\.Task\)\.tab;/);
+    assert.match(index, /if \(await this\.refreshDataManager\(false, true\)\) \{ return; \}/, 'post-collection sync only re-reads collected results');
+    assert.match(await read('resources/base/profile/main_pages.json'), /pages\/task\/WorkflowFileViewer/);
+    // 采集任务、手机操作任务、连接测试共用同一部手机：互斥由 Harness 的设备锁统一负责，引擎只保留自身的重入保护
+    assert.match(workflowEngine, /AgentExecutionController\.isExecutionActive\(\) \|\| hub\.snapshot\(\)\.running/);
+    assert.match(capability, /kind: 'device_test', source: 'device_settings'/, 'the HDC connection test also goes through the device lock');
+  }],
+
+  ['TASK-MANAGER-01 phone tasks share one lifecycle in the Harness: device lock, cancellation, deadline, audit', async () => {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    let now = 0, wall = 1000; const timers = []; const audit = [];
+    const clock = { monotonicNow: () => now };
+    const scheduler = { schedule: (delay, callback) => { const timer = { delay, callback, cancelled: false }; timers.push(timer);
+      return { cancel: () => { timer.cancelled = true; } }; } };
+    const manager = new TaskManager({ clock, scheduler, resources: new ManagedResourceScheduler(),
+      audit: { record: entry => audit.push(entry) }, wallClock: () => { wall += 5; return wall; } });
+    assert.equal(manager.isDeviceBusy(), false);
+    // 时限的唯一来源是任务类型，不是发起入口
+    assert.equal(taskDeadlineMs('gui_task', 4), 60000 + 30000 * 4);
+    assert.equal(taskDeadlineMs('gui_task'), 60000 + 30000 * 15);
+    assert.equal(taskDeadlineMs('workflow'), 20 * 60 * 1000);
+    assert.equal(taskDeadlineMs('device_test'), 2 * 60 * 1000);
+    // 1) 运行中的任务持有设备：其他入口的请求被立即拒绝，不排队
+    let release = null; const contexts = [];
+    const first = manager.run({ kind: 'gui_task', source: 'chat', sessionId: 'chat', goal: '在淘宝搜索', maxSteps: 4 },
+      async context => { contexts.push(context); await new Promise(resolve => { release = resolve; }); return 'done'; });
+    await tick();
+    assert.equal(contexts.length, 1);
+    assert.equal(contexts[0].source, 'chat'); assert.equal(contexts[0].deadlineAt, 60000 + 30000 * 4);
+    assert.equal(manager.isDeviceBusy(), true); assert.equal(manager.activeTask().source, 'chat');
+    let secondRan = false;
+    const second = await manager.run({ kind: 'device_test', source: 'device_settings', sessionId: 'x', goal: 'test' },
+      async () => { secondRan = true; });
+    assert.equal(secondRan, false); assert.equal(second.termination, 'failed'); assert.equal(second.error, TASK_DEVICE_BUSY_MESSAGE);
+    // 2) 取消只经同一个令牌向下传播；执行器停止之前设备锁不释放
+    let cancelSeenAt = null; contexts[0].cancellation.subscribe(() => { cancelSeenAt = now; });
+    now = 1000;
+    assert.equal(manager.cancelActive('cancelled_by_user'), true);
+    assert.equal(cancelSeenAt, 1000);
+    assert.equal(manager.cancelActive('cancelled_by_user'), false, 'cancel is idempotent');
+    assert.equal(manager.isDeviceBusy(), true, 'the lock is held while the engine is still stopping');
+    release(); const firstResult = await first;
+    assert.equal(firstResult.termination, 'cancelled_by_user');
+    assert.equal(manager.isDeviceBusy(), false); assert.equal(manager.activeTask(), null);
+    // 3) 超过截止时间：任务自己的时限到期，令牌取消，归类为 deadline_exceeded
+    now = 5000; const deadlineTimers = timers.length;
+    const slow = manager.run({ kind: 'gui_task', source: 'task_page', sessionId: 'p', goal: '慢任务', maxSteps: 2 },
+      async context => { await new Promise((resolve, reject) => context.cancellation.subscribe(() => reject(new Error('engine stopped')))); });
+    await tick();
+    const deadlineTimer = timers[deadlineTimers];
+    assert.equal(deadlineTimer.delay, 60000 + 30000 * 2);
+    now += deadlineTimer.delay; deadlineTimer.callback();
+    const slowResult = await slow;
+    assert.equal(slowResult.termination, 'deadline_exceeded'); assert.equal(manager.isDeviceBusy(), false);
+    // 4) 系统后台运行额度耗尽不是用户取消；普通失败与完成各自归类
+    const expired = await manager.run({ kind: 'workflow', source: 'task_page', sessionId: 'p', goal: '采集' },
+      async () => { throw new TaskAbortedError('background_execution_expired', 'PHONE_HDC_BACKGROUND_EXPIRED'); });
+    assert.equal(expired.termination, 'background_execution_expired');
+    const broken = await manager.run({ kind: 'workflow', source: 'task_page', sessionId: 'p', goal: '采集' },
+      async () => { throw new Error('HDC 断开'); });
+    assert.equal(broken.termination, 'failed'); assert.equal(broken.error, 'HDC 断开');
+    const finished = await manager.run({ kind: 'device_test', source: 'device_settings', sessionId: 'd', goal: '测试' },
+      async () => 'ok');
+    assert.equal(finished.termination, 'completed'); assert.equal(finished.value, 'ok');
+    // 5) 登录失效与应用销毁有各自的终止原因
+    for (const reason of ['login_revoked', 'app_disposed']) {
+      let unblock = null;
+      const pending = manager.run({ kind: 'gui_task', source: 'home', sessionId: 'h', goal: 'g' },
+        async context => { await new Promise((resolve, reject) => { unblock = resolve; context.cancellation.subscribe(reject); }); });
+      await tick(); assert.equal(manager.cancelActive(reason), true); unblock();
+      assert.equal((await pending).termination, reason);
+    }
+    // 6) 任务级审计由 Harness 统一记录：来源、目标、起止时间、终止原因
+    assert.deepEqual(audit.map(entry => [entry.kind, entry.source, entry.termination]), [
+      ['device_test', 'device_settings', 'failed'],
+      ['gui_task', 'chat', 'cancelled_by_user'],
+      ['gui_task', 'task_page', 'deadline_exceeded'],
+      ['workflow', 'task_page', 'background_execution_expired'],
+      ['workflow', 'task_page', 'failed'],
+      ['device_test', 'device_settings', 'completed'],
+      ['gui_task', 'home', 'login_revoked'],
+      ['gui_task', 'home', 'app_disposed']]);
+    assert.ok(audit.every(entry => entry.finishedAtWallMs > entry.startedAtWallMs && entry.taskId.length > 0));
+    // 7) 具名资源：容量满即拒绝，租约显式释放后才可再申请
+    const resources = new ManagedResourceScheduler();
+    resources.configure(PHONE_DEVICE_RESOURCE, 1);
+    const token = { cancelled: false, reason: null, subscribe: () => () => {} };
+    const lease = resources.acquire(PHONE_DEVICE_RESOURCE, token, 'a');
+    assert.throws(() => resources.acquire(PHONE_DEVICE_RESOURCE, token, 'b'), /resource_busy/);
+    assert.deepEqual(resources.activeOwners(PHONE_DEVICE_RESOURCE), ['a']);
+    lease.release(); lease.release();
+    assert.equal(resources.isFree(PHONE_DEVICE_RESOURCE), true);
+    // 8) 架构约束：Capability 不自建与 Harness 平行的生命周期、资源锁和任务级审计
+    const root = new URL('../entry/src/main/', import.meta.url);
+    for (const name of ['MobileCapability', 'PhoneGuiEngine', 'PhoneWorkflowEngine', 'MobileCapabilityBridge']) {
+      const text = await fs.readFile(new URL('ets/capabilities/mobile/' + name + '.ets', root), 'utf8');
+      assert.doesNotMatch(text, /new ManagedOperation\(|ManagedResourceScheduler|agent-core\/runtime\//, name + ' must not own task lifecycle or locks');
+    }
+  }],
+
+  ['TASK-MANAGER-02 confirmation, step events and pause are owned by the Harness', async () => {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    let now = 0; const timers = []; const audit = []; const events = []; const pauses = [];
+    const clock = { monotonicNow: () => now };
+    const scheduler = { schedule: (delay, callback) => { const timer = { delay, callback, cancelled: false }; timers.push(timer);
+      return { cancel: () => { timer.cancelled = true; } }; } };
+    let decision = 'approved'; const asked = []; let confirmThrows = false;
+    const manager = new TaskManager({ clock, scheduler, resources: new ManagedResourceScheduler(),
+      audit: { record: entry => audit.push(entry) },
+      confirmation: { needsConfirmation: request => request.source === 'chat',
+        confirm: async request => { asked.push(request.goal); if (confirmThrows) throw new Error('dialog closed'); return decision; } } });
+    manager.onTaskEvent(event => events.push(event.type + (event.step ? ':' + event.step.kind : '')));
+    manager.onPauseChange(paused => pauses.push(paused));
+    // 1) 未获用户同意的任务不会启动：执行器不运行、设备不被占用，结果归为用户取消并记入审计
+    for (const outcome of ['rejected', 'dismissed', 'throws']) {
+      decision = outcome === 'throws' ? 'approved' : outcome; confirmThrows = outcome === 'throws';
+      let ran = false;
+      const declined = await manager.run({ kind: 'gui_task', source: 'chat', sessionId: 'chat', goal: '打开淘宝' },
+        async () => { ran = true; });
+      assert.equal(ran, false, outcome + ': executor must not run without approval');
+      assert.equal(declined.termination, 'cancelled_by_user'); assert.equal(declined.error, TASK_NOT_CONFIRMED_MESSAGE);
+      assert.equal(manager.isDeviceBusy(), false);
+    }
+    assert.deepEqual(asked, ['打开淘宝', '打开淘宝', '打开淘宝']);
+    // 不需要确认的入口（用户已在界面上明确点击开始）不会多问一次
+    let ran = false; decision = 'approved'; confirmThrows = false;
+    await manager.run({ kind: 'workflow', source: 'task_page', sessionId: 'task-page', goal: '采集账单' },
+      async () => { ran = true; });
+    assert.equal(ran, true); assert.equal(asked.length, 3, 'explicit task-page starts are not confirmed again');
+    // 2) 执行器上报每一步，Harness 汇总为任务事件并写入任务级审计
+    const stepped = await manager.run({ kind: 'gui_task', source: 'chat', sessionId: 'chat', goal: '搜索背包' },
+      async context => {
+        context.emitStep({ kind: 'screenshot' });
+        context.emitStep({ kind: 'decision', action: 'click' });
+        context.emitStep({ kind: 'action', action: 'click', detail: '搜索框' });
+        context.emitStep({ kind: 'action', action: 'input', detail: '背包' });
+        // 任务之外的上报无效：用另一个任务的上下文也不会计入
+        return 'ok';
+      });
+    assert.equal(stepped.termination, 'completed');
+    const last = audit[audit.length - 1];
+    assert.deepEqual([last.screenshots, last.decisions, last.actions], [1, 1, 2]);
+    assert.deepEqual(last.actionSummary, ['click 搜索框', 'input 背包']);
+    assert.ok(events.includes('task_started') && events.includes('task_step:screenshot') &&
+      events.includes('task_step:decision') && events.includes('task_step:action') && events.includes('task_finished'));
+    assert.equal(events.filter(type => type.startsWith('task_step')).length, 4);
+    // 3) 暂停与恢复由 Harness 决定，并通知执行器一方；取消暂停中的任务会先恢复再取消
+    let unblock = null; let sawCancel = false;
+    const pending = manager.run({ kind: 'gui_task', source: 'home', sessionId: 'home', goal: '长任务' },
+      async context => { await new Promise((resolve, reject) => { unblock = resolve; context.cancellation.subscribe(() => { sawCancel = true; reject(new Error('stopped')); }); }); });
+    await tick();
+    assert.equal(manager.pauseActive(), true); assert.equal(manager.activeTask().paused, true);
+    assert.equal(manager.pauseActive(), false, 'pause is idempotent');
+    assert.equal(manager.cancelActive('cancelled_by_user'), true);
+    assert.deepEqual(pauses, [true, false], 'the executor is resumed before the cancel signal reaches it');
+    assert.equal(sawCancel, true);
+    unblock();
+    assert.equal((await pending).termination, 'cancelled_by_user');
+    assert.ok(events.includes('task_paused') && events.includes('task_cancel_requested'));
+    assert.ok(events.lastIndexOf('task_resumed') < events.lastIndexOf('task_cancel_requested'));
+    assert.equal(manager.isPaused(), false);
+    // 4) 暂停的时间不计入任务时限：恢复后截止时间顺延暂停的时长
+    now = 90000; const timersBeforeResume = timers.length;
+    let unblockResume = null;
+    const longPause = manager.run({ kind: 'gui_task', source: 'home', sessionId: 'home', goal: '暂停很久的任务', maxSteps: 1 },
+      async context => { await new Promise(resolve => { unblockResume = resolve; }); return 'ok'; });
+    await tick();
+    assert.equal(manager.pauseActive(), true);
+    const beforePause = manager.activeTask().deadlineInMs;
+    now += 50000;                                   // 暂停 50 秒，已超过该任务 90 秒的时限
+    assert.equal(manager.activeTask().deadlineInMs, beforePause - 50000 > 0 ? beforePause - 50000 : 0);
+    assert.equal(manager.resumeActive(), true);
+    assert.equal(manager.activeTask().deadlineInMs, beforePause, 'the deadline moves forward by the paused duration');
+    assert.equal(timers[timers.length - 1].delay, beforePause, 'the deadline timer is re-armed with the extended duration');
+    assert.ok(timers.slice(0, timersBeforeResume).every(timer => timer.cancelled), 'the old deadline timer is replaced');
+    unblockResume();
+    assert.equal((await longPause).termination, 'completed', 'a long pause does not end in deadline_exceeded');
   }],
 ];
 

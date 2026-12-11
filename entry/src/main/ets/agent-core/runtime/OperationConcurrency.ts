@@ -7,6 +7,58 @@ export interface ManagedConcurrencyPort {
 }
 
 export const MANAGED_CONCURRENCY_BUSY: string = 'operation_busy';
+export const MANAGED_RESOURCE_BUSY: string = 'resource_busy';
+
+export interface ManagedResourceLease { release(): void; }
+
+/**
+ * 具名资源的容量互斥：例如同一时间只允许一个任务操作手机（HDC_PHONE，容量 1）。
+ * 容量已满时立即拒绝、不排队——排队会让设备任务在用户没有预期的时候突然开始。
+ * 租约不会因为令牌取消而自动释放，持有方必须在底层操作真正停止后显式释放。
+ */
+export class ManagedResourceScheduler {
+  private readonly capacities: Map<string, number> = new Map<string, number>();
+  private readonly holders: Map<string, string[]> = new Map<string, string[]>();
+  private nextLeaseId: number = 0;
+
+  configure(resourceId: string, capacity: number): void {
+    if (resourceId.length === 0 || !Number.isInteger(capacity) || capacity < 1) {
+      throw new Error('invalid resource capacity');
+    }
+    this.capacities.set(resourceId, capacity);
+  }
+
+  capacity(resourceId: string): number { return this.capacities.get(resourceId) ?? 0; }
+
+  activeOwners(resourceId: string): string[] { return (this.holders.get(resourceId) ?? []).slice(); }
+
+  isFree(resourceId: string): boolean {
+    return this.activeOwners(resourceId).length < this.capacity(resourceId);
+  }
+
+  acquire(resourceId: string, token: ManagedCancellationToken, operationId: string = ''): ManagedResourceLease {
+    if (!this.capacities.has(resourceId)) throw new Error('unknown resource: ' + resourceId);
+    if (token.cancelled) throw new Error('cancelled');
+    let owners = this.holders.get(resourceId) ?? [];
+    if (owners.length >= (this.capacities.get(resourceId) as number)) throw new Error(MANAGED_RESOURCE_BUSY);
+    let owner = operationId.length > 0 ? operationId : 'lease-' + (++this.nextLeaseId).toString();
+    owners.push(owner);
+    this.holders.set(resourceId, owners);
+    let released = false;
+    return {
+      release: (): void => {
+        if (released) return;
+        released = true;
+        let current = this.holders.get(resourceId) ?? [];
+        let index = current.indexOf(owner);
+        if (index >= 0) {
+          current.splice(index, 1);
+          this.holders.set(resourceId, current);
+        }
+      }
+    };
+  }
+}
 
 interface ManagedConcurrencyEntry {
   id: number; userId: string; agentId: string; operationId: string; parentId: number; releaseRequested: boolean;

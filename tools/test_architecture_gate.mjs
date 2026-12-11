@@ -59,6 +59,13 @@ const voiceFixture = `import { MimoVoiceClient } from '../../utils/voice/MimoVoi
 const voiceViolations = [];
 scanImports(voiceFixture, maskNonCode(voiceFixture), 'services/voice/ChatVoiceOrchestrator.ets', voiceViolations);
 assert.deepEqual(voiceViolations.map(item => item.rule), ['LAYER-008', 'LAYER-008']);
+// 架构约束：Capability 只经 agent-core/task 使用 Harness，不得直接依赖运行时实现或页面
+const capabilityFixture = "import { TaskManager } from '../../agent-core/task/TaskManager';\n" +
+  "import { ManagedOperation } from '../../agent-core/runtime/OperationLifecycle';\n" +
+  "import { TaskPage } from '../../pages/task/TaskPage';\n";
+const capabilityViolations = [];
+scanImports(capabilityFixture, maskNonCode(capabilityFixture), 'capabilities/mobile/X.ets', capabilityViolations);
+assert.deepEqual(capabilityViolations.map(item => item.rule), ['LAYER-009', 'LAYER-009']);
 
 const scanner = fileURLToPath(new URL('./index_boundary_scan.mjs', import.meta.url));
 const baseEnv = { ...process.env };

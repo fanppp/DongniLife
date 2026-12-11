@@ -44,6 +44,11 @@ export class PhoneHdcWorkflowBridge extends HdcWorkflowBridge {
   private respectAgentExecution: boolean;
   private closed: boolean = false;
   private opened: boolean = false;
+  // Harness 的暂停闸门：保持期间不截图、不执行任何设备动作。两个执行引擎的设备操作都经过本类。
+  private held: boolean = false;
+  // 最近一次由本类启动的目标应用，供“暂停后继续”把它切回前台。
+  private launchedBundle: string = '';
+  private launchedAbility: string = '';
 
   constructor(context: common.UIAbilityContext, settings: SelfHdcTaskSettings, log: (message: string) => void,
     quotaExpired: () => void = (): void => {}, respectAgentExecution: boolean = true) {
@@ -96,6 +101,73 @@ export class PhoneHdcWorkflowBridge extends HdcWorkflowBridge {
   }
 
   hasExpired(): boolean { return this.expired || (this.deadline > 0 && Date.now() >= this.deadline); }
+
+  /** 暂停：此后所有截图和设备动作都在执行前等待，直到 release()。已在进行中的单条命令会先完成。 */
+  hold(): void {
+    if (this.held) { return; }
+    this.held = true;
+    this.phoneLog('HOLD device operations paused');
+    // 暂停期间本应用在前台：停掉系统后台额度的计时，避免暂停久了被判定为后台额度耗尽。
+    if (!this.expired) {
+      if (this.suspendId >= 0) {
+        try { backgroundTaskManager.cancelSuspendDelay(this.suspendId); } catch (e) {
+          this.phoneLog('BACKGROUND release on hold failed: ' + (e as Error).message);
+        }
+        this.suspendId = -1;
+      }
+      this.deadline = 0;
+    }
+  }
+
+  /** 恢复前重新申请系统后台运行额度；应用此时在前台，相当于任务刚开始时的一次申请。 */
+  renewBackgroundBudget(): void {
+    if (this.closed) { return; }
+    if (this.suspendId >= 0) {
+      try { backgroundTaskManager.cancelSuspendDelay(this.suspendId); } catch (e) {
+        this.phoneLog('BACKGROUND release on renew failed: ' + (e as Error).message);
+      }
+      this.suspendId = -1;
+    }
+    if (this.expired) { return; }
+    let delay = backgroundTaskManager.requestSuspendDelay('手机 HDC GUI 任务', (): void => {
+      if (this.closed) { return; }
+      this.expired = true;
+      this.phoneLog('PHONE_HDC_BACKGROUND_EXPIRED: system quota expiring; stop subsequent actions');
+      this.phoneClient.close();
+      this.quotaExpired();
+    });
+    this.suspendId = delay.requestId; this.deadline = Date.now() + delay.actualDelayTime;
+    this.phoneLog('BACKGROUND renew request=' + delay.requestId + ' budgetMs=' + delay.actualDelayTime);
+  }
+
+  release(): void {
+    if (!this.held) { return; }
+    this.held = false;
+    this.phoneLog('HOLD device operations released');
+  }
+
+  isHeld(): boolean { return this.held; }
+
+  // 等待暂停闸门放开；取消、后台额度耗尽时仍然立即退出，保证“终止”不会被暂停卡住。
+  private async waitIfHeld(): Promise<void> {
+    while (this.held && !this.cancelled && !this.hasExpired() &&
+      !(this.respectAgentExecution && AgentExecutionController.isCancelRequested())) {
+      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 100); });
+    }
+    this.check();
+  }
+
+  // “暂停后继续”时把之前启动的目标应用切回前台：不重启应用，也不经过暂停闸门和参考工程的暂停标记。
+  // 返回 false 表示本类还没有启动过目标应用（任务尚在准备阶段），无需切换。
+  async relaunchTarget(): Promise<boolean> {
+    if (this.launchedBundle.length === 0) { return false; }
+    this.check();
+    this.phoneLog('APP_RESUME bundle=' + this.launchedBundle + ' ability=' + this.launchedAbility);
+    await this.execute('aa start -b ' + selfHdcShellQuote(this.launchedBundle) + ' -a ' +
+      selfHdcShellQuote(this.launchedAbility), 'app-resume');
+    await this.pause(2000);
+    return true;
+  }
 
   private check(): void {
     if (this.hasExpired()) { throw new Error('PHONE_HDC_BACKGROUND_EXPIRED: background budget exhausted'); }
@@ -196,6 +268,9 @@ export class PhoneHdcWorkflowBridge extends HdcWorkflowBridge {
     }
     await this.waitForAction();
     await this.execute('aa start -b ' + selfHdcShellQuote(bundle) + ' -a ' + selfHdcShellQuote(ability), 'app-start');
+    if (bundle !== getAppBundleName()) {
+      this.launchedBundle = bundle; this.launchedAbility = ability;
+    }
     await this.pause(2000);
   }
 
@@ -256,6 +331,7 @@ export class PhoneHdcWorkflowBridge extends HdcWorkflowBridge {
       throw new Error('PHONE_HDC_IMAGE: screenshot factor must be >0 and <=1');
     }
     this.check();
+    await this.waitIfHeld();
     let token = await AgentExecutionController.hideCaptureOverlay();
     let runId = SelfHdcTestRunner.shared().snapshot().runId;
     let remote = '/data/local/tmp/self_hdc_' + runId + '_gui_' + String(++this.shotSequence) + '.jpeg';
@@ -304,6 +380,7 @@ export class PhoneHdcWorkflowBridge extends HdcWorkflowBridge {
 
   private async waitForAction(): Promise<void> {
     this.check();
+    await this.waitIfHeld();
     if (this.respectAgentExecution) { await AgentExecutionController.waitIfPaused(); }
     this.check();
   }

@@ -14,6 +14,7 @@ export const MAIN_TAB_ITEMS: MainTabItem[] = [
   { index: MainTabIndex.Summary, icon: 'tab_summary', label: '汇总' },
   { index: MainTabIndex.Chat, icon: 'tab_chat', label: '聊天' },
   { index: MainTabIndex.Agents, icon: 'tab_agents', label: '智能体' },
+  { index: MainTabIndex.Task, icon: 'tab_task', label: '任务' },
   { index: MainTabIndex.Mine, icon: 'tab_mine', label: '我的' }
 ];
 
@@ -30,6 +31,9 @@ export function mainTabBackgroundColor(index: number, chatHasConversationContent
   }
   if (index === MainTabIndex.Agents) {
     return '#F7FAFE';
+  }
+  if (index === MainTabIndex.Task) {
+    return '#F4F7FB';
   }
   if (index === MainTabIndex.Mine) {
     return '#F4F8FF';

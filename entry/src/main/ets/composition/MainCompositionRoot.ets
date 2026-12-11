@@ -7,8 +7,16 @@ import { DataManagerPageActions } from '../services/data/DataManagerPageActions'
 import { HomePageActions, HomePageActionBindings } from '../services/home/HomePageActions';
 import { HomeDataPageActions, HomeDataPageActionBindings, HomeDataInitializerPort } from '../services/home/HomeDataPageActions';
 import { AgentNavigationActions, AgentNavigationBindings } from '../services/agent/AgentNavigationActions';
-import { PhoneAgentTaskBindings, PhoneAgentTaskRunner } from '../services/agent/PhoneAgentTaskRunner';
 import { PhoneGuiTaskPort, buildPhoneGuiRoutingPromptBlock, createPhoneGuiTaskTool } from '../agents/phone/PhoneGuiTaskTool';
+import { TaskManager } from '../agent-core/task/TaskManager';
+import { ManagedResourceScheduler } from '../agent-core/runtime/OperationConcurrency';
+import { MobileCapability, MobileCapabilityBindings } from '../capabilities/mobile/MobileCapability';
+import { MobileCapabilityBridge } from '../capabilities/mobile/MobileCapabilityBridge';
+import { PhoneGuiEngine } from '../capabilities/mobile/PhoneGuiEngine';
+import { PhoneWorkflowEngine } from '../capabilities/mobile/PhoneWorkflowEngine';
+import { TaskAuditAdapter } from '../adapters/agent/TaskAuditAdapter';
+import { TaskConfirmationAdapter } from '../adapters/agent/TaskConfirmationAdapter';
+import { TaskControlOverlay } from '../services/agent/TaskControlOverlay';
 import nativeApi from 'libentry.so';
 import { SourceSyncPageActions } from '../services/data/SourceSyncPageActions';
 import { StartupSyncActions, StartupSyncActionBindings } from '../services/data/StartupSyncActions';
@@ -632,12 +640,28 @@ export class MainCompositionRoot {
   static createHomePageActions(home: MainHomeViewModel, bindings: HomePageActionBindings): HomePageActions {
     return new HomePageActions(home, bindings);
   }
-  static createPhoneAgentTaskRunner(bindings: PhoneAgentTaskBindings): PhoneAgentTaskRunner {
-    return new PhoneAgentTaskRunner(bindings, new CloudModelClient(), nativeApi);
+  /**
+   * 手机能力的统一入口。Harness 的 TaskManager 统一管理时限、取消、设备锁（HDC_PHONE，容量 1）和任务级审计；
+   * 两个引擎各用独立的模型客户端，取消时只影响本任务的请求。
+   */
+  static createMobileCapability(bindings: MobileCapabilityBindings): MobileCapability {
+    let taskManager = new TaskManager({
+      clock: new OperationMonotonicClock(), scheduler: new OperationScheduler(),
+      resources: new ManagedResourceScheduler(), audit: new TaskAuditAdapter(bindings.filesDir),
+      alerts: new OperationResourceAlertAdapter(), confirmation: new TaskConfirmationAdapter()
+    });
+    let capability = new MobileCapability(taskManager, new PhoneGuiEngine(bindings, new CloudModelClient(), nativeApi),
+      new PhoneWorkflowEngine(bindings, new CloudModelClient()), bindings);
+    MobileCapabilityBridge.register(capability);
+    return capability;
   }
   /** 把手机 GUI 工具注册进主聊天的工具表：模型即可在对话中调用 run_mobile_gui_task。 */
   static registerPhoneGuiTaskTool(registry: ChatToolRegistry, port: PhoneGuiTaskPort): void {
     registry.registerTool(createPhoneGuiTaskTool(port));
+  }
+  /** 手机任务控制条（OverlayManager）：用户在任务执行中回到本应用时显示暂停、继续、终止。 */
+  static createTaskControlOverlay(uiContext: () => UIContext): TaskControlOverlay {
+    return new TaskControlOverlay(uiContext);
   }
   /** 主聊天 system prompt 的路由指引 = 领域 Agent 路由 + 手机操作工具说明。 */
   static mainAgentRoutingBlock(agentRouting: () => string): string {

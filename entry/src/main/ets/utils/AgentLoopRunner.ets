@@ -6,6 +6,7 @@ import { HdcWorkflowBridge } from './HdcWorkflowBridge';
 import { AgentPromptTemplates } from './AgentPromptTemplates';
 import { LocalPlannerFastPath, LocalPlannerFastPathMatch } from './LocalPlannerFastPath';
 import { AgentActionParser, ParsedAgentAction } from './AgentActionParser';
+import { AgentStepListener, AgentStepNotice } from './AgentStepNotice';
 import { AgentActionParseRetry, AgentActionParseRetryInfo } from './AgentActionParseRetry';
 import {
   agentPostActionDelayMs,
@@ -63,6 +64,7 @@ export class AgentLoopRunner {
   private phoneBridge: PhoneHdcWorkflowBridge | null = null;
   private maxSteps: number = MAX_AGENT_STEPS;
   private runSummary: AgentRunSummary = { targetApp: '', packageName: '', actions: [] };
+  private stepListener: AgentStepListener | null = null;
 
   // 使用显式构造参数，避免 ArkTS 对跨文件 options 对象字面量的限制。
   constructor(
@@ -114,11 +116,23 @@ export class AgentLoopRunner {
       actions: this.runSummary.actions.slice() };
   }
 
+  // 执行细节监听：每完成一次截图、得到一次模型决策、下发一次动作时回调，供手机能力上报给 Harness。
+  useStepListener(listener: AgentStepListener | null): void {
+    this.stepListener = listener;
+  }
+
+  private reportStep(kind: string, action: string = '', detail: string = ''): void {
+    if (this.stepListener === null) { return; }
+    let notice: AgentStepNotice = { kind: kind, action: action, detail: detail };
+    this.stepListener(notice);
+  }
+
   private recordRunAction(parsed: ParsedAgentAction): void {
     let detail = AgentActionParser.getMapString(parsed.parameters, 'text',
       AgentActionParser.getMapString(parsed.parameters, 'target_element',
         AgentActionParser.getMapString(parsed.parameters, 'direction', '')));
     this.runSummary.actions.push(parsed.action + (detail.length > 0 ? ' ' + detail.substring(0, 80) : ''));
+    this.reportStep('action', parsed.action, detail.substring(0, 80));
   }
 
   async requestCancellation(): Promise<void> {
@@ -370,6 +384,7 @@ export class AgentLoopRunner {
         let agentLabel = useCloudWithLocalPrompt ? 'PCAgent' : ((mode === 'cloud' ? 'Cloud' : 'MNN') + ' Agent');
         AgentExecutionController.updateFloatText(agentLabel + ' ' + (i + 1) + '/' + this.maxSteps + ': 截图');
         let shot = await this.hdcBridge.screenshotWithFactor(screenshotFactor);
+        this.reportStep('screenshot');
         let imageBase64 = shot.image_b64 || '';
         let width = shot.width || 0;
         let height = shot.height || 0;
@@ -398,6 +413,7 @@ export class AgentLoopRunner {
         AgentExecutionController.updateFloatText(agentLabel + ' ' + (i + 1) + '/' + this.maxSteps + ': ' +
           parsed.action);
         this.log(mode, '>> [Agent] parsed step ' + (i + 1) + ': action=' + parsed.action);
+        this.reportStep('decision', parsed.action);
         if (AgentActionParser.isTerminal(parsed.action)) {
           if (this.phoneBridge !== null) { phoneAgentAssertCompleted(parsed); }
           completed = true;
@@ -462,6 +478,7 @@ export class AgentLoopRunner {
     for (let i = 0; i < this.maxSteps; i++) {
       await this.waitForRunnableState();
       let shot = await this.hdcBridge.screenshotWithFactor(0.25);
+      this.reportStep('screenshot');
       let imageBase64 = shot.image_b64 || '';
       let width = shot.width || 0;
       let height = shot.height || 0;
@@ -485,6 +502,7 @@ export class AgentLoopRunner {
           String(info.retryNumber) + '/' + String(info.maxRetries));
       }, this.phoneBridge !== null ? phoneAgentValidateAction : undefined);
       let response = parsed.raw;
+      this.reportStep('decision', parsed.action);
       if (AgentActionParser.isTerminal(parsed.action)) {
         if (this.phoneBridge !== null) { phoneAgentAssertCompleted(parsed); }
         completed = true;
