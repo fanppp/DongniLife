@@ -1,12 +1,19 @@
 import { common } from '@kit.AbilityKit';
 import { DataManagerFacade } from '../datamanager/DataManagerFacade';
-import { QueryOptions, QueryResult } from '../datamanager/DataManagerTypes';
-import { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
+import { QueryOptions } from '../datamanager/DataManagerTypes';
+import type { QueryResult } from '../datamanager/DataManagerTypes';
+import type { ChatTool, ChatToolExecutionContext } from '../utils/ChatToolRegistry';
 import { parseJsonCompat, stringifyJsonCompat } from '../utils/JsonCompat';
 import { indexedIntelligenceObservations } from './IntelligenceObservationMapper';
+import { PI_PURPOSE_SHARE_WITH_AGENT } from './contracts/PiContractValues';
+import type { PiMemoryPage, PiMemoryQuery } from './contracts/PiContractTypes';
 import { HarmonyIntelligenceRuntime } from './HarmonyIntelligenceRuntime';
 
 interface IntelligenceMemoryQueryArgs { domains?: string[]; limit?: number; cursor?: string; }
+/** 返回给模型的记忆视图：只带陈述、类型、确认状态与证据数量，不暴露内部来源 ID。 */
+interface IntelligenceMemoryToolItem { content: string; memoryType: string; domain: string; confirmation: string; confidence: number;
+  validFrom: string; evidenceCount: number; }
+interface IntelligenceMemoryToolPage { asOf: string; items: IntelligenceMemoryToolItem[]; nextCursor?: string; }
 
 export class IntelligenceDataAdapter {
   private readonly context: () => common.Context;
@@ -38,9 +45,37 @@ export class IntelligenceDataAdapter {
         const limit = request.limit ?? 20;
         if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid memory query limit');
         const runtime = await HarmonyIntelligenceRuntime.open(this.context());
-        const page = await runtime.memory.query(request.domains ?? [], limit, request.cursor);
+        // 经 Memory Service 按用途读取：未授权用于 Agent 上下文的领域记忆不会出现在结果里。
+        let page: PiMemoryPage | undefined = undefined;
+        if (runtime.memoryService !== undefined) {
+          const memoryQuery: PiMemoryQuery = { purpose: PI_PURPOSE_SHARE_WITH_AGENT, domains: request.domains ?? [],
+            memoryTypes: [], limit: limit };
+          if (request.cursor !== undefined) memoryQuery.cursor = request.cursor;
+          page = await runtime.memoryService.query(memoryQuery);
+        }
         if (execution.cancellation !== undefined) execution.cancellation.throwIfCancelled();
-        return stringifyJsonCompat(page);
+        const result: IntelligenceMemoryToolPage = { asOf: '', items: [] };
+        if (page !== undefined) {
+          result.asOf = page.asOf;
+          for (let i = 0; i < page.items.length; i++) {
+            const memory = page.items[i];
+            result.items.push({ content: memory.content, memoryType: memory.memoryType, domain: memory.domain,
+              confirmation: memory.confirmation, confidence: memory.confidence, validFrom: memory.validFrom,
+              evidenceCount: memory.evidenceIds.length });
+          }
+          if (page.nextCursor !== undefined) result.nextCursor = page.nextCursor;
+        } else {
+          // Memory Service 不可用时退回 HAR 的基础记忆查询，模型仍能读到既有记忆。
+          const legacy = await runtime.memory.query(request.domains ?? [], limit, request.cursor);
+          result.asOf = legacy.asOf;
+          for (let i = 0; i < legacy.items.length; i++) {
+            const item = legacy.items[i];
+            result.items.push({ content: item.content, memoryType: item.type, domain: item.domain, confirmation: '',
+              confidence: 1, validFrom: item.validFrom, evidenceCount: item.evidenceIds.length });
+          }
+          if (legacy.nextCursor !== undefined) result.nextCursor = legacy.nextCursor;
+        }
+        return stringifyJsonCompat(result as Object);
       } };
   }
 }

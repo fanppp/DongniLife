@@ -11,8 +11,6 @@ export interface PageResourceActions {
   readiness: () => void; syncInvalidate: () => void; syncDispose: () => void; mail: () => void; dataSync: () => void;
   avatar: () => void; profileCancel: () => void; profileDispose: () => void; homeCancel: () => void; homeDispose: () => void;
   chatCancel: () => void; chatDispose: () => void; chatRevoke: () => void; chatStream: () => void;
-  // 页面隐藏时的聊天处理；未提供时等同于 chatCancel。长时间运行且需要离开页面的工具（如操作手机）可借此保留对话。
-  chatHide?: () => void;
   voice: () => void; syncTimer: () => void; homeTimer: () => void; statusBar: () => void;
   avatarForeground: () => void; knockShare: () => void;
   settleChat: () => Promise<boolean>; settleSync: () => Promise<boolean>; settleAvatar: () => Promise<boolean>;

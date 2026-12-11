@@ -250,27 +250,10 @@ const accountWatcherEnd = indexConsentSource.indexOf('  private async initialize
 assert.ok(accountWatcherStart >= 0 && accountWatcherEnd > accountWatcherStart);
 const accountWatcherCode = stripTypeScriptTypes(`const AiServiceAccess = { isAllowed: () => globalThis.__accountAllowed !== false };\n` +
   `const runPageCleanup = globalThis.__runPageCleanup, AppLogger = { warnCause() {} }, MAIN_VOICE_OWNER_ID = 'main-index';\n` +
-  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.avatarActions = { invalidate() {} }; this.mainAvatar = this.avatarActions; this.agentCancels = 0; this.mobileCapability = { cancelActive: (reason) => { this.agentCancels++; this.cancelReason = reason; } }; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
+  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.avatarActions = { invalidate() {} }; this.mainAvatar = this.avatarActions; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
   indexConsentSource.slice(accountWatcherStart, accountWatcherEnd) + `}\nexport { AccountWatcherTest };`, { mode: 'strip' });
 globalThis.__runPageCleanup = runPageCleanup;
 const { AccountWatcherTest } = await import(`data:text/javascript;base64,${Buffer.from(accountWatcherCode).toString('base64')}`);
-// 手机 GUI 工具（参考上游 MobileGuiTaskTool）：纯模块，依赖只有 JSON 兼容层和千问交接句的领域函数。
-const stripImports = (source) => source.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-let phoneGuiToolSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agents/phone/PhoneGuiTaskTool.ets', import.meta.url), 'utf8'));
-const handoffDomainSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/domain/home/HomeTaskSuggestion.ets', import.meta.url), 'utf8'));
-const { createPhoneGuiTaskTool, normalizePhoneGuiTaskArguments, phoneGuiTaskTerminalResultMessage, phoneGuiTaskRunResult,
-  buildPhoneGuiRoutingPromptBlock, PHONE_GUI_TASK_CONFIRM_WAIT_MS } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n' +
-  handoffDomainSource + '\n' + phoneGuiToolSource, { mode: 'strip' })).toString('base64')}`);
-let phoneRunnerSource = await fs.readFile(new URL('../entry/src/main/ets/capabilities/mobile/PhoneGuiEngine.ets', import.meta.url), 'utf8');
-phoneRunnerSource = phoneRunnerSource.slice(phoneRunnerSource.indexOf('export function classifyPhoneGuiTaskFailure('));
-const { classifyPhoneGuiTaskFailure } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(phoneRunnerSource, { mode: 'strip' })).toString('base64')}`);
-// Harness 统一任务入口：加载真实的 TaskManager + 具名资源调度 + 操作生命周期 + 运行标识（剥 import 后同处一个模块作用域）。
-let resourceSchedulerSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/OperationConcurrency.ts', import.meta.url), 'utf8'));
-let scopeFactorySource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agent-core/module/AgentScopeFactory.ts', import.meta.url), 'utf8'));
-let taskManagerModuleSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agent-core/task/TaskManager.ts', import.meta.url), 'utf8'));
-const { TaskManager, TaskAbortedError, taskDeadlineMs, TASK_DEVICE_BUSY_MESSAGE, TASK_NOT_CONFIRMED_MESSAGE, PHONE_DEVICE_RESOURCE, ManagedResourceScheduler } =
-  await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
-    [source, resourceSchedulerSource, agentScopeSource, scopeFactorySource, taskManagerModuleSource].join('\n'), { mode: 'strip' })).toString('base64')}`);
 const compositionSource = await fs.readFile(new URL('../entry/src/main/ets/composition/MainCompositionRoot.ets', import.meta.url), 'utf8');
 const modelBundleStart = compositionSource.indexOf('export class MainModelBundle {');
 const modelBundleEnd = compositionSource.indexOf('export class MainPageDependencies', modelBundleStart);
@@ -565,7 +548,8 @@ const mainChatVmFakes = "const CHAT_MESSAGE_KIND_CHAT = 'chat', CHAT_MESSAGE_KIN
 const { MainChatViewModel: TestMainChatViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(mainChatVmFakes + mainChatVmSource, { mode: 'strip' })).toString('base64')}`);
 let chatExecutionSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/chat/MainChatExecutionAdapter.ets', import.meta.url), 'utf8');
 chatExecutionSource = chatExecutionSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-const { MainChatExecutionAdapter: TestMainChatExecutionAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatExecutionSource, { mode: 'strip' })).toString('base64')}`);
+const chatExecutionFakes = "const CHAT_HANDOFF_TOOL_NAME = 'ask_sub_agent'; const announcedHandoffAgent = () => '';\nconst RunCancellationToken = class { constructor() { this.cancelled = false; } cancel() { this.cancelled = true; } throwIfCancelled() { if (this.cancelled) throw new Error('Agent run cancelled.'); } onCancel() { return () => {}; } };\n";
+const { MainChatExecutionAdapter: TestMainChatExecutionAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatExecutionFakes + chatExecutionSource, { mode: 'strip' })).toString('base64')}`);
 let chatPreparationSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/chat/ChatRequestPreparationUseCase.ets', import.meta.url), 'utf8');
 chatPreparationSource = chatPreparationSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatRequestPreparationUseCase: TestChatRequestPreparationUseCase } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatPreparationSource, { mode: 'strip' })).toString('base64')}`);
@@ -2285,7 +2269,9 @@ const tests = [
     const start = compositionSource.indexOf('export class MainPageBundle {');
     const end = compositionSource.indexOf('export class MainCompositionRoot', start);
     assert.ok(start >= 0 && end > start, 'MainPageBundle must be provided by the composition root');
-    const code = stripTypeScriptTypes("const CHAT_MODE_CLOUD_AGENT = 'cloud_agent';\nconst MainCompositionRoot = globalThis.__pageBundleRoot;\n" +
+    // 餐食记录观察者由组合根登记；闭环的发布入口在 PI-LOOP-01 中单独校验。
+    globalThis.__mealObservers = [];
+    const code = stripTypeScriptTypes("const CHAT_MODE_CLOUD_AGENT = 'cloud_agent';\nconst MainCompositionRoot = globalThis.__pageBundleRoot;\nconst PiHealthRecordObserver = class {};\nconst HealthMealService = { observe(value) { globalThis.__mealObservers.push(value); } };\n" +
       compositionSource.slice(start, end), { mode: 'strip' });
     const conversation = {}, context = () => ({}), bootstrapContext = () => ({}), uiContext = () => ({}),
       attachmentContext = () => ({}), voiceHost = () => ({}), resources = () => ({}), dependencies = {}, data = {}, agent = {};
@@ -2311,8 +2297,6 @@ const tests = [
     data.createAvatarForeground = () => created.avatarForeground = {};
     model.createPlannerTestViewModel = preflight => { created.plannerPreflight = preflight; return created.planner = {}; };
     globalThis.__pageBundleRoot = root;
-    // 有意变更：主聊天路由块 = 领域 Agent 路由 + 手机操作工具说明（run_mobile_gui_task）
-    root.mainAgentRoutingBlock = agentRouting => agentRouting() + '\n\n' + buildPhoneGuiRoutingPromptBlock();
     const { MainPageBundle } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
     const bundle = new MainPageBundle(context, bootstrapContext, uiContext, attachmentContext, voiceHost, resources);
     assert.equal(bundle.homeComfortChatStore, conversation);
@@ -2350,21 +2334,12 @@ const tests = [
     bundle.chatDisplay.dispose = () => cleanupEvents.push('display-dispose');
     bundle.avatar.settleCleanup = clean; bundle.avatarForeground.settleCleanup = clean;
     bundle.plannerTest.settleCleanup = clean; bundle.profileKnockShare.settleCleanup = clean;
-    let chatCancelAllowed = true;
     const ui = { chatBusy: value => cleanupEvents.push(['busy', value]),
-      chatCancelled: () => cleanupEvents.push('chat-log'), report() {},
-      chatCancelAllowed: () => chatCancelAllowed };
+      chatCancelled: () => cleanupEvents.push('chat-log'), report() {} };
     const coordinator = bundle.pageResources(chat, rec, profile, ui);
     assert.equal(bundle.pageResources(chat, rec, profile, {}), coordinator);
     assert.equal(creations, 1);
     assert.throws(() => resourceActions.chatCancel(), /planner cancel/);
-    assert.deepEqual(cleanupEvents, [['busy', false], 'chat-cancel', 'chat-log']);
-    // 页面隐藏：默认同样取消聊天；手机 GUI 任务执行期间保留对话（有意变更：对话取消会连带停掉手机操作）
-    cleanupEvents.length = 0;
-    chatCancelAllowed = false; resourceActions.chatHide();
-    assert.deepEqual(cleanupEvents, []);
-    chatCancelAllowed = true;
-    assert.throws(() => resourceActions.chatHide(), /planner cancel/);
     assert.deepEqual(cleanupEvents, [['busy', false], 'chat-cancel', 'chat-log']);
     cleanupEvents.length = 0;
     assert.throws(() => resourceActions.chatDispose(), /planner cancel/);
@@ -2405,7 +2380,7 @@ const tests = [
     assert.equal(await resourceActions.settleChat(), false);
     assert.equal(bundle.chatSystemPrompt, created.prompt);
     assert.equal(created.prompt.host, bootstrapContext);
-    routing = 'updated'; assert.equal(created.prompt.readRouting(), 'updated\n\n' + buildPhoneGuiRoutingPromptBlock());
+    routing = 'updated'; assert.equal(created.prompt.readRouting(), 'updated');
     const key = () => 'key', publish = () => {}, log = () => {};
     assert.equal(bundle.createRecommendation(key, publish, log), created.recommendation);
     const [recDeps, recContext, readMemory, recKey, recPublish, recLog] = created.recommendation.args;
@@ -3906,10 +3881,12 @@ const tests = [
     assert.deepEqual(events, [true, 'clear-pending', '保存用户消息失败，请重试。', false]);
   }],
   ['CHAT-EXECUTION-01 binds current config, tools and isolated image context', async () => {
-    const client = {}, token = {}, tools = [{ name: 'tool' }], images = ['image'];
+    const client = {}, tools = [{ name: 'tool' }], images = ['image'];
+    // 未取消、不可转交任何子助手：执行适配器只运行一次，原样返回运行结果。
+    const token = { cancelled: false, subscribe: () => () => {} };
     let captured;
     const vm = new TestMainChatExecutionAdapter({ run: async options => { captured = options; return {}; } },
-      client, () => ({ plannerModel: 'current' }), () => ({ listTools: () => tools }), () => '/files');
+      client, () => ({ plannerModel: 'current' }), () => ({ listTools: () => tools }), () => '/files', () => []);
     await vm.run({ sessionId: 's', operationId: 'op', cancellation: token, messages: [], requestText: 'ask',
       imageDataUrls: images, onPluginError() {}, onEvent() {} });
     assert.equal(captured.client, client);
@@ -9684,9 +9661,6 @@ const tests = [
       watcher.onAiAccountSessionChanged();
       assert.deepEqual(calls, ['readiness', 'sync', 'mail', 'data', 'share', 'home', 'chat', 'revoke', 'voice']);
       assert.equal(avatarInvalidations, 1);
-      // 登录失效后不再允许手机 Agent 继续操作其他应用（有意变更：取消信号交给 Harness，并记录为 login_revoked）
-      assert.equal(watcher.agentCancels, 1);
-      assert.equal(watcher.cancelReason, 'login_revoked');
     } finally { globalThis.__accountAllowed = true; }
   }],
   ['SYNC-QUICK-02 account change invalidates a pending source command', async () => {
@@ -9702,7 +9676,6 @@ const tests = [
     assert.equal(watcher.starts, 1);
     assert.equal(watcher.pageLifecycle.accountGeneration, 1);
     assert.equal(runs, 0);
-    assert.equal(watcher.agentCancels, 0);
   }],
   ['SYNC-QUICK-01 serializes source commands and suppresses stale readiness errors', async () => {
     let release, rejectReadiness, visible = true, runs = 0;
@@ -10633,10 +10606,11 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     // 第二次踩"逐字段手抄丢字段"：RecCandidate.actions 在 onTrigger 组 proposal 和 toPoolItem 重建 candidate 两处被丢
     const root = new URL('../entry/src/main/ets/', import.meta.url);
     const adapter = await fs.readFile(new URL('intelligence/IntelligenceRecommendationAdapter.ets', root), 'utf8');
-    assert.ok(/actions: candidate\.actions/.test(adapter), 'onTrigger copies candidate.actions into the proposal');
+    const mapping = await fs.readFile(new URL('intelligence/PiProposalMapping.ets', root), 'utf8');
+    assert.ok(/actions: candidate\.actions/.test(mapping) && /piProposalOf\(inputs\[i\]\)/.test(adapter), 'the single proposal mapping copies candidate.actions into the proposal');
     assert.ok(/actions: card\.proposal\.actions/.test(adapter), 'toPoolItem copies proposal.actions back into the candidate');
     const recs = await fs.readFile(new URL('intelligence/IntelligenceRecommendations.ets', root), 'utf8');
-    assert.ok(/interface IntelligenceProposal[\s\S]{0,300}actions\?: RecCardAction\[\]/.test(recs), 'IntelligenceProposal declares actions');
+    assert.ok(/interface IntelligenceProposal[\s\S]{0,300}actions\?: ProposalAction\[\]/.test(recs) && /PiCandidateAction as ProposalAction/.test(recs), 'IntelligenceProposal declares actions with the public PiCandidateAction contract');
     assert.ok(/JSON\.stringify\(proposal\)/.test(recs), 'proposal persisted whole (actions round-trips through RDB)');
     const types = await fs.readFile(new URL('recommend/RecTypes.ets', root), 'utf8');
     assert.ok(/interface RecCandidate[\s\S]{0,400}actions\?: RecCardAction\[\]/.test(types), 'RecCandidate declares actions');
@@ -10701,472 +10675,132 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     assert.ok(/momentIndex/.test(page) && /点击切换/.test(page), 'moment recommendations rotate on tap');
     assert.ok(/maxLines\(3\)/.test(page), 'desc is not truncated to 2 lines');
   }],
-
-  ['QWEN-HANDOFF-01 Qwen collaboration keeps the upstream handoff: GUI agent opens Qwen, sends, and stays there', async () => {
-    const root = new URL('../entry/src/main/', import.meta.url);
-    const read = async (rel) => fs.readFile(new URL(rel, root), 'utf8');
-    // 领域层：千问路由 = 打开千问新对话发送需求并停留；手机路由完成后回到本应用
-    let domain = await read('ets/domain/home/HomeTaskSuggestion.ets');
-    domain = domain.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-    const handoff = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const stringifyJsonCompat = JSON.stringify, parseJsonCompat = JSON.parse;\n' + domain, { mode: 'strip' })).toString('base64')}`);
-    const item = { id: 'guess-1', title: '通勤背包', task: '在淘宝搜索300元以内的通勤背包', reason: '', category: 'shopping', evidence: [],
-      qwenSupported: true, qwenTask: '帮我找300元以内的通勤背包' };
-    const qwen = handoff.buildHomeTaskExecutionRequest(item, 'qwen', '帮我找300元以内的通勤背包');
-    assert.equal(qwen.keepTargetAppAfterFinish, true, 'Qwen handoff keeps the target app on screen');
-    assert.match(qwen.taskDescription, /在千问（com\.aliyun\.tongyi4ohos）新对话中发送消息/);
-    assert.match(qwen.taskDescription, /确认发出后结束手机操作并停留千问/);
-    const phone = handoff.buildHomeTaskExecutionRequest(item, 'phone', '在淘宝搜索300元以内的通勤背包');
-    assert.equal(phone.keepTargetAppAfterFinish, false, 'phone tasks return to this app when finished');
-    assert.throws(() => handoff.buildHomeTaskExecutionRequest(item, 'qwen', '点击淘宝首页的搜索框'), /去掉点击、滑动等手机操作步骤/);
-    assert.throws(() => handoff.buildHomeTaskExecutionRequest(item, 'qwen', '在京东买一个保温杯'), /请选择操控手机完成/);
-    // 首页：猜你喜欢「执行」→ 执行方式面板（操控手机 / 千问协同）→ onExecuteAgentTask
-    const home = await read('ets/pages/home/HomePage.ets');
-    assert.ok(/HomeTaskExecutionSheet\(\{ suggestion: this\.executionCandidate/.test(home), 'execution sheet is bound to the selected suggestion');
-    assert.ok(/buildHomeTaskExecutionRequest\(this\.executionCandidate, method, draft\)/.test(home), 'sheet draft goes through the shared request builder');
-    assert.match(home, /bindSheet\(\$\$this\.executionSheetOpen, this\.TaskExecutionSheetContent\(\)/);
-    assert.ok(/this\.executeTaskSuggestion\(item\)/.test(home), 'suggestion cards open the execution sheet');
-    assert.ok(/this\.buildQwenCollaborationTask\(this\.agentTaskDraft\), true, 'qwen'/.test(home), 'recommendation detail offers "与千问协同"');
-    // Index → 手机能力统一入口（时限、取消、设备锁、审计都在 Harness 的 TaskManager）
-    const index = await read('ets/pages/Index.ets');
-    assert.ok(/onExecuteAgentTask: async \(taskDescription: string, keepTargetAppAfterFinish: boolean\) => \{\s*await this\.runHomeRecommendationAgentTask\(taskDescription, keepTargetAppAfterFinish\);/.test(index));
-    assert.match(index, /this\.mobileCapability\.runHomeTask\(taskText, !keepTargetAppAfterFinish\)/);
-    // 执行链：设置守卫 → 手机自控会话 → 云端 Agent 循环（原版 AgentLoopRunner + selfhdc）
-    const capability = await read('ets/capabilities/mobile/MobileCapability.ets');
-    assert.ok(/SelfHdcSetupGuard\.ensure\(/.test(capability) && /hdc_settings_required/.test(capability), 'missing phone HDC setup stops before connecting');
-    const runner = await read('ets/capabilities/mobile/PhoneGuiEngine.ets');
-    assert.ok(/new PhoneHdcRunSession\(/.test(runner) && /\.useDeviceBridgeForPhone\(bridge\)/.test(runner) && /\.runCloudTask\(task, returnOnSuccess\)/.test(runner));
-    const composition = await read('ets/composition/MainCompositionRoot.ets');
-    assert.match(composition, /new PhoneGuiEngine\(bindings, new CloudModelClient\(\), nativeApi\)/);
-    // 入口与浮窗页面已注册；悬浮窗/后台长时任务由 EntryAbility 统一管理
+  ['PI-LOOP-01 personal intelligence loop is layered: pure contracts, pluggable domains, a public event publisher and an engine that never executes tools', async () => {
+    // docs/PersonalIntelligenceLoopArchitecture.md §4 / §7 / §9 的结构约束（行为见 tools/test_personal_intelligence_loop.mjs）
+    const ets = new URL('../entry/src/main/ets/', import.meta.url);
+    const read = async rel => fs.readFile(new URL(rel, ets), 'utf8');
+    const importsOf = source => [...source.matchAll(/from '([^']+)';/g)].map(match => match[1]);
+    // 契约层零外部依赖：可被任何模块引用而不引入耦合
+    assert.equal(importsOf(await read('intelligence/contracts/PiContractValues.ets')).length, 0, 'contract values import nothing');
+    const typeImports = importsOf(await read('intelligence/contracts/PiContractTypes.ets'));
+    assert.ok(typeImports.length > 0 && typeImports.every(target => target === './PiContractValues'), 'contract types import only contract values');
+    // 领域只依赖公共契约与确定性评分，不反向依赖 Agent 或宿主业务模块
+    for (const file of ['intelligence/domains/travel/PiTravelDomain.ets', 'intelligence/domains/health/PiHealthDomain.ets']) {
+      const targets = importsOf(await read(file));
+      assert.ok(targets.length > 0 && targets.every(target => /\/(contracts\/PiContract\w+|proactive\/PiScoring|PiDomainAdapter)$/.test(target)),
+        file + ' depends only on contracts and deterministic scoring');
+    }
+    const catalog = await read('intelligence/domains/PiDomainCatalog.ets');
+    assert.ok(/new PiTravelDomain\(\)/.test(catalog) && /new PiHealthDomain\(\)/.test(catalog), 'travel and health domains are registered once');
+    // Agent 工具与业务存储只经公共入口发布规范事件，不直接接触 HAR
+    const writer = await read('agents/travel/TripSignalWriter.ets');
+    assert.ok(/PiDomainEventPublisher\.publishRecord\(/.test(writer) && !/@personal-intelligence\/core/.test(writer),
+      'save_trip publishes life events through the public domain publisher');
+    // 餐食存储只依赖观察者端口，由组合根接到闭环的公共发布入口
+    const meals = await read('services/health/HealthMealService.ets');
+    const bridge = await read('intelligence/PiHealthRecordObserver.ets');
+    const composition = await read('composition/MainCompositionRoot.ets');
+    assert.ok(/observer\.saved\(this\.filesDir, record, updateId !== undefined\)/.test(meals) && /observer\.removed\(this\.filesDir, id\)/.test(meals) &&
+      !/@personal-intelligence\/core|PiDomainEventPublisher/.test(meals), 'meal storage depends only on the record observer port');
+    assert.ok(/PiDomainEventPublisher\.publishRecord\(/.test(bridge) && /PiDomainEventPublisher\.retract\(/.test(bridge),
+      'meal save and deletion are published through the public domain publisher');
+    assert.ok(/HealthMealService\.observe\(new PiHealthRecordObserver\(\)\)/.test(composition), 'the composition root wires meal records to the loop');
+    // HAR 网关与投递适配不再依赖界面层推荐类型；核心排序使用五阶段评估给出的评分
+    for (const file of ['intelligence/IntelligenceMemory.ets', 'intelligence/IntelligenceRecommendations.ets']) {
+      assert.ok(!/recommend\/RecTypes/.test(await read(file)), file + ' does not depend on UI recommendation types');
+    }
+    const recommendations = await read('intelligence/IntelligenceRecommendations.ets');
+    assert.ok(/scorer: \{ score: async \(candidate: RecommendationCandidate\)/.test(recommendations), 'core ranking uses proactive evaluation scores');
+    // 主动引擎只产出结构化候选，执行仍由 Agent Runtime 与用户确认负责
+    const engine = await read('intelligence/proactive/ProactiveEngine.ets');
+    assert.ok(!/agent-core|RuntimeTool|ChatTool/.test(engine), 'proactive engine never executes agent tools');
+    // 推荐六阶段：变化触发、排序信号、依据展示、主题冷却与决策审计都已接线
+    const recommendationAdapter = await read('intelligence/IntelligenceRecommendationAdapter.ets');
+    const publisher = await read('intelligence/PiDomainEventPublisher.ets');
+    assert.ok(/PiDomainEventPublisher\.addListener\(/.test(recommendationAdapter) && /static notify\(domain: string\): void/.test(publisher),
+      'business record changes trigger a new decision without waiting for a page refresh');
+    const scenarioBridge = await read('intelligence/proactive/PiScenarioStrategy.ets');
+    const signals = await read('intelligence/proactive/PiScenarioSignals.ets');
+    assert.ok(/piScenarioSignals\(signalInput, context\.now\)/.test(scenarioBridge) && !/RecTypes|services|datamanager/.test(signals),
+      'scenario ranking signals are derived deterministically and stay free of host modules');
+    assert.ok(/isCoolingDown: async \(topic: string\)/.test(recommendationAdapter) && /async coolingTopics\(now: string\)/.test(recommendations) &&
+      /cooling\.indexOf\(proposal\.topic\) >= 0\) continue;/.test(recommendations), 'a dismissed topic stops delivering until its cooldown ends');
+    const proposalMapping = await read('intelligence/PiProposalMapping.ets');
+    assert.ok(/piProposalOf\(inputs\[i\]\)/.test(recommendationAdapter) &&
+      /evidenceLabels: candidate\.evidenceLabels\.length === 0 \? undefined : candidate\.evidenceLabels/.test(proposalMapping),
+      'human-readable evidence labels travel with the proposal');
+    const homePage = await read('pages/home/HomePage.ets');
+    assert.ok(/this\.momentReasonText\(item\)/.test(homePage) && !/intentScore|utilityFactors|\.scores/.test(homePage),
+      'the home card shows the stated evidence and never shows internal scores');
+    const intelligenceRuntime = await read('intelligence/HarmonyIntelligenceRuntime.ets');
+    assert.ok(/PiDecisionLog\.open\(/.test(intelligenceRuntime) && /this\.audit\(inputs\[i\]\.result, true\)/.test(recommendationAdapter),
+      'every proactive decision is audited without raw text');
+    // agent-core 不依赖个人智能闭环
+    const coreFiles = await fs.readdir(new URL('agent-core', ets), { recursive: true });
+    for (const name of coreFiles.filter(item => /\.(ts|ets)$/.test(item))) {
+      const source = await fs.readFile(new URL('agent-core/' + String(name).replaceAll('\\', '/'), ets), 'utf8');
+      assert.ok(!/from '[^']*intelligence\//.test(source), 'agent-core stays independent of the intelligence loop: ' + name);
+    }
+  }],
+  ['PI-MEMORY-UI-01 personal memories have one dedicated entry and page that reach the loop only through a port', async () => {
+    // 架构文档 §8.5：用户可以查看记忆内容、依据、允许用途、有效期，并执行删除或确认。
+    const main = new URL('../entry/src/main/', import.meta.url);
+    const read = async rel => fs.readFile(new URL(rel, main), 'utf8');
     const pages = JSON.parse(await read('resources/base/profile/main_pages.json')).src;
-    for (const page of ['pages/FloatWindow', 'pages/EdgeFlowWindow', 'pages/settings/SelfHdcTestPage', 'pages/settings/SelfHdcInputTestPage']) {
-      assert.ok(pages.includes(page), page + ' is routable');
-    }
-    const ability = await read('ets/entryability/EntryAbility.ets');
-    assert.match(ability, /AgentExecutionController\.setReturnToAppHandler\(/);
-    assert.match(ability, /backgroundTaskManager\.startBackgroundRunning\(/);
+    assert.ok(pages.includes('pages/settings/PersonalMemoryPage'), 'the personal memory page is registered');
     const settings = await read('ets/pages/settings/SettingsCenterPage.ets');
-    assert.ok(/this\.SelfHdcTestEntry\(\)/.test(settings) && /pages\/settings\/SelfHdcTestPage/.test(settings), '"我的" exposes 手机 HDC settings');
-  }],
-
-  ['TOOL-TIMEOUT-01 a long-running tool can opt out of the default per-call timeout', async () => {
-    // 真机复现过的问题：手机 GUI 任务被对话运行时的 30 秒工具级超时取消，模型据此回复"工具执行超时"。
-    const pluginHost = { async beforeToolCall(call) { return call; }, async afterToolCall(_call, result) { return result; } };
-    const slowTool = timeoutMs => ({ definition: { name: 'slow', description: 'slow', parameters: {} }, timeoutMs,
-      async execute(_id, _args, token) { await new Promise(resolve => setTimeout(resolve, 80)); token.throwIfCancelled();
-        return { content: 'slow-done', success: true, terminal: false }; } });
-    const run = async tool => {
-      const events = []; let calls = 0;
-      const model = { async complete() { calls++; return calls === 1 ?
-        { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'c1', name: 'slow', argumentsText: '{}' }] } :
-        { content: 'answer', finishReason: 'stop', toolCalls: [] }; }, cancel() {} };
-      const spec = { model: 'm', maxTokens: 10, temperature: 0, maxIterations: 3, stream: false, tools: [tool], toolTimeoutMs: 30 };
-      const result = await new AgentLoop({ model, pluginHost, emit: event => events.push(event) })
-        .run([{ role: 'user', content: 'q' }], spec, { runId: 'tool-timeout' }, new LoopCancellationToken(), {});
-      return { result, end: events.find(event => event.kind === 'tool_end') };
-    };
-    const timedOut = await run(slowTool(undefined));
-    assert.match(timedOut.end.content, /工具执行超时（30ms）/); assert.equal(timedOut.end.success, false);
-    assert.equal(timedOut.result.content, 'answer', 'a timed-out tool is reported to the model without ending the turn');
-    for (const override of [0, 500]) {
-      const finished = await run(slowTool(override));
-      assert.equal(finished.end.content, 'slow-done', 'timeoutMs=' + override + ' lets the tool finish');
-      assert.equal(finished.end.success, true);
-    }
-    // 手机 GUI 工具声明不受工具级超时限制，并经运行时适配器透传
-    const phoneTool = createPhoneGuiTaskTool({
-      run: async () => { throw new Error('not executed'); }, cancel: () => {} });
-    assert.equal(phoneTool.timeoutMs, 0);
-    const runtimeAdapters = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AgentRuntimeAdapters.ets', import.meta.url), 'utf8');
-    assert.match(runtimeAdapters, /this\.timeoutMs = tool\.timeoutMs;/);
-  }],
-
-  ['PHONE-GUI-TOOL-01 chat drives the phone through run_mobile_gui_task; confirmation is owned by the Harness', async () => {
-    // 参数规整：task 必填；max_steps 缺省 20、非正数回退 20、超过 50 截断（沿用上游规则）
-    assert.deepEqual(normalizePhoneGuiTaskArguments('{"task":"  在淘宝搜索背包  "}').request, { task: '在淘宝搜索背包', maxSteps: 20 });
-    assert.equal(normalizePhoneGuiTaskArguments('{"task":"a","max_steps":0}').request.maxSteps, 20);
-    assert.equal(normalizePhoneGuiTaskArguments('{"task":"a","max_steps":999}').request.maxSteps, 50);
-    assert.equal(normalizePhoneGuiTaskArguments('{"max_steps":3}').errorCode, 'invalid_arguments');
-    assert.equal(normalizePhoneGuiTaskArguments('{"task":"a","extra":1}').errorCode, 'invalid_arguments');
-    const parse = text => JSON.parse(text);
-    const done = phoneGuiTaskRunResult(true, 'success', '', '', false, '在 淘宝 中依次执行：click 搜索框', true, '淘宝',
-      'com.taobao.taobao4hmos', ['click 搜索框']);
-    let calls = [];
-    // 工具本身不再弹确认框：人工确认由 Harness 在任务启动前完成，工具只负责延长等待确认期间的对话时限并转交执行。
-    const makePort = overrides => Object.assign({
-      run: async request => { calls.push('run:' + request.maxSteps); return done; },
-      cancel: () => calls.push('cancel'), extendDeadline: ms => { calls.push('extend:' + ms); return true; } }, overrides);
-    // 执行 → 目标应用和实际动作作为事实返回给模型
-    const ok = parse(await createPhoneGuiTaskTool(makePort()).execute('{"task":"在淘宝搜索背包","max_steps":12}', {}));
-    assert.equal(ok.ok, true); assert.equal(ok.target_app, '淘宝'); assert.deepEqual(ok.actions, ['click 搜索框']);
-    assert.equal(ok.returned_to_app, true); assert.equal(ok.error, undefined);
-    assert.deepEqual(calls, ['extend:' + PHONE_GUI_TASK_CONFIRM_WAIT_MS, 'run:12']);
-    // Harness 没有获得用户同意时任务不会启动：结果为“已拒绝”，并终止本轮，模型不能再发起同一任务
-    const declined = parse(await createPhoneGuiTaskTool(makePort({
-      run: async () => phoneGuiTaskRunResult(false, 'rejected', 'user_rejected', '用户没有同意执行这个任务。', false) }))
-      .execute('{"task":"在淘宝下单"}', {}));
-    assert.equal(declined.status, 'rejected'); assert.equal(declined.error_code, 'user_rejected');
-    assert.match(phoneGuiTaskTerminalResultMessage(JSON.stringify(declined)), /拒绝执行手机 GUI 任务/);
-    // 用户中途终止：按取消处理并终止本轮
-    const cancelled = parse(await createPhoneGuiTaskTool(makePort({
-      run: async () => phoneGuiTaskRunResult(false, 'cancelled', 'user_cancelled', '用户终止了手机操作，任务未完成。', false) }))
-      .execute('{"task":"在淘宝下单"}', {}));
-    assert.equal(cancelled.status, 'cancelled'); assert.equal(cancelled.error_code, 'user_cancelled');
-    assert.match(phoneGuiTaskTerminalResultMessage(JSON.stringify(cancelled)), /已取消手机 GUI 任务/);
-    // 执行失败：返回可恢复的技术错误交给模型答复，不属于终止态
-    const failed = parse(await createPhoneGuiTaskTool(makePort({ run: async () => { throw new Error('PHONE_HDC_SETUP_REQUIRED: 请先配置手机 HDC'); } }))
-      .execute('{"task":"在淘宝下单"}', {}));
-    assert.equal(failed.ok, false); assert.equal(failed.recoverable, true); assert.match(failed.error, /PHONE_HDC_SETUP_REQUIRED/);
-    assert.equal(phoneGuiTaskTerminalResultMessage(JSON.stringify(failed)), null);
-    // 聊天被停止 → 同步取消手机操作
-    let cancelListener = null; calls = [];
-    const token = { isCancelled: false, throwIfCancelled() {}, onCancel: listener => { cancelListener = listener; return () => {}; } };
-    let finishRun;
-    const pending = createPhoneGuiTaskTool(makePort({ run: () => new Promise(resolve => { finishRun = resolve; }) }))
-      .execute('{"task":"在淘宝下单"}', { cancellation: token });
-    assert.equal(typeof cancelListener, 'function', 'cancellation is subscribed before waiting for confirmation');
-    await new Promise(resolve => setTimeout(resolve, 0));
-    cancelListener(); assert.equal(calls.includes('cancel'), true);
-    finishRun(done); await pending;
-    // 失败分类沿用上游规则，并识别手机自控链路的错误码
-    assert.equal(classifyPhoneGuiTaskFailure('PHONE_HDC_SETUP_REQUIRED: x'), 'hdc_settings_required');
-    assert.equal(classifyPhoneGuiTaskFailure('PHONE_AGENT_CLOUD_CONFIG: x'), 'cloud_config_missing');
-    assert.equal(classifyPhoneGuiTaskFailure('PHONE_AGENT_MAX_STEPS: 未在 20 步内完成任务'), 'timeout');
-    assert.equal(classifyPhoneGuiTaskFailure('Planner output missing app_name/package_name'), 'planner_unavailable');
-    assert.equal(classifyPhoneGuiTaskFailure('boom'), 'workflow_failed');
-    // 路由说明：何时调用、写明停止点、千问交接句
-    const routing = buildPhoneGuiRoutingPromptBlock();
-    assert.match(routing, /run_mobile_gui_task/); assert.match(routing, /com\.aliyun\.tongyi4ohos/); assert.match(routing, /不下单/);
-    const root = new URL('../entry/src/main/', import.meta.url);
-    const read = async (rel) => fs.readFile(new URL(rel, root), 'utf8');
-    const index = await read('ets/pages/Index.ets');
-    assert.match(index, /private registerPhoneGuiTaskTool\(\): void \{[\s\S]*?MainCompositionRoot\.registerPhoneGuiTaskTool\(this\.pageDependencies\.chatTools\(\), \{/);
-    assert.match(index, /this\.registerPhoneGuiTaskTool\(\);/);
-    // 人工确认由 Harness 统一完成：页面层不再自己弹确认框，组合根为 TaskManager 注入确认适配器
-    assert.doesNotMatch(index, /confirmPhoneGuiTask/, 'the page layer must not confirm phone tasks itself');
-    const confirmationAdapter = await read('ets/adapters/agent/TaskConfirmationAdapter.ets');
-    assert.match(confirmationAdapter, /return request\.source === 'chat';/, 'model-generated chat tasks are confirmed; explicit home/task-page starts are not asked twice');
-    assert.match(index, /cancel: \(\): void => \{ this\.mobileCapability\.cancelActive\('cancelled_by_user'\); \}/);
-    // 真机复现过的问题：手机任务把目标应用切到前台 → 页面隐藏流程取消聊天 → 聊天取消又停掉手机任务。
-    // 修复：聊天发起的手机任务执行期间，页面隐藏不再取消聊天；注销登录、页面销毁仍然取消。
-    assert.match(index, /chatCancelAllowed: \(\): boolean => !this\.mobileCapability\.hasActiveChatTask\(\)/);
-    // 聊天那一轮等待手机任务时跟随任务的剩余时限（取代引擎里的定时续期）
-    assert.match(index, /this\.chatBundle\.runState\.extendDeadlineBy\(info\.deadlineInMs\)/);
-    assert.doesNotMatch(index, /keepAlive|setInterval\(/, 'no keep-alive timer in the page layer');
+    assert.ok(/@Builder PersonalMemoryEntryCard\(\)/.test(settings) && /this\.PersonalMemoryEntryCard\(\)/.test(settings) &&
+      /router\.pushUrl\(\{ url: 'pages\/settings\/PersonalMemoryPage' \}\)/.test(settings), 'the settings root lists one personal memory entry');
+    const page = await read('ets/pages/settings/PersonalMemoryPage.ets');
+    const viewModel = await read('ets/services/settings/PersonalMemoryViewModel.ets');
+    const adapter = await read('ets/adapters/platform/PersonalMemoryAdapter.ets');
+    assert.ok(/MainCompositionRoot\.createPersonalMemoryViewModel\(/.test(page) &&
+      !/personal-intelligence\/core|HarmonyIntelligenceRuntime|intelligence\//.test(page), 'the page only talks to its ViewModel');
+    assert.ok(!/personal-intelligence\/core|HarmonyIntelligenceRuntime|intelligence\/|@kit\./.test(viewModel),
+      'the ViewModel is free of the intelligence runtime and platform APIs');
+    assert.ok(/HarmonyIntelligenceRuntime\.open\(this\.context\(\)\)/.test(adapter) &&
+      /service\.query\(query\)/.test(adapter), 'the platform adapter reads memories through the Memory Service');
+    assert.ok(/PI_PURPOSE_MANAGE_MEMORY/.test(adapter) && !/PI_PURPOSE_SHARE_WITH_AGENT|PI_PURPOSE_PERSONALIZE_RECOMMENDATION/.test(adapter),
+      'the management page reads with the management purpose only');
+    assert.ok(/第二次点同一条才执行/.test(viewModel) && /confirm\(item\.candidateId\)/.test(page) &&
+      /reject\(item\.candidateId\)/.test(page) && /toggleEvidence\(item\.memoryId\)/.test(page),
+      'confirm, reject, forget (two taps) and evidence are available on the page');
     const composition = await read('ets/composition/MainCompositionRoot.ets');
-    assert.match(composition, /registry\.registerTool\(createPhoneGuiTaskTool\(port\)\)/);
-    assert.match(composition, /confirmation: new TaskConfirmationAdapter\(\)/, 'the Harness owns phone task confirmation');
-    assert.match(composition, /chatHide: \(\): void => \{ if \(ui\.chatCancelAllowed\(\)\) cancelChat\(\); \}/);
-    const seen = []; const noop = () => {};
-    const hideActions = { report: noop, settleChat: async () => true, chatRevoke: noop,
-      chatCancel: () => seen.push('cancel'), chatHide: () => seen.push('hide') };
-    for (const name of ['shareHide', 'recommendationHide', 'readiness', 'syncInvalidate', 'mail', 'dataSync', 'avatar',
-      'profileCancel', 'homeCancel', 'voice', 'syncTimer', 'agentCancel', 'statusBar', 'homeTimer']) hideActions[name] = noop;
-    const hiding = new PageResourceCoordinator(hideActions);
-    hiding.hide(); await hiding.waitForPendingCleanup();
-    assert.deepEqual(seen, ['hide'], 'page hide uses the hide-phase chat action, not the cancel action');
-    delete hideActions.chatHide; seen.length = 0;
-    new PageResourceCoordinator(hideActions).hide();
-    assert.deepEqual(seen, ['cancel'], 'without a hide-phase action the chat is cancelled as before');
-    seen.length = 0;
-    new PageResourceCoordinator(hideActions).accountChanged(false);
-    assert.deepEqual(seen, ['cancel'], 'logout still cancels the chat regardless of the hide-phase action');
-    assert.match(composition, /MainCompositionRoot\.mainAgentRoutingBlock\(\(\): string => this\.agent\.routingPromptBlock\(\)\)/);
-    const capability = await read('ets/capabilities/mobile/MobileCapability.ets');
-    assert.match(capability, /async runGuiTask\(request: PhoneGuiTaskRequest\): Promise<PhoneGuiTaskRunResult>/);
-    const runner = await read('ets/capabilities/mobile/PhoneGuiEngine.ets');
-    assert.match(runner, /phoneRunner\.useMaxSteps\(maxSteps\)/);
-    // 第 4 步：两个引擎在截图、决策、动作处上报执行细节，由手机能力转成 Harness 的步骤事件
-    assert.match(runner, /useStepListener\(\(step: AgentStepNotice\): void => \{ reportEngineStep\(context, step\); \}\)/);
-    const workflowEngine = await read('ets/capabilities/mobile/PhoneWorkflowEngine.ets');
-    assert.match(workflowEngine, /useStepListener\(\(step: AgentStepNotice\): void => \{ reportEngineStep\(context, step\); \}\)/);
-    const agentLoop = await read('ets/utils/AgentLoopRunner.ets');
-    assert.equal((agentLoop.match(/this\.reportStep\('screenshot'\)/g) || []).length, 2, 'both agent loops report each screenshot');
-    assert.equal((agentLoop.match(/this\.reportStep\('decision', parsed\.action\)/g) || []).length, 2, 'both agent loops report each decision');
-    assert.match(agentLoop, /this\.reportStep\('action', parsed\.action, detail\.substring\(0, 80\)\)/);
-    // 第 6 步：浮窗的暂停与终止交给 Harness，不再直接操作参考工程的执行控制器
-    const floatWindow = await read('ets/pages/FloatWindow.ets');
-    assert.match(floatWindow, /MobileCapabilityBridge\.togglePauseActive\(\);/);
-    assert.match(floatWindow, /MobileCapabilityBridge\.cancelActive\(\);/);
-    assert.doesNotMatch(floatWindow, /AgentExecutionController\.(togglePause|requestCancellation)\(/);
-    assert.match(capability, /taskManager\.onPauseChange\(\(paused: boolean\): void => \{\s*this\.guiEngine\.setHeld\(paused\);\s*this\.workflowEngine\.setHeld\(paused\);/);
-    assert.match(capability, /event\.type === 'task_finished' && AgentExecutionController\.isExecutionActive\(\)/,
-      'the floating window is closed from the Harness task state when the task has really finished');
-    // 第 7 步：引擎不再另写一套执行审计，执行细节统一进入 Harness 的任务级审计
-    assert.doesNotMatch(runner, /self_hdc\/audit|recordRun\(/, 'no parallel audit in the engine');
-    // 手机上普通应用没有能盖在其他应用上方的悬浮窗（全局悬浮窗/闪控窗都是受限权限），
-    // 因此用应用内的任务控制条（OverlayManager）提供暂停、继续、终止，回到应用时自动暂停。
-    const bar = await read('ets/components/TaskControlBar.ets');
-    assert.match(bar, /hitTestBehavior\(HitTestMode\.Transparent\)/, 'the control bar does not block touches on the page below');
-    assert.match(bar, /this\.barState\.onPauseResume\(\)/); assert.match(bar, /this\.barState\.onStop\(\)/);
-    assert.match(index, /this\.mobileCapability\.pauseForHostForeground\(\);/, 'returning to the app pauses the phone task');
-    assert.match(index, /this\.taskControlOverlay\.sync\(info === null \? '' : info\.goal, info !== null && info\.paused\)/);
-    // 真实暂停：闸门设在设备桥接层，暂停期间截图和所有设备动作都先等待；取消不受闸门影响。
-    const bridge = await read('ets/utils/selfhdc/PhoneHdcWorkflowBridge.ets');
-    const waitForAction = bridge.slice(bridge.indexOf('private async waitForAction(): Promise<void> {'),
-      bridge.indexOf('private async guiAction('));
-    assert.match(waitForAction, /await this\.waitIfHeld\(\);/, 'every device action waits at the pause gate');
-    const screenshot = bridge.slice(bridge.indexOf('async screenshotWithFactor('),
-      bridge.indexOf('private async waitForAction(): Promise<void> {'));
-    assert.match(screenshot, /await this\.waitIfHeld\(\);/, 'screenshots also wait at the pause gate');
-    assert.match(bridge, /while \(this\.held && !this\.cancelled && !this\.hasExpired\(\) &&/, 'cancel and expiry still pass through the gate');
-    // 真实继续：先把目标应用切回前台、重新申请后台额度，再放开闸门；切回应用的操作本身不经过闸门。
-    const relaunch = bridge.slice(bridge.indexOf('async relaunchTarget(): Promise<boolean> {'),
-      bridge.indexOf('private check(): void {'));
-    assert.doesNotMatch(relaunch, /waitIfHeld|waitForAction/, 'relaunching the target app must not wait at the pause gate');
-    const resume = capability.slice(capability.indexOf('async resumeActive(): Promise<boolean> {'),
-      capability.indexOf('isPaused(): boolean {'));
-    assert.ok(resume.indexOf('prepareResume()') < resume.indexOf('this.taskManager.resumeActive()'),
-      'the target app is back in front before the pause gate opens');
-    assert.match(resume, /task stays paused/, 'a task that cannot leave the app stays paused');
-    assert.match(bridge, /async prepareResume|renewBackgroundBudget\(\): void/, 'the background budget is renewed on resume');
-    const dialog = await read('ets/utils/PageDialogService.ets');
-    assert.match(dialog, /'拒绝', '执行', '#ff0000', '#00cc00', true\)/);
-    const loop = await read('ets/utils/AgentLoopRunner.ets');
-    assert.equal((loop.match(/for \(let i = 0; i < this\.maxSteps; i\+\+\)/g) || []).length, 2, 'both agent loops honour the requested step limit');
-    assert.match(loop, /lastRunSummary\(\): AgentRunSummary/);
+    assert.ok(/static createPersonalMemoryViewModel\(context: \(\) => common\.Context\): PersonalMemoryViewModel/.test(composition),
+      'the composition root wires the page');
   }],
-
-  ['CHAT-DEADLINE-01 a long-running device tool extends the chat deadline without changing other turns', async () => {
-    let now = 0; const timers = [];
-    const clock = { monotonicNow: () => now };
-    const scheduler = { schedule: (delay, callback) => { const timer = { delay, callback, cancelled: false }; timers.push(timer);
-      return { cancel: () => { timer.cancelled = true; } }; } };
-    const operation = new ManagedOperation('chat-gui', 'trace', { clock, scheduler, deadlineMs: 120000 });
-    assert.equal(operation.start(), true); assert.equal(timers[0].delay, 120000);
-    // 默认时限不变；只有工具显式续期才后移
-    now = 100000; assert.equal(operation.extendDeadline(90000), true);
-    assert.equal(timers[0].cancelled, true); assert.equal(timers[1].delay, 90000); assert.equal(operation.deadlineAt, 190000);
-    now = 125000; assert.equal(operation.cancellation.cancelled, false, 'original deadline no longer aborts an extended turn');
-    now = 190000; timers[1].callback();
-    assert.equal(operation.cancellation.cancelled, true); assert.equal(operation.cancellation.reason, 'timeout');
-    await operation.whenTerminal();
-    // 续期只会后移时限，不会提前
-    now = 0;
-    const later = new ManagedOperation('later', 'trace', { clock, scheduler, deadlineMs: 1000 }); later.start();
-    assert.equal(later.extendDeadline(500), true); assert.equal(later.deadlineAt, 1000);
-    await later.abort('cancelled'); await later.whenTerminal();
-    // 未运行、无时限的操作不支持续期；非法时长报错
-    assert.equal(new ManagedOperation('idle', 'trace', { clock, scheduler, deadlineMs: 1000 }).extendDeadline(1000), false);
-    const unbounded = new ManagedOperation('unbounded', 'trace'); unbounded.start();
-    assert.equal(unbounded.extendDeadline(1000), false);
-    await unbounded.abort('cancelled'); await unbounded.whenTerminal();
-    const invalid = new ManagedOperation('invalid', 'trace', { clock, scheduler, deadlineMs: 1000 }); invalid.start();
-    assert.throws(() => invalid.extendDeadline(-1), /finite non-negative/);
-    await invalid.abort('cancelled'); await invalid.whenTerminal();
+  ['HOME-SECTION-01 the home page has one "此刻推荐" section: cards first, suggestions below, never hidden for lack of cards', async () => {
+    const home = await fs.readFile(new URL('../entry/src/main/ets/pages/home/HomePage.ets', import.meta.url), 'utf8');
+    assert.ok(!/Text\('猜你喜欢'\)/.test(home) && !/GuessYouLikeSection/.test(home), 'the separate 猜你喜欢 section is gone');
+    const start = home.indexOf('@Builder MomentRecommendationSection() {');
+    const end = home.indexOf('@Builder ', start + 10);
+    assert.ok(start >= 0 && end > start);
+    const section = home.slice(start, end);
+    assert.ok(/Text\('此刻推荐'\)/.test(section), 'the section is titled 此刻推荐');
+    assert.ok(!/^\s{4}if \(this\.momentRecommendations\.length/m.test(section), 'the section is not hidden when there are no cards');
+    const cards = section.indexOf('this.MomentRecommendationCard(item)');
+    const suggestions = section.indexOf('this.TaskSuggestionRow(item)');
+    assert.ok(cards >= 0 && suggestions > cards, 'recommendation cards are placed above the suggestions');
   }],
-
-  ['GUI-COLLECT-01 GUI collection tasks run on the phone only, without WeChat chat collection or PC control', async () => {
-    const root = new URL('../entry/src/main/', import.meta.url);
-    const read = async (rel) => fs.readFile(new URL(rel, root), 'utf8');
-    // 执行链（参考上游）：WorkflowRunner 经手机自控桥接执行，结果写回任务最近运行状态
-    const runner = await read('ets/utils/WorkflowRunner.ets');
-    assert.match(runner, /export class WorkflowRunner/); assert.match(runner, /async runTask\(task: WorkflowTask\): Promise<WorkflowRunResult>/);
-    const workflowEngine = await read('ets/capabilities/mobile/PhoneWorkflowEngine.ets');
-    assert.match(workflowEngine, /runner\.useDeviceBridgeForPhone\(bridge\)/); assert.match(workflowEngine, /runner\.useCancellation\(cancellation\)/);
-    assert.match(workflowEngine, /WorkflowStorage\.updateTaskRun\(filesDir, task\.id, outcome, message\)/);
-    const capability = await read('ets/capabilities/mobile/MobileCapability.ets');
-    assert.match(capability, /AgentExecutionController\.registerLocalCancelHandler\(/, 'floating window "终止" is forwarded to the Harness');
-    // 任务页：只保留“手机自己控制”，没有电脑控制面板与微信采集入口
-    const taskPage = await read('ets/pages/task/TaskPage.ets');
-    assert.doesNotMatch(taskPage, /onEnsureDesktopCompanion|TaskDeviceControlPanel|onRunWorkflow\b/, 'PC control path is not migrated');
-    assert.match(taskPage, /this\.taskControlMode = 'phone';/);
-    assert.match(taskPage, /onRunPhoneWorkflow: \(task: WorkflowTask, cancellation: WorkflowCancellation\) => Promise<void> =/);
-    // 微信聊天记录不采集：默认配置、内置工作流与提示词均不在工程内；旧版本已安装的微信任务加载时被移除
-    const configs = await fs.readdir(new URL('resources/rawfile/workflows/configs/', root));
-    assert.equal(configs.some(name => /weixin|wechat/i.test(name)), false, 'no WeChat collection config ships with the app');
-    const storage = await read('ets/utils/WorkflowStorage.ets');
-    assert.doesNotMatch(storage, /defaultWeixin(Workflow|TodayWorkflow)\(|default_weixin_chat\.json/);
-    assert.match(storage, /isWeixinChatTask\(task\.id\)/);
-    assert.equal(await fs.access(new URL('ets/utils/WechatSummaryPrompt.ets', root)).then(() => true, () => false), false);
-    // 入口：「任务」Tab 承载任务页；采集提醒点击后进入任务页执行已开启的任务
-    const tabIndex = await read('ets/domain/home/MainTabIndex.ets');
-    assert.match(tabIndex, /Task = 5/);
-    const tabs = await read('ets/pages/main/MainTabConfig.ets');
-    assert.match(tabs, /\{ index: MainTabIndex\.Task, icon: 'tab_task', label: '任务' \}/);
-    const index = await read('ets/pages/Index.ets');
-    assert.match(index, /this\.TaskTabContent\(\);/);
-    assert.match(index, /active: this\.pageLifecycleState\.visible && this\.currentTab === MainTabIndex\.Task/);
-    assert.match(index, /await this\.mobileCapability\.runWorkflow\(task, cancellation\);/);
-    assert.match(index, /await this\.syncCollectedWorkflowTasks\(\);/);
-    assert.match(index, /onCancelActiveTask: \(\): void => \{ this\.mobileCapability\.cancelActive\('cancelled_by_user'\); \}/);
-    assert.match(index, /this\.currentTab = this\.pageLifecycle\.setTab\(MainTabIndex\.Task\)\.tab;/);
-    assert.match(index, /if \(await this\.refreshDataManager\(false, true\)\) \{ return; \}/, 'post-collection sync only re-reads collected results');
-    assert.match(await read('resources/base/profile/main_pages.json'), /pages\/task\/WorkflowFileViewer/);
-    // 采集任务、手机操作任务、连接测试共用同一部手机：互斥由 Harness 的设备锁统一负责，引擎只保留自身的重入保护
-    assert.match(workflowEngine, /AgentExecutionController\.isExecutionActive\(\) \|\| hub\.snapshot\(\)\.running/);
-    assert.match(capability, /kind: 'device_test', source: 'device_settings'/, 'the HDC connection test also goes through the device lock');
-  }],
-
-  ['TASK-MANAGER-01 phone tasks share one lifecycle in the Harness: device lock, cancellation, deadline, audit', async () => {
-    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-    let now = 0, wall = 1000; const timers = []; const audit = [];
-    const clock = { monotonicNow: () => now };
-    const scheduler = { schedule: (delay, callback) => { const timer = { delay, callback, cancelled: false }; timers.push(timer);
-      return { cancel: () => { timer.cancelled = true; } }; } };
-    const manager = new TaskManager({ clock, scheduler, resources: new ManagedResourceScheduler(),
-      audit: { record: entry => audit.push(entry) }, wallClock: () => { wall += 5; return wall; } });
-    assert.equal(manager.isDeviceBusy(), false);
-    // 时限的唯一来源是任务类型，不是发起入口
-    assert.equal(taskDeadlineMs('gui_task', 4), 60000 + 30000 * 4);
-    assert.equal(taskDeadlineMs('gui_task'), 60000 + 30000 * 15);
-    assert.equal(taskDeadlineMs('workflow'), 20 * 60 * 1000);
-    assert.equal(taskDeadlineMs('device_test'), 2 * 60 * 1000);
-    // 1) 运行中的任务持有设备：其他入口的请求被立即拒绝，不排队
-    let release = null; const contexts = [];
-    const first = manager.run({ kind: 'gui_task', source: 'chat', sessionId: 'chat', goal: '在淘宝搜索', maxSteps: 4 },
-      async context => { contexts.push(context); await new Promise(resolve => { release = resolve; }); return 'done'; });
-    await tick();
-    assert.equal(contexts.length, 1);
-    assert.equal(contexts[0].source, 'chat'); assert.equal(contexts[0].deadlineAt, 60000 + 30000 * 4);
-    assert.equal(manager.isDeviceBusy(), true); assert.equal(manager.activeTask().source, 'chat');
-    let secondRan = false;
-    const second = await manager.run({ kind: 'device_test', source: 'device_settings', sessionId: 'x', goal: 'test' },
-      async () => { secondRan = true; });
-    assert.equal(secondRan, false); assert.equal(second.termination, 'failed'); assert.equal(second.error, TASK_DEVICE_BUSY_MESSAGE);
-    // 2) 取消只经同一个令牌向下传播；执行器停止之前设备锁不释放
-    let cancelSeenAt = null; contexts[0].cancellation.subscribe(() => { cancelSeenAt = now; });
-    now = 1000;
-    assert.equal(manager.cancelActive('cancelled_by_user'), true);
-    assert.equal(cancelSeenAt, 1000);
-    assert.equal(manager.cancelActive('cancelled_by_user'), false, 'cancel is idempotent');
-    assert.equal(manager.isDeviceBusy(), true, 'the lock is held while the engine is still stopping');
-    release(); const firstResult = await first;
-    assert.equal(firstResult.termination, 'cancelled_by_user');
-    assert.equal(manager.isDeviceBusy(), false); assert.equal(manager.activeTask(), null);
-    // 3) 超过截止时间：任务自己的时限到期，令牌取消，归类为 deadline_exceeded
-    now = 5000; const deadlineTimers = timers.length;
-    const slow = manager.run({ kind: 'gui_task', source: 'task_page', sessionId: 'p', goal: '慢任务', maxSteps: 2 },
-      async context => { await new Promise((resolve, reject) => context.cancellation.subscribe(() => reject(new Error('engine stopped')))); });
-    await tick();
-    const deadlineTimer = timers[deadlineTimers];
-    assert.equal(deadlineTimer.delay, 60000 + 30000 * 2);
-    now += deadlineTimer.delay; deadlineTimer.callback();
-    const slowResult = await slow;
-    assert.equal(slowResult.termination, 'deadline_exceeded'); assert.equal(manager.isDeviceBusy(), false);
-    // 4) 系统后台运行额度耗尽不是用户取消；普通失败与完成各自归类
-    const expired = await manager.run({ kind: 'workflow', source: 'task_page', sessionId: 'p', goal: '采集' },
-      async () => { throw new TaskAbortedError('background_execution_expired', 'PHONE_HDC_BACKGROUND_EXPIRED'); });
-    assert.equal(expired.termination, 'background_execution_expired');
-    const broken = await manager.run({ kind: 'workflow', source: 'task_page', sessionId: 'p', goal: '采集' },
-      async () => { throw new Error('HDC 断开'); });
-    assert.equal(broken.termination, 'failed'); assert.equal(broken.error, 'HDC 断开');
-    const finished = await manager.run({ kind: 'device_test', source: 'device_settings', sessionId: 'd', goal: '测试' },
-      async () => 'ok');
-    assert.equal(finished.termination, 'completed'); assert.equal(finished.value, 'ok');
-    // 5) 登录失效与应用销毁有各自的终止原因
-    for (const reason of ['login_revoked', 'app_disposed']) {
-      let unblock = null;
-      const pending = manager.run({ kind: 'gui_task', source: 'home', sessionId: 'h', goal: 'g' },
-        async context => { await new Promise((resolve, reject) => { unblock = resolve; context.cancellation.subscribe(reject); }); });
-      await tick(); assert.equal(manager.cancelActive(reason), true); unblock();
-      assert.equal((await pending).termination, reason);
+  ['CHAT-HANDOFF-01 a verbal handoff is turned into a real ask_sub_agent call outside agent-core', async () => {
+    // 真机记录：主助手回答"餐食记录任务已转交健康助手…等待健康助手返回结果"，却没有调用 ask_sub_agent，
+    // 健康助手的运行记录为空。补救放在主聊天执行适配器，agent-core 不参与。
+    const ets = new URL('../entry/src/main/ets/', import.meta.url);
+    const read = async rel => fs.readFile(new URL(rel, ets), 'utf8');
+    const adapter = await read('adapters/chat/MainChatExecutionAdapter.ets');
+    assert.ok(/announcedHandoffAgent\(first\.content/.test(adapter) && /executeToolCall\(call,/.test(adapter) &&
+      /CHAT_HANDOFF_TOOL_NAME/.test(adapter), 'the execution adapter completes an announced handoff with the real tool');
+    assert.ok(/kind: 'message_reset'/.test(adapter), 'the misleading narration is removed from the reply');
+    const stream = await read('services/chat/MainChatStreamViewModel.ets');
+    assert.ok(/event\.kind === 'message_reset'/.test(stream) && /reset\(\): void/.test(stream),
+      'the stream view model clears the narration and keeps the tool trace');
+    const policy = await read('domain/chat/ChatHandoffPolicy.ts');
+    assert.ok(!/^import/m.test(policy), 'the handoff policy has no dependencies');
+    const coreDir = new URL('agent-core', ets);
+    for (const name of (await fs.readdir(coreDir, { recursive: true })).filter(item => /\.(ts|ets)$/.test(item))) {
+      const source = await fs.readFile(new URL('agent-core/' + String(name).replaceAll('\\', '/'), ets), 'utf8');
+      assert.ok(!/HandoffPolicy|announcedHandoffAgent|message_reset/.test(source), 'agent-core stays out of the handoff recovery: ' + name);
     }
-    // 6) 任务级审计由 Harness 统一记录：来源、目标、起止时间、终止原因
-    assert.deepEqual(audit.map(entry => [entry.kind, entry.source, entry.termination]), [
-      ['device_test', 'device_settings', 'failed'],
-      ['gui_task', 'chat', 'cancelled_by_user'],
-      ['gui_task', 'task_page', 'deadline_exceeded'],
-      ['workflow', 'task_page', 'background_execution_expired'],
-      ['workflow', 'task_page', 'failed'],
-      ['device_test', 'device_settings', 'completed'],
-      ['gui_task', 'home', 'login_revoked'],
-      ['gui_task', 'home', 'app_disposed']]);
-    assert.ok(audit.every(entry => entry.finishedAtWallMs > entry.startedAtWallMs && entry.taskId.length > 0));
-    // 7) 具名资源：容量满即拒绝，租约显式释放后才可再申请
-    const resources = new ManagedResourceScheduler();
-    resources.configure(PHONE_DEVICE_RESOURCE, 1);
-    const token = { cancelled: false, reason: null, subscribe: () => () => {} };
-    const lease = resources.acquire(PHONE_DEVICE_RESOURCE, token, 'a');
-    assert.throws(() => resources.acquire(PHONE_DEVICE_RESOURCE, token, 'b'), /resource_busy/);
-    assert.deepEqual(resources.activeOwners(PHONE_DEVICE_RESOURCE), ['a']);
-    lease.release(); lease.release();
-    assert.equal(resources.isFree(PHONE_DEVICE_RESOURCE), true);
-    // 8) 架构约束：Capability 不自建与 Harness 平行的生命周期、资源锁和任务级审计
-    const root = new URL('../entry/src/main/', import.meta.url);
-    for (const name of ['MobileCapability', 'PhoneGuiEngine', 'PhoneWorkflowEngine', 'MobileCapabilityBridge']) {
-      const text = await fs.readFile(new URL('ets/capabilities/mobile/' + name + '.ets', root), 'utf8');
-      assert.doesNotMatch(text, /new ManagedOperation\(|ManagedResourceScheduler|agent-core\/runtime\//, name + ' must not own task lifecycle or locks');
-    }
-  }],
-
-  ['TASK-MANAGER-02 confirmation, step events and pause are owned by the Harness', async () => {
-    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-    let now = 0; const timers = []; const audit = []; const events = []; const pauses = [];
-    const clock = { monotonicNow: () => now };
-    const scheduler = { schedule: (delay, callback) => { const timer = { delay, callback, cancelled: false }; timers.push(timer);
-      return { cancel: () => { timer.cancelled = true; } }; } };
-    let decision = 'approved'; const asked = []; let confirmThrows = false;
-    const manager = new TaskManager({ clock, scheduler, resources: new ManagedResourceScheduler(),
-      audit: { record: entry => audit.push(entry) },
-      confirmation: { needsConfirmation: request => request.source === 'chat',
-        confirm: async request => { asked.push(request.goal); if (confirmThrows) throw new Error('dialog closed'); return decision; } } });
-    manager.onTaskEvent(event => events.push(event.type + (event.step ? ':' + event.step.kind : '')));
-    manager.onPauseChange(paused => pauses.push(paused));
-    // 1) 未获用户同意的任务不会启动：执行器不运行、设备不被占用，结果归为用户取消并记入审计
-    for (const outcome of ['rejected', 'dismissed', 'throws']) {
-      decision = outcome === 'throws' ? 'approved' : outcome; confirmThrows = outcome === 'throws';
-      let ran = false;
-      const declined = await manager.run({ kind: 'gui_task', source: 'chat', sessionId: 'chat', goal: '打开淘宝' },
-        async () => { ran = true; });
-      assert.equal(ran, false, outcome + ': executor must not run without approval');
-      assert.equal(declined.termination, 'cancelled_by_user'); assert.equal(declined.error, TASK_NOT_CONFIRMED_MESSAGE);
-      assert.equal(manager.isDeviceBusy(), false);
-    }
-    assert.deepEqual(asked, ['打开淘宝', '打开淘宝', '打开淘宝']);
-    // 不需要确认的入口（用户已在界面上明确点击开始）不会多问一次
-    let ran = false; decision = 'approved'; confirmThrows = false;
-    await manager.run({ kind: 'workflow', source: 'task_page', sessionId: 'task-page', goal: '采集账单' },
-      async () => { ran = true; });
-    assert.equal(ran, true); assert.equal(asked.length, 3, 'explicit task-page starts are not confirmed again');
-    // 2) 执行器上报每一步，Harness 汇总为任务事件并写入任务级审计
-    const stepped = await manager.run({ kind: 'gui_task', source: 'chat', sessionId: 'chat', goal: '搜索背包' },
-      async context => {
-        context.emitStep({ kind: 'screenshot' });
-        context.emitStep({ kind: 'decision', action: 'click' });
-        context.emitStep({ kind: 'action', action: 'click', detail: '搜索框' });
-        context.emitStep({ kind: 'action', action: 'input', detail: '背包' });
-        // 任务之外的上报无效：用另一个任务的上下文也不会计入
-        return 'ok';
-      });
-    assert.equal(stepped.termination, 'completed');
-    const last = audit[audit.length - 1];
-    assert.deepEqual([last.screenshots, last.decisions, last.actions], [1, 1, 2]);
-    assert.deepEqual(last.actionSummary, ['click 搜索框', 'input 背包']);
-    assert.ok(events.includes('task_started') && events.includes('task_step:screenshot') &&
-      events.includes('task_step:decision') && events.includes('task_step:action') && events.includes('task_finished'));
-    assert.equal(events.filter(type => type.startsWith('task_step')).length, 4);
-    // 3) 暂停与恢复由 Harness 决定，并通知执行器一方；取消暂停中的任务会先恢复再取消
-    let unblock = null; let sawCancel = false;
-    const pending = manager.run({ kind: 'gui_task', source: 'home', sessionId: 'home', goal: '长任务' },
-      async context => { await new Promise((resolve, reject) => { unblock = resolve; context.cancellation.subscribe(() => { sawCancel = true; reject(new Error('stopped')); }); }); });
-    await tick();
-    assert.equal(manager.pauseActive(), true); assert.equal(manager.activeTask().paused, true);
-    assert.equal(manager.pauseActive(), false, 'pause is idempotent');
-    assert.equal(manager.cancelActive('cancelled_by_user'), true);
-    assert.deepEqual(pauses, [true, false], 'the executor is resumed before the cancel signal reaches it');
-    assert.equal(sawCancel, true);
-    unblock();
-    assert.equal((await pending).termination, 'cancelled_by_user');
-    assert.ok(events.includes('task_paused') && events.includes('task_cancel_requested'));
-    assert.ok(events.lastIndexOf('task_resumed') < events.lastIndexOf('task_cancel_requested'));
-    assert.equal(manager.isPaused(), false);
-    // 4) 暂停的时间不计入任务时限：恢复后截止时间顺延暂停的时长
-    now = 90000; const timersBeforeResume = timers.length;
-    let unblockResume = null;
-    const longPause = manager.run({ kind: 'gui_task', source: 'home', sessionId: 'home', goal: '暂停很久的任务', maxSteps: 1 },
-      async context => { await new Promise(resolve => { unblockResume = resolve; }); return 'ok'; });
-    await tick();
-    assert.equal(manager.pauseActive(), true);
-    const beforePause = manager.activeTask().deadlineInMs;
-    now += 50000;                                   // 暂停 50 秒，已超过该任务 90 秒的时限
-    assert.equal(manager.activeTask().deadlineInMs, beforePause - 50000 > 0 ? beforePause - 50000 : 0);
-    assert.equal(manager.resumeActive(), true);
-    assert.equal(manager.activeTask().deadlineInMs, beforePause, 'the deadline moves forward by the paused duration');
-    assert.equal(timers[timers.length - 1].delay, beforePause, 'the deadline timer is re-armed with the extended duration');
-    assert.ok(timers.slice(0, timersBeforeResume).every(timer => timer.cancelled), 'the old deadline timer is replaced');
-    unblockResume();
-    assert.equal((await longPause).termination, 'completed', 'a long pause does not end in deadline_exceeded');
   }],
 ];
 

@@ -177,10 +177,6 @@ export function scanImports(text, code, relative, violations, checkIndex = false
     if ((relative.startsWith('usecases/') || relative.startsWith('domain/')) &&
       /(?:^|\/)pages(?:\/|$)/i.test(normalized)) rule = 'LAYER-005';
     if (relative.startsWith('domain/') && /(?:^|\/)CloudModelClient(?:\.ets)?$/i.test(normalized)) rule = 'LAYER-006';
-    // 架构约束：Capability 不得自建与 Harness 平行的任务生命周期、资源锁和任务级审计。
-    // capabilities/ 只能通过 agent-core/task/ 使用 Harness，不得直接依赖 agent-core 的运行时与端口实现，也不得依赖页面。
-    if (relative.startsWith('capabilities/') &&
-      (/(?:^|\/)agent-core\/(?!task(?:\/|$))/.test(normalized) || /(?:^|\/)pages(?:\/|$)/i.test(normalized))) rule = 'LAYER-009';
     if (relative === 'services/voice/ChatVoiceOrchestrator.ets' &&
       (/^@(?:kit|ohos)\./.test(target) || /(?:^|\/)utils\/(?:voice\/|PromptSafe(?:\.ets)?$)/i.test(normalized))) {
       rule = 'LAYER-008';

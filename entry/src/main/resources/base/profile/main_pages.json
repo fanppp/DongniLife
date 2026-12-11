@@ -1,14 +1,10 @@
 {
   "src": [
     "pages/Index",
-    "pages/EdgeFlowWindow",
-    "pages/FloatWindow",
-    "pages/settings/SelfHdcTestPage",
-    "pages/settings/SelfHdcInputTestPage",
-    "pages/task/WorkflowFileViewer",
     "pages/collection/CollectionGroupDetailPage",
     "pages/gallery/GalleryPage",
     "pages/settings/UserProfilePage",
+    "pages/settings/PersonalMemoryPage",
     "pages/share/ShareResultPage"
   ]
 }

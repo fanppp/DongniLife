@@ -126,14 +126,6 @@ export class MainChatRunStateService extends ChatRunStatePort implements Managed
     return true;
   }
 
-  extendDeadline(durationMs: number): boolean {
-    return this.operation === null ? false : this.operation.extendDeadline(durationMs);
-  }
-
-  extendDeadlineBy(remainingMs: number): boolean {
-    return this.operation === null ? false : this.operation.extendDeadlineBy(remainingMs);
-  }
-
   revokeAll(): void { if (this.control !== null) this.control.revokeAll(); }
 
   dispose(): void {

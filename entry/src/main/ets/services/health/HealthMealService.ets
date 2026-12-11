@@ -14,6 +14,7 @@ import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
 import { recTimeSlotOf } from '../../recommend/RecTime';
 import { recordOwnerKey } from '../../domain/records/RecordOwnerKey';
 import { encodeUtf8Compat } from '../../utils/TextEncodingCompat';
+import type { HealthMealRecordObserver } from '../../domain/health/HealthMealRecordObserver';
 
 interface HealthLegacyMemory { entries: AgentMemoryEntry[]; }
 
@@ -57,6 +58,9 @@ class MealFilePersistence implements MealRecordPersistence {
 /** Shared by health tools, share actions and editable history; images outlive chat sessions. */
 export class HealthMealService {
   private static readonly instances: Map<string, HealthMealService> = new Map<string, HealthMealService>();
+  /** 餐食记录变化的下游观察者：由组合根在装配时登记，默认没有；餐食存储本身不依赖认知链路。 */
+  private static observer: HealthMealRecordObserver | undefined = undefined;
+  static observe(observer: HealthMealRecordObserver | undefined): void { HealthMealService.observer = observer; }
   private readonly storage: DataManagerStorage;
   private readonly root: string;
   private readonly filesDir: string;
@@ -208,7 +212,12 @@ export class HealthMealService {
         guard(); return approved;
       }, updateId, guard);
       guard();
-      if (record !== null) this.changed();
+      if (record !== null) {
+        // 下游观察者据此发布规范事件（记录 ID 即幂等键，重复确认不会生成重复事件）。
+        const observer = HealthMealService.observer;
+        if (observer !== undefined) await observer.saved(this.filesDir, record, updateId !== undefined);
+        this.changed();
+      }
       return record;
     } finally {
       for (const asset of staged) this.releaseAsset(asset);
@@ -220,6 +229,9 @@ export class HealthMealService {
     const guard = (): void => { this.check(); cancellation?.throwIfCancelled(); };
     if (!await this.store.remove(id, guard)) throw new Error('用餐记录已不存在');
     if (old !== null) this.cleanupAssets(old.attachments);
+    // 下游观察者据此撤回该餐食的来源：关联的情景记忆随之失效。
+    const observer = HealthMealService.observer;
+    if (observer !== undefined) await observer.removed(this.filesDir, id);
     this.changed();
   }
   private changed(): void {

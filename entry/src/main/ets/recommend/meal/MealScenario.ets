@@ -5,7 +5,7 @@ import { RecCardAction } from '../RecTypes';
 import { recBusinessDate, recLocalDateKey, recGuessMealSlot, recIsMealSlot, recSlotEnd, recTimeSlotOf,
   REC_SLOT_BREAKFAST, REC_SLOT_DINNER, REC_SLOT_LATE, REC_SLOT_LUNCH } from '../RecTime';
 import { recExtractNutritionTags } from '../RecTags';
-import { REC_EVIDENCE_MEAL_PREFIX, REC_EVIDENCE_PROFILE_PREFIX } from '../RecEvidence';
+import { REC_EVIDENCE_EVENT_PREFIX, REC_EVIDENCE_MEAL_PREFIX, REC_EVIDENCE_PROFILE_PREFIX } from '../RecEvidence';
 import {
   RecCandidate,
   RecContext,
@@ -237,6 +237,8 @@ export class MealScenario implements RecScenario {
         }
       } else if (ref === REC_EVIDENCE_PROFILE_PREFIX + 'diet') {
         label = '你的饮食画像';
+      } else if (ref.startsWith(REC_EVIDENCE_EVENT_PREFIX)) {
+        label = '你近期的饮食相关记录';
       }
       result.push({ ref: ref, label: label });
     }
@@ -254,9 +256,16 @@ export class MealScenario implements RecScenario {
     return refs;
   }
 
+  /** 「本餐段未记录」的依据：饮食画像 → 最近餐食 → 近期与饮食有关的记录。三者都没有时不生成这张卡。 */
   private profileOrMealEvidence(ctx: RecContext): string[] {
     if (ctx.profileLines.length > 0) { return [REC_EVIDENCE_PROFILE_PREFIX + 'diet']; }
-    return this.mealEvidenceRefs(ctx);
+    let meals = this.mealEvidenceRefs(ctx);
+    if (meals.length > 0) { return meals; }
+    let events: string[] = [];
+    for (let i = 0; i < ctx.eatEvents.length && events.length < 2; i++) {
+      events.push(REC_EVIDENCE_EVENT_PREFIX + ctx.eatEvents[i].eventId);
+    }
+    return events;
   }
 
   private countTag(tags: string[], tag: string): number {

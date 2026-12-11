@@ -549,44 +549,6 @@ export struct SettingsCenterPage {
     }.width('92%').padding(16).backgroundColor(AppTheme.background(Color.White)).borderRadius(18).margin({ top: 12 })
   }
 
-  @Builder SelfHdcTestEntry() {
-    Row() {
-      Text('HDC')
-        .fontSize(12)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(AppTheme.text(Color.White))
-        .width(44)
-        .height(44)
-        .textAlign(TextAlign.Center)
-        .backgroundColor(AppTheme.filledBackground('#287D75'))
-        .borderRadius(14)
-      Column() {
-        Text('手机 HDC')
-          .fontSize(16)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(AppTheme.text('#11182F'))
-          .width('100%')
-        Text(this.debugEnabled ? '连接设置 · 自控测试 · 手机任务日志' : '连接设置 · 自控测试')
-          .fontSize(12)
-          .fontColor(AppTheme.text('#7B8290'))
-          .width('100%')
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ top: 4 })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      .margin({ left: 12, right: 10 })
-      Text('›').fontSize(28).fontColor(AppTheme.text('#8A93A3'))
-    }
-    .width('92%')
-    .padding(16)
-    .backgroundColor(AppTheme.background(Color.White))
-    .borderRadius(18)
-    .margin({ top: 12 })
-    .onClick(() => { router.pushUrl({ url: 'pages/settings/SelfHdcTestPage' }); })
-  }
-
   private userProfileEntrySubtitle(): string {
     return '姓名、年龄、籍贯、职业等基本信息（选填）';
   }
@@ -633,12 +595,58 @@ export struct SettingsCenterPage {
     })
   }
 
+  // 个人记忆入口：独立页面呈现服务状态、全部记忆、待确认候选和目标，可确认、忽略或选择不再记住。
+  @Builder PersonalMemoryEntryCard() {
+    Row() {
+      Stack({ alignContent: Alignment.Center }) {
+        Text('记')
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.text(Color.White))
+      }
+      .width(44)
+      .height(44)
+      .backgroundColor(AppTheme.filledBackground('#0F9D58'))
+      .borderRadius(14)
+
+      Column() {
+        Text('个人记忆')
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.text('#11182F'))
+          .width('100%')
+        Text('查看应用为你保留的全部记忆，确认候选，或选择不再记住')
+          .fontSize(12)
+          .fontColor(AppTheme.text('#7B8290'))
+          .width('100%')
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ top: 4 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      .margin({ left: 12, right: 10 })
+
+      Text('›')
+        .fontSize(28)
+        .fontColor(AppTheme.text('#8A93A3'))
+    }
+    .width('92%')
+    .padding(16)
+    .backgroundColor(AppTheme.background(Color.White))
+    .borderRadius(18)
+    .margin({ top: 12 })
+    .onClick(() => {
+      router.pushUrl({ url: 'pages/settings/PersonalMemoryPage' });
+    })
+  }
+
   @Builder SettingsSectionList() {
     Column() {
       this.UserProfileEntryCard()
       HuaweiAccountCard({ sessionActive: this.huaweiAccountSessionActive })
+      this.PersonalMemoryEntryCard()
       this.DebugSwitch()
-      this.SelfHdcTestEntry()
       Text('设置与服务')
         .fontSize(14)
         .fontWeight(FontWeight.Medium)

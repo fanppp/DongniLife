@@ -77,3 +77,33 @@ devecocli log --bundle-name com.dongni.pi.hostcheck --device <serial> --from 1m 
 - 取快递候选来自分享识别出的取件信号，使用端侧模板生成。7 天内同一账号、领域、场景累计两次明确负反馈后，同类推荐暂停 7 天，其他场景不受影响。持久化的 Rejected 同样计数，因此升级前已有反馈继续生效；撤销的反馈不计数。
 - 已投递卡片也重新通过核心资格检查，重启后仍执行冷却。刷新有效期不会使点击目标失效，但已过期投递不能续期复活或重复展示。
 - 验证：21 项真实 SQLite/核心集成测试、575 项原契约检查、10 项分享/聊天/同步回归检查通过，上游核心 254 项 Node 测试通过。分享页 Scroll 已在手机布局中确认；最终新版设备交互验收受手机锁屏阻挡。
+
+## 个人智能闭环模块（2026-12-10）
+
+`intelligence/` 按 [PersonalIntelligenceLoopArchitecture.md](PersonalIntelligenceLoopArchitecture.md) 分为 contracts、datacore、memorycore、proactive、domains 五个内层模块，根目录保留为 HAR 网关与平台装配。模块职责、与 HAR 的契约映射和扩展方式见 [PersonalIntelligenceModuleDesign.md](PersonalIntelligenceModuleDesign.md)。
+
+- `IntelligenceMemory.open` 需要显式提供抽取规则（Memory Core 的 `PiMemoryFormation`），网关本身不再内置"一条来源一条事实"的写死逻辑。
+- `query_personal_memory` 经 Memory Service 按用途读取。健康领域的情景记忆只用于健康管理，不进入主 Agent 上下文。
+- 餐食与行程保存后经 `PiDomainEventPublisher` 发布规范事件，业务记录 ID 即幂等键。运行时未打开时事件先登记到按身份分区的事件日志，下一次刷新重放。
+- 既有来源的编码保持不变，升级不需要重导入。
+- 主动引擎把五阶段评估的评分写入提案，供 HAR 排序使用；领域策略默认以 shadow 模式运行，只记录决策。
+- 首页的"猜你喜欢"已并入"此刻推荐"：推荐卡片在上，三条建议在下；没有卡片时直接显示建议。
+- 饭点的"吃了什么"提醒原来要求先有餐食记录或填过资料才出现，现在有近期的饮食相关记录也可以出现，并把它们列为依据。
+
+新增验证命令：
+
+```powershell
+node tools/check-intelligence-layers.mjs
+node --experimental-transform-types --loader ./tools/personal-intelligence-loader.mjs --test tools/test_personal_intelligence_loop.mjs
+```
+
+## 个人记忆页面（2026-12-11）
+
+"我的"页顶部新增"个人记忆"入口，进入独立页面。页面显示记忆服务状态、按六类记忆的占比统计、等待确认的候选、目标和全部记忆。
+每条记忆可以查看依据来源、允许用途和有效期，并可以选择"不再记住"（需要点两次）。未登录华为账号时页面显示原因和返回提示。
+
+页面经 `PersonalMemoryPort` 与 `PersonalMemoryViewModel` 访问记忆，平台适配 `PersonalMemoryAdapter` 使用 Memory Service，以管理用途读取。
+
+```powershell
+node --experimental-transform-types --loader ./tools/personal-intelligence-loader.mjs --test tools/test_personal_memory_view.mjs
+```

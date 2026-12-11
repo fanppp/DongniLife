@@ -106,16 +106,6 @@ import { ProfileShareSnapshotInput } from '../ports/share/ProfileShareSnapshotPo
 import { ProfileShareViewModel } from '../services/share/ProfileShareViewModel';
 import { ProfileShareActions } from '../services/share/ProfileShareActions';
 import { AgentNavigationActions } from '../services/agent/AgentNavigationActions';
-import { MobileCapability } from '../capabilities/mobile/MobileCapability';
-import { TaskControlOverlay } from '../services/agent/TaskControlOverlay';
-import { ActiveTaskInfo } from '../agent-core/task/TaskManager';
-import { TaskPage } from './task/TaskPage';
-import { WorkflowCancellation } from '../utils/WorkflowCancellation';
-import { WorkflowTask } from '../utils/WorkflowTypes';
-import {
-  PhoneGuiTaskRequest,
-  PhoneGuiTaskRunResult
-} from '../agents/phone/PhoneGuiTaskTool';
 import { ShareImageNavigationPort, PENDING_SHARE_IMAGE_REQUEST_KEY,
   SHARE_MEMORY_SAVE_REQUEST_KEY } from '../ports/share/ShareImageNavigationPort';
 import { AGENT_ROUTE_REQUEST_KEY } from '../ports/agent/AgentRoutePort';
@@ -267,31 +257,6 @@ struct Index {
   private readonly pageWindow: PageWindowViewModel = this.pageBundle.pageWindow;
   private readonly mainSettings: MainSettingsPort = this.pageBundle.mainSettings;
   private readonly aiAccess: AiAccessPort = this.pageBundle.aiAccess;
-  @State taskScene: number = 0;
-  @State private taskConfigViewOpen: boolean = false;
-  // 手机能力的统一入口：聊天工具、首页执行面板、任务页采集、手机 HDC 连接测试都经 Harness 的 TaskManager 执行。
-  // 时限、取消、设备锁和任务级审计只在 TaskManager 一处；日志进聊天调试日志。
-  private readonly mobileCapability: MobileCapability = MainCompositionRoot.createMobileCapability({
-    context: (): common.UIAbilityContext => getContext(this) as common.UIAbilityContext,
-    uiContext: (): UIContext => this.getUIContext(),
-    filesDir: (): string => this.filesDir,
-    ensureLogin: (): boolean => this.aiAccess.ensure(true),
-    log: (message: string): void => this.appendCloudLog(message),
-    approve: (response: string): Promise<boolean> => this.approveCloudAgentResponse(response)
-  });
-  // 聊天发起的手机任务是独立的长任务：等待它的那一轮对话跟随任务的剩余时限，而不是被对话默认时限中断。
-  private readonly chatDeadlineFollowsTask: () => void = this.mobileCapability.onActiveTaskChange(
-    (info: ActiveTaskInfo | null): void => {
-      if (info !== null && info.source === 'chat' && info.deadlineInMs > 0) {
-        this.chatBundle.runState.extendDeadlineBy(info.deadlineInMs);
-      }
-      this.taskControlOverlay.sync(info === null ? '' : info.goal, info !== null && info.paused);
-    });
-  // 手机任务控制条：手机上普通应用无法在其他应用上方显示悬浮窗，
-  // 用户在任务执行中回到本应用时，由这条控制条提供暂停、继续和终止。
-  private readonly taskControlOverlay: TaskControlOverlay = MainCompositionRoot.createTaskControlOverlay(
-    (): UIContext => this.getUIContext());
-  private readonly taskControlCleanup: () => void = this.bindTaskControlActions();
   private readonly collectionReminder: CollectionReminderPort = this.pageBundle.collectionReminder;
   private readonly mainAgentViewModel: MainAgentViewModel = this.pageBundle.agent;
   private readonly agentPageActions: AgentPageActions = MainCompositionRoot.createAgentPageActions(this.mainAgentViewModel);
@@ -583,7 +548,6 @@ struct Index {
   }
 
   private initAgents(): void {
-    this.registerPhoneGuiTaskTool();
     if (this.filesDir.length === 0) {
       dataManagerWarn('initAgents skipped: filesDir is empty');
       return;
@@ -591,43 +555,6 @@ struct Index {
     this.agentPageActions.initialize(this.filesDir);
     this.refreshAgentOverviews();
     dataManagerInfo('initAgents done: agents=' + this.agentPageActions.overviews().length);
-  }
-
-  /** 把控制条上的按钮接到 Harness：暂停/继续与终止都只向 TaskManager 发请求。 */
-  private bindTaskControlActions(): () => void {
-    let barState = this.taskControlOverlay.barState;
-    barState.onPauseResume = (): void => {
-      if (barState.busy) { return; }
-      barState.busy = true;
-      this.toggleTaskPause();
-    };
-    barState.onStop = (): void => { this.mobileCapability.cancelActive('cancelled_by_user'); };
-    return (): void => { this.taskControlOverlay.hide(); };
-  }
-
-  private async toggleTaskPause(): Promise<void> {
-    try {
-      await this.mobileCapability.togglePauseActive();
-    } catch (error) {
-      AppLogger.warnCause('TaskControl', 'pause/resume failed', error as Error);
-    } finally {
-      this.taskControlOverlay.setBusy(false);
-    }
-  }
-
-  /**
-   * 把手机 GUI 工具接入主 Agent：模型可在对话中调用，结束后把实际操作结果返回给模型。
-   * 执行前的确认弹窗由 Harness 统一完成（见 TaskConfirmationAdapter），这里不再单独处理。
-   */
-  private registerPhoneGuiTaskTool(): void {
-    MainCompositionRoot.registerPhoneGuiTaskTool(this.pageDependencies.chatTools(), {
-      run: async (request: PhoneGuiTaskRequest): Promise<PhoneGuiTaskRunResult> => {
-        return await this.mobileCapability.runGuiTask(request);
-      },
-      // 用户在聊天里点停止 = 明确取消正在执行的手机任务。
-      cancel: (): void => { this.mobileCapability.cancelActive('cancelled_by_user'); },
-      extendDeadline: (durationMs: number): boolean => this.chatBundle.runState.extendDeadline(durationMs)
-    });
   }
 
   private initRecService(): void {
@@ -1005,8 +932,6 @@ struct Index {
   }
 
   onPageShow(): void {
-    // 手机任务执行中回到本应用即暂停：目标应用已被盖住，继续操作会误点本应用。
-    this.mobileCapability.pauseForHostForeground();
     this.pageLifecycle.foreground({
       visible: (): void => { this.pageLifecycleState = this.pageLifecycle.viewSnapshot(); },
       share: (): void => this.shareImageNavigation.show(),
@@ -1149,30 +1074,13 @@ struct Index {
       this.collectionReminder.clearRequest(this.collectionReminderRequest);
       return;
     }
-    // 点击采集提醒后进入「任务」页，由任务页执行当前已开启的采集任务。
-    this.taskConfigViewOpen = false;
-    this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Task).tab;
-  }
-
-  /** 采集完成后只同步采集结果（不重读日历、邮件）；若上一次同步仍在进行，等它结束后再同步一次。 */
-  private async syncCollectedWorkflowTasks(): Promise<void> {
-    while (true) {
-      while (this.dataSyncState.running) {
-        await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 200); });
-      }
-      if (await this.refreshDataManager(false, true)) { return; }
-      if (!this.dataSyncState.running) {
-        throw new Error(this.dataSyncState.progress.message || '采集结果同步未完成，请到汇总页重试');
-      }
-    }
+    this.currentTab = this.pageLifecycle.setTab(MainTabIndex.Summary).tab;
   }
 
   private resources(): PageResourcePort {
     return this.pageBundle.pageResources(this.chatBundle, this.recommendation, this.profileShareViewModel, {
       chatBusy: (busy: boolean): void => { this.cloudThinking = busy; },
       chatCancelled: (): void => this.appendCloudLog('ReAct 云端聊天取消：已中断当前 HTTP 请求。'),
-      // 手机任务会把目标应用切到前台、本应用页面随之隐藏，此时不能取消正在等待该任务的对话。
-      chatCancelAllowed: (): boolean => !this.mobileCapability.hasActiveChatTask(),
       report: (phase: string, name: string, error: Error): void => AppLogger.warnCause('PageLifecycle', phase + ' ' + name + ' failed', error)
     });
   }
@@ -1216,11 +1124,6 @@ struct Index {
   }
 
   aboutToDisappear(): void {
-    // 主页面销毁即应用主界面退出：停止仍在执行的手机任务，并取消对话时限的对齐订阅。
-    this.mobileCapability.cancelActive('app_disposed');
-    this.chatDeadlineFollowsTask();
-    this.taskControlCleanup();
-    this.mobileCapability.dispose();
     this.pageLifecycle.destroy((): void => {
       this.chatAttachmentActions().invalidate();
       this.pageLifecycleState = this.pageLifecycle.viewSnapshot();
@@ -1260,16 +1163,6 @@ struct Index {
       // 登录后补上此前静默跳过的首页生成，不恢复被拦截的消息或任务。
       this.initializeStartupServices();
       return;
-    }
-    // 登录失效后不再允许手机 Agent 继续操作其他应用。
-    this.mobileCapability.cancelActive('login_revoked');
-  }
-
-  /** 首页推荐与「猜你喜欢」的任务下发：千问协同在发送后停留千问，其余任务完成后回到本应用。 */
-  private async runHomeRecommendationAgentTask(taskText: string, keepTargetAppAfterFinish: boolean): Promise<void> {
-    let result = await this.mobileCapability.runHomeTask(taskText, !keepTargetAppAfterFinish);
-    if (!result.success) {
-      throw new Error(result.error.length > 0 ? result.error : '云端 Agent 后端未就绪');
     }
   }
 
@@ -1518,9 +1411,6 @@ struct Index {
         onSetRecommendationCompleted: (id: string, completed: boolean) => {
           this.setHomeRecommendationCompleted(id, completed);
         },
-        onExecuteAgentTask: async (taskDescription: string, keepTargetAppAfterFinish: boolean) => {
-          await this.runHomeRecommendationAgentTask(taskDescription, keepTargetAppAfterFinish);
-        },
         avatarVersions: this.homeData.avatarVersions,
         onGenerateAvatar: async (mode: AvatarGenerationMode, sourceImage: string) => {
           await this.generateHomeAvatar(mode, sourceImage);
@@ -1672,26 +1562,6 @@ struct Index {
     .tabBar(this.tabPresentation.tabBar(MainTabIndex.Agents))
   }
 
-  // 「任务」页（参考上游）：GUI 采集任务列表、配置、单个/批量运行、采集提醒与结果文件查看。
-  @Builder TaskTabContent() {
-    TabContent() {
-      TaskPage({
-        active: this.pageLifecycleState.visible && this.currentTab === MainTabIndex.Task,
-        taskScene: $taskScene,
-        configViewOpen: $taskConfigViewOpen,
-        onRunPhoneWorkflow: async (task: WorkflowTask, cancellation: WorkflowCancellation): Promise<void> => {
-          await this.mobileCapability.runWorkflow(task, cancellation);
-        },
-        onSyncCollectedTasks: async (): Promise<void> => {
-          await this.syncCollectedWorkflowTasks();
-        },
-        // 任务页的停止按钮：取消信号交给 Harness，再由取消令牌传到引擎。
-        onCancelActiveTask: (): void => { this.mobileCapability.cancelActive('cancelled_by_user'); }
-      })
-    }.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
-    .tabBar(this.tabPresentation.tabBar(MainTabIndex.Task))
-  }
-
   @Builder SettingsTabContent() {
     TabContent() {
       SettingsCenterPage({
@@ -1727,7 +1597,6 @@ struct Index {
     this.CollectionTabContent();
     this.ChatTabContent();
     this.AgentsTabContent();
-    this.TaskTabContent();
     this.SettingsTabContent();
   }
 

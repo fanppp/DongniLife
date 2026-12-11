@@ -30,11 +30,6 @@ export interface ChatTool {
    * 适用于用户明确拒绝或取消具有真实设备副作用的操作。
    */
   terminalResultMessage?: (content: string) => string | null;
-  /**
-   * 本工具单次执行的时限（毫秒），在对话运行时默认的工具级超时之上单独生效；≤0 表示不限时。
-   * 只给确实需要长时间运行、且自带其他约束的工具使用（如操作手机设备的 run_mobile_gui_task）。
-   */
-  timeoutMs?: number;
 }
 
 export interface ChatToolExecutionResult {

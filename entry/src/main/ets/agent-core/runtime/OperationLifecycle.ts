@@ -265,11 +265,10 @@ class ManagedChildRegistryResource implements ManagedResource {
 class ManagedDeadlineResource implements ManagedResource {
   private task: ManagedScheduledTask | null = null;
   setTask(task: ManagedScheduledTask): void { this.task = task; }
-  cancelTask(): void {
+  async close(): Promise<void> {
     if (this.task !== null) this.task.cancel();
     this.task = null;
   }
-  async close(): Promise<void> { this.cancelTask(); }
 }
 
 export class ManagedOperation<T = void> implements ManagedEventOperation, OperationHandle<T> {
@@ -277,7 +276,7 @@ export class ManagedOperation<T = void> implements ManagedEventOperation, Operat
   readonly traceId: string;
   readonly ownerId: string;
   readonly parentOperationId: string | undefined;
-  private effectiveDeadlineAt: number;
+  readonly deadlineAt: number;
   readonly policy: ManagedOperationPolicy | null;
   readonly resources: ManagedResourceRegistry = new ManagedResourceRegistry();
   readonly result: Promise<T>;
@@ -285,7 +284,6 @@ export class ManagedOperation<T = void> implements ManagedEventOperation, Operat
   private readonly cancellationSource: ManagedCancellationSource = new ManagedCancellationSource();
   private readonly deadline: ManagedDeadlineConfig | null;
   private readonly alerts: ManagedResourceAlertPort | null;
-  private deadlineTimer: ManagedDeadlineResource | null = null;
   private currentState: ManagedOperationState = 'created';
   private terminalPending: boolean = false;
   private closeStarted: boolean = false;
@@ -325,7 +323,7 @@ export class ManagedOperation<T = void> implements ManagedEventOperation, Operat
     this.policy = policy === null ? null : { backgroundMode: policy.backgroundMode, resumable: policy.resumable,
       checkpointRequired: policy.checkpointRequired, deadlineMs: policy.deadlineMs, maxAttempts: policy.maxAttempts };
     if (deadline === null) {
-      this.effectiveDeadlineAt = Number.POSITIVE_INFINITY;
+      this.deadlineAt = Number.POSITIVE_INFINITY;
     } else {
       let now = deadline.clock.monotonicNow();
       let configuredDeadline = deadline.absoluteDeadlineAt ?? now + deadline.deadlineMs;
@@ -333,7 +331,7 @@ export class ManagedOperation<T = void> implements ManagedEventOperation, Operat
         (policy !== null && !Number.isFinite(now + policy.deadlineMs))) {
         throw new Error('clock and calculated deadline must be finite');
       }
-      this.effectiveDeadlineAt = policy === null ? configuredDeadline : Math.min(configuredDeadline, now + policy.deadlineMs);
+      this.deadlineAt = policy === null ? configuredDeadline : Math.min(configuredDeadline, now + policy.deadlineMs);
     }
     this.terminalPromise = new Promise<void>((resolve: () => void): void => { this.resolveTerminal = resolve; });
     this.closedPromise = new Promise<void>((resolve: () => void): void => { this.resolveClosed = resolve; });
@@ -345,43 +343,11 @@ export class ManagedOperation<T = void> implements ManagedEventOperation, Operat
   }
 
   get state(): ManagedOperationState { return this.currentState; }
-  get deadlineAt(): number { return this.effectiveDeadlineAt; }
   isCancelled(): boolean { return this.cancellation.cancelled; }
   acceptsEvents(): boolean { return this.currentState === 'running' && !this.terminalPending; }
 
   onCancel(listener: () => void): void {
     this.cancellation.subscribe(listener);
-  }
-
-  /**
-   * 把时限至少延长到"此刻 + durationMs"。供确实需要长时间运行的工具（如操作手机设备）按需调用，
-   * 让等待用户确认和多步设备操作不被默认时限中断；其他操作不受影响。
-   */
-  extendDeadline(durationMs: number): boolean {
-    if (this.currentState !== 'running' || this.terminalPending || this.deadline === null) return false;
-    if (!Number.isFinite(durationMs) || durationMs < 0) {
-      throw new Error('deadline extension must be a finite non-negative duration');
-    }
-    this.effectiveDeadlineAt = Math.max(this.effectiveDeadlineAt, this.deadline.clock.monotonicNow() + durationMs);
-    this.armDeadline();
-    return !this.terminalPending;
-  }
-
-  /**
-   * 把时限至少延长到"此刻 + remainingMs"，remainingMs <= 0 时不动作。
-   * 用于让等待某个长任务的操作（如聊天中的一轮对话）跟随该任务的剩余时限，而不是被自己的默认时限中断。
-   */
-  extendDeadlineBy(remainingMs: number): boolean {
-    if (!Number.isFinite(remainingMs)) throw new Error('deadline extension must be finite');
-    return remainingMs <= 0 ? false : this.extendDeadline(remainingMs);
-  }
-
-  private armDeadline(): void {
-    if (this.deadline === null || this.deadlineTimer === null) return;
-    let timer = this.deadlineTimer;
-    timer.cancelTask();
-    timer.setTask(this.deadline.scheduler.schedule(Math.max(0, this.effectiveDeadlineAt - this.deadline.clock.monotonicNow()),
-      (): void => { this.abort('timeout'); }));
   }
 
   start(): boolean {
@@ -393,10 +359,10 @@ export class ManagedOperation<T = void> implements ManagedEventOperation, Operat
     this.currentState = 'running';
     if (this.deadline !== null) {
       let timer = new ManagedDeadlineResource();
-      this.deadlineTimer = timer;
       this.resources.register('timer', timer);
       try {
-        this.armDeadline();
+        timer.setTask(this.deadline.scheduler.schedule(Math.max(0, this.deadlineAt - this.deadline.clock.monotonicNow()),
+          (): void => { this.abort('timeout'); }));
       } catch (_error) {
         this.abort();
         return false;

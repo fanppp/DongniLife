@@ -1,14 +1,18 @@
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
-import { RecSignals, REC_SIGNALS_FILE_TRIP } from '../../recommend/RecSignals';
+import { RecSignals, REC_SIGNALS_FILE_TRIP, parseSignalDateRange } from '../../recommend/RecSignals';
 import { RecSignal } from '../../recommend/RecTypes';
 import { buildTripSignalId, computeTripTtlDays } from '../../recommend/trip/TripScenario';
 import { AgentSandbox } from '../../services/agent/AgentSandbox';
 import { AgentMemory } from '../../services/agent/AgentMemory';
+import { PiDomainEventPublisher, PiRetraction } from '../../intelligence/PiDomainEventPublisher';
+import { piTripCancelledRecord, piTripConfirmedRecord, piTripContextKey } from '../../intelligence/domains/travel/PiTravelDomain';
+import { PI_NAMESPACE_TRAVEL_AGENT } from '../../intelligence/contracts/PiContractValues';
 
 // 行程信号写入的单一实现（IntentRoutingDesign §3.3）：
 // 聊天链路（travel Agent save_trip 工具）与截图分享链路（TripIntentHandler）
 // 都调 saveTripSignal，杜绝双实现漂移。
-// 语义 = 原 executeSaveTrip 全流程：校验 → 先删重叠旧信号 → 落信号 → travel 沙箱记忆。
+// 语义 = 原 executeSaveTrip 全流程：校验 → 先删重叠旧信号 → 落信号 → travel 沙箱记忆
+//   → 经公共领域适配器发布规范事件（PersonalIntelligenceLoopArchitecture §7.1）。
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const DESTINATION_MAX_LENGTH = 20;
@@ -21,13 +25,13 @@ export function isValidLocalDate(text: string): boolean {
   // 回写校验：防 2026-02-31 这类溢出日期
   let month = (parsed.getMonth() + 1).toString().padStart(2, '0');
   let day = parsed.getDate().toString().padStart(2, '0');
-  return parsed.getFullYear().toString() + '-' + month + '-' + day === text;
+  return parsed.getFullYear() + '-' + month + '-' + day === text;
 }
 
 function localDateKey(date: Date): string {
   let month = (date.getMonth() + 1).toString().padStart(2, '0');
   let day = date.getDate().toString().padStart(2, '0');
-  return date.getFullYear().toString() + '-' + month + '-' + day;
+  return date.getFullYear() + '-' + month + '-' + day;
 }
 
 /**
@@ -72,12 +76,24 @@ export async function saveTripSignal(filesDir: string, destination: string,
   let signals = new RecSignals(filesDir, storage, REC_SIGNALS_FILE_TRIP);
   // 先删后加（非事务，顺序固定，TripScenarioDesign §11.5-12）：
   // 覆盖日期区间重叠的旧行程（含旧目的地已到达信号，杜绝 stale 补发）
-  signals.consumeOverlapping(start, end, signalId);
+  let replaced = signals.consumeOverlapping(start, end, signalId);
   signals.add(signal);
   let sandbox = new AgentSandbox(filesDir, 'travel', storage);
   sandbox.ensureBaseDirs();
   await new AgentMemory(sandbox).add('行程：' + dest + ' ' + start + '~' + end, 'tool');
   // 无需 AppStorage 信箱：Index 首页可见时恒发 trip_planned（与 express_detected 同款，
   // RecService contextHash 幂等吸收重复）——比设计稿 §9-6 的信箱更简（实现期收敛）。
+
+  // 规范事件经公共领域适配器进入 Data Core，行程 ID 即幂等键（PersonalIntelligenceLoopArchitecture §7.1）。
+  // 被覆盖的旧行程：先迁移其 Goal 状态，再撤回来源使派生的记忆失效。发布失败不影响行程本身的保存。
+  let recordedAt = new Date(nowMs).toISOString();
+  for (let i = 0; i < replaced.length; i++) {
+    let removed = replaced[i];
+    let range = parseSignalDateRange(removed.time);
+    let retraction: PiRetraction = { namespace: PI_NAMESPACE_TRAVEL_AGENT, key: piTripContextKey(removed.id) };
+    await PiDomainEventPublisher.publishRecord(filesDir, piTripCancelledRecord(removed.id, removed.place,
+      range === null ? start : range.start, range === null ? end : range.end, recordedAt), retraction);
+  }
+  await PiDomainEventPublisher.publishRecord(filesDir, piTripConfirmedRecord(signalId, dest, start, end, recordedAt, recordedAt));
   return signalId;
 }

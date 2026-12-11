@@ -263,11 +263,12 @@ export class RecSignals {
   /**
    * 删除日期区间与 [startDate,endDate] 闭区间重叠、且 id != exceptId 的信号
    * （TripScenarioDesign §5.2/§9：save_trip 覆盖旧行程，杜绝旧目的地 stale 补发）。
-   * 区间解析失败的信号不动。只在 trip.json 上调用。
+   * 区间解析失败的信号不动。只在 trip.json 上调用。返回被移除的信号，供调用方同步其下游对象。
    */
-  consumeOverlapping(startDate: string, endDate: string, exceptId: string): void {
+  consumeOverlapping(startDate: string, endDate: string, exceptId: string): RecSignal[] {
     let doc = this.readDocument();
     let kept: RecSignal[] = [];
+    let removed: RecSignal[] = [];
     for (let i = 0; i < doc.signals.length; i++) {
       let signal = doc.signals[i];
       if (signal.id === exceptId) {
@@ -281,7 +282,9 @@ export class RecSignals {
       }
       // 闭区间重叠：start <= otherEnd && end >= otherStart（字符串日期序即时间序）
       let overlaps = startDate <= range.end && endDate >= range.start;
-      if (!overlaps) {
+      if (overlaps) {
+        removed.push(signal);
+      } else {
         kept.push(signal);
       }
     }
@@ -289,6 +292,7 @@ export class RecSignals {
       doc.signals = kept;
       this.writeAll(doc);
     }
+    return removed;
   }
 
   private readDocument(): RecSignalDocument {

@@ -1,26 +1,42 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { syncFailureMessage, SyncFailureCause } from '../domain/data/SyncFailure';
+import { syncFailureMessage } from '../domain/data/SyncFailure';
+import type { SyncFailureCause } from '../domain/data/SyncFailure';
 import { relationalStore, preferences } from '@kit.ArkData';
 import { SqlDatabase } from '@personal-intelligence/core';
-import { HuaweiAccountSession, HuaweiAccountSessionRecord } from '../utils/HuaweiAccountSession';
+import { HuaweiAccountSession } from '../utils/HuaweiAccountSession';
+import type { HuaweiAccountSessionRecord } from '../utils/HuaweiAccountSession';
 import { HUAWEI_ACCOUNT_SESSION_KEY } from '../utils/AiServiceAccess';
 import { AppLogger } from '../utils/AppLogger';
 import { IntelligenceMemory } from './IntelligenceMemory';
 import { IntelligenceRecommendations } from './IntelligenceRecommendations';
 import { IntelligenceEventPump } from './IntelligenceEventPump';
 import { IntelligenceDataOwnership } from './IntelligenceDataOwnership';
-import { GuardedIntelligenceDatabase, personalIntelligenceSession, VerifiedIntelligenceIdentity,
-  INTELLIGENCE_IDENTITY_REQUIRED } from './IntelligenceSession';
+import { GuardedIntelligenceDatabase, personalIntelligenceSession, INTELLIGENCE_IDENTITY_REQUIRED } from './IntelligenceSession';
+import type { VerifiedIntelligenceIdentity } from './IntelligenceSession';
 import { HarmonySqlDatabase } from './HarmonySqlDatabase';
 import { HarmonyRdbTransactionFactory } from './HarmonyRdbTransactionFactory';
 import { HarmonyIntelligenceKeys, intelligenceHash } from './HarmonyIntelligenceKeys';
 import { withTimeout } from '../agent-core/orchestration/Timeout';
+import { DataManagerStorage } from '../datamanager/DataManagerStorage';
+import { recordOwnerKey } from '../domain/records/RecordOwnerKey';
+import { PiDomainRegistry } from './domains/PiDomainAdapter';
+import { piCreateDomainRegistry } from './domains/PiDomainCatalog';
+import { PiDataCoreService, PiNoopDataHooks } from './datacore/PiDataCoreService';
+import { DataCoreEventJournal } from './datacore/PiEventJournal';
+import { PiFileJournalStore, piEventJournalPath } from './PiFileJournalStore';
+import { PiMemoryFormation } from './memorycore/PiMemoryFormation';
+import { PiMemoryService } from './memorycore/PiMemoryService';
+import { PiDecisionLog } from './PiDecisionLog';
+import type { PiMemoryServiceOptions } from './memorycore/PiMemoryService';
+import { PiGoalTracker } from './memorycore/PiGoalTracker';
 
 /** 身份初始化超时：账号 Kit 无回调时不能让调用方永久挂起。 */
 const INTELLIGENCE_OPEN_TIMEOUT_MS: number = 15 * 1000;
 const INTELLIGENCE_OPEN_TIMEOUT_MESSAGE: string = '账号身份校验超时，请检查网络或稍后重试。';
+const INTELLIGENCE_LOG_DOMAIN: number = 0xD003D00;
+const INTELLIGENCE_LOG_TAG: string = 'DongniSync';
 
 export const INTELLIGENCE_STATUS_KEY: string = 'personalIntelligenceStatus';
 
@@ -80,16 +96,31 @@ export class HarmonyIntelligenceRuntime {
   readonly recommendations: IntelligenceRecommendations;
   readonly events: IntelligenceEventPump;
   readonly database: SqlDatabase;
+  // 个人智能闭环的三个模块与领域注册表；它们都复用同一个受会话保护的数据库。
+  readonly registry: PiDomainRegistry;
+  readonly data: PiDataCoreService;
+  // 以下两项是可降级的扩展能力：初始化失败时为 undefined，调用方按不可用处理。
+  readonly memoryService: PiMemoryService | undefined;
+  readonly goals: PiGoalTracker | undefined;
+  // 主动决策审计：失败时为 undefined，决策照常进行，只是不留下记录。
+  readonly decisions: PiDecisionLog | undefined;
   private readonly store: relationalStore.RdbStore;
   private readonly raw: HarmonySqlDatabase;
   private readonly generation: number;
+  private readonly clock: () => string;
   private constructor(memory: IntelligenceMemory,
     recommendations: IntelligenceRecommendations,
     events: IntelligenceEventPump,
     database: SqlDatabase,
     store: relationalStore.RdbStore,
     raw: HarmonySqlDatabase,
-    generation: number) {
+    generation: number,
+    registry: PiDomainRegistry,
+    data: PiDataCoreService,
+    memoryService: PiMemoryService | undefined,
+    goals: PiGoalTracker | undefined,
+    decisions: PiDecisionLog | undefined,
+    clock: () => string) {
     this.memory = memory;
     this.recommendations = recommendations;
     this.events = events;
@@ -97,6 +128,12 @@ export class HarmonyIntelligenceRuntime {
     this.store = store;
     this.raw = raw;
     this.generation = generation;
+    this.registry = registry;
+    this.data = data;
+    this.memoryService = memoryService;
+    this.goals = goals;
+    this.decisions = decisions;
+    this.clock = clock;
     this.unsubscribe = personalIntelligenceSession.onInvalidate((): void => {
       HarmonyIntelligenceRuntime.current = undefined;
       this.recommendations.dispose(); this.unsubscribe();
@@ -105,6 +142,14 @@ export class HarmonyIntelligenceRuntime {
       });
       AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, INTELLIGENCE_IDENTITY_REQUIRED);
     });
+  }
+  /** 记忆与候选统一使用运行时时钟，便于评估与测试复现。 */
+  now(): string { return this.clock(); }
+  /** 已打开且会话仍然有效的运行时；未打开、已失效或身份切换后返回 undefined。 */
+  static currentIfOpen(): HarmonyIntelligenceRuntime | undefined {
+    const active = HarmonyIntelligenceRuntime.current;
+    if (active === undefined) return undefined;
+    try { personalIntelligenceSession.assert(active.generation); return active; } catch (_) { return undefined; }
   }
   static configureIdentityVerifier(verifier: IntelligenceIdentityVerifier): void {
     personalIntelligenceSession.invalidate();
@@ -130,9 +175,12 @@ export class HarmonyIntelligenceRuntime {
     HarmonyIntelligenceRuntime.opening = bounded;
     try { return await bounded; }
     catch (error) {
-      AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, '个人记忆服务暂不可用，请稍后重试');
+      // 账号问题不是临时故障：保留"尚未登录"的明确原因，不提示用户稍后重试。
+      const cause = error as Error;
+      AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY,
+        cause.message === INTELLIGENCE_IDENTITY_REQUIRED ? INTELLIGENCE_IDENTITY_REQUIRED : '个人记忆服务暂不可用，请稍后重试');
       const message = syncFailureMessage('个人记忆初始化', error as SyncFailureCause);
-      hilog.error(0xD003D00, 'DongniSync', '%{public}s', message);
+      hilog.error(INTELLIGENCE_LOG_DOMAIN, INTELLIGENCE_LOG_TAG, '%{public}s', message);
       throw new Error(message);
     } finally { if (HarmonyIntelligenceRuntime.opening === bounded) HarmonyIntelligenceRuntime.opening = undefined; }
   }
@@ -156,10 +204,11 @@ export class HarmonyIntelligenceRuntime {
       return current.openId === before.openId && current.revision === trusted.sessionRevision &&
         AppStorage.get<boolean>(HUAWEI_ACCOUNT_SESSION_KEY) === true;
     });
-    return HarmonyIntelligenceRuntime.openWithIdentity(context, identity);
+    return HarmonyIntelligenceRuntime.openWithIdentity(context, identity, '个人记忆服务已就绪（本地华为账号）');
   }
-  private static async openWithIdentity(context: common.Context, identity: VerifiedIntelligenceIdentity): Promise<HarmonyIntelligenceRuntime> {
-    hilog.info(0xD003D00, 'DongniSync', 'Memory init: opening RDB');
+  private static async openWithIdentity(context: common.Context, identity: VerifiedIntelligenceIdentity,
+    statusText: string): Promise<HarmonyIntelligenceRuntime> {
+    hilog.info(INTELLIGENCE_LOG_DOMAIN, INTELLIGENCE_LOG_TAG, 'Memory init: opening RDB');
     personalIntelligenceSession.establish(identity);
     const generation = personalIntelligenceSession.capture();
     const scope = intelligenceHash(JSON.stringify([identity.subjectGroupId, identity.subjectId]));
@@ -168,21 +217,53 @@ export class HarmonyIntelligenceRuntime {
     const database = new GuardedIntelligenceDatabase(raw, personalIntelligenceSession, generation);
     let recommendations: IntelligenceRecommendations | undefined;
     try {
-      hilog.info(0xD003D00, 'DongniSync', 'Memory init: persistent key');
+      hilog.info(INTELLIGENCE_LOG_DOMAIN, INTELLIGENCE_LOG_TAG, 'Memory init: persistent key');
       const crypto = await HarmonyIntelligenceKeys.open(database, identity, personalIntelligenceSession);
-      hilog.info(0xD003D00, 'DongniSync', 'Memory init: core services');
+      hilog.info(INTELLIGENCE_LOG_DOMAIN, INTELLIGENCE_LOG_TAG, 'Memory init: core services');
       const clock = (): string => new Date().toISOString();
-      const memory = await IntelligenceMemory.open(database, personalIntelligenceSession, crypto, clock);
+      const registry = piCreateDomainRegistry();
+      const warn = (message: string): void => { hilog.warn(INTELLIGENCE_LOG_DOMAIN, INTELLIGENCE_LOG_TAG, '%{public}s', message); };
+      // 抽取规则来自 Memory Core 与领域注册表；存储、授权、冲突与删除治理仍在 HAR 内完成。
+      const memory = await IntelligenceMemory.open(database, personalIntelligenceSession, crypto, clock,
+        new PiMemoryFormation(registry, warn));
       recommendations = await IntelligenceRecommendations.open(database, personalIntelligenceSession, crypto, clock);
       const events = await IntelligenceEventPump.open(database, personalIntelligenceSession, crypto, await recommendations.coreService(), clock);
+      const authorize = (user: string): void => { personalIntelligenceSession.assert(generation, user); };
+      const nextId = (): string => crypto.nextId();
+      // Goal 状态机与 Memory Service 是闭环的扩展能力：初始化失败时记忆导入与推荐继续可用，相关入口按不可用降级。
+      const goals = await HarmonyIntelligenceRuntime.openGoals(database, identity.subjectId, authorize, registry, clock, warn);
+      const storage = new DataManagerStorage();
+      const journal = new DataCoreEventJournal(new PiFileJournalStore(storage,
+        piEventJournalPath(storage, context.filesDir, recordOwnerKey(identity))));
+      const data = new PiDataCoreService(memory, journal, registry, database, identity.subjectId,
+        goals === undefined ? new PiNoopDataHooks() : goals, clock);
+      const memoryOptions: PiMemoryServiceOptions = { gateway: memory, db: database, userId: identity.subjectId,
+        registry: registry, authorize: authorize, nextId: nextId, clock: clock, fingerprint: crypto.fingerprint };
+      let memoryService: PiMemoryService | undefined = undefined;
+      try { memoryService = await PiMemoryService.open(memoryOptions); }
+      catch (error) { warn('PersonalIntelligence Memory Service is unavailable: ' + (error as Error).message); }
+      let decisions: PiDecisionLog | undefined = undefined;
+      try { decisions = await PiDecisionLog.open(database, identity.subjectId, nextId, clock); }
+      catch (error) { warn('PersonalIntelligence decision audit is unavailable: ' + (error as Error).message); }
       personalIntelligenceSession.assert(generation);
-      const runtime = new HarmonyIntelligenceRuntime(memory, recommendations, events, database, store, raw, generation);
+      const runtime = new HarmonyIntelligenceRuntime(memory, recommendations, events, database, store, raw, generation,
+        registry, data, memoryService, goals, decisions, clock);
       HarmonyIntelligenceRuntime.current = runtime;
-      AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, '个人记忆服务已就绪（本地华为账号）');
+      AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, statusText);
       return runtime;
     } catch (error) {
       if (recommendations !== undefined) recommendations.dispose();
       await raw.settle(); await store.close(); throw error as Error;
+    }
+  }
+  private static async openGoals(database: SqlDatabase, userId: string, authorize: (userId: string) => void,
+    registry: PiDomainRegistry, clock: () => string, warn: (message: string) => void): Promise<PiGoalTracker | undefined> {
+    try {
+      return new PiGoalTracker(database, await PiGoalTracker.openPlans(database, userId, authorize), userId, registry,
+        clock, warn);
+    } catch (error) {
+      warn('PersonalIntelligence goal tracking is unavailable: ' + (error as Error).message);
+      return undefined;
     }
   }
   private static async openVerified(context: common.Context, verifier: IntelligenceIdentityVerifier): Promise<HarmonyIntelligenceRuntime> {
@@ -199,28 +280,7 @@ export class HarmonyIntelligenceRuntime {
       return current.openId === before.openId && current.revision === trusted.sessionRevision &&
         AppStorage.get<boolean>(HUAWEI_ACCOUNT_SESSION_KEY) === true;
     });
-    personalIntelligenceSession.establish(identity);
-    const generation = personalIntelligenceSession.capture();
-    const scope = intelligenceHash(JSON.stringify([identity.subjectGroupId, identity.subjectId]));
-    const store = await relationalStore.getRdbStore(context, { name: 'personal-intelligence-' + scope + '.db', securityLevel: relationalStore.SecurityLevel.S3 });
-    const raw = new HarmonySqlDatabase(new HarmonyRdbTransactionFactory(store));
-    const database = new GuardedIntelligenceDatabase(raw, personalIntelligenceSession, generation);
-    let recommendations: IntelligenceRecommendations | undefined;
-    try {
-      const crypto = await HarmonyIntelligenceKeys.open(database, identity, personalIntelligenceSession);
-      const clock = (): string => new Date().toISOString();
-      const memory = await IntelligenceMemory.open(database, personalIntelligenceSession, crypto, clock);
-      recommendations = await IntelligenceRecommendations.open(database, personalIntelligenceSession, crypto, clock);
-      const events = await IntelligenceEventPump.open(database, personalIntelligenceSession, crypto, await recommendations.coreService(), clock);
-      personalIntelligenceSession.assert(generation);
-      const runtime = new HarmonyIntelligenceRuntime(memory, recommendations, events, database, store, raw, generation);
-      HarmonyIntelligenceRuntime.current = runtime;
-      AppStorage.setOrCreate<string>(INTELLIGENCE_STATUS_KEY, '个人记忆服务已就绪');
-      return runtime;
-    } catch (error) {
-      if (recommendations !== undefined) recommendations.dispose();
-      await raw.settle(); await store.close(); throw error as Error;
-    }
+    return HarmonyIntelligenceRuntime.openWithIdentity(context, identity, '个人记忆服务已就绪');
   }
   static close(): void { personalIntelligenceSession.invalidate(); }
 }
