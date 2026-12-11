@@ -1,5 +1,6 @@
-import { buildAssistantStreamingRenderContent, createChatStreamThinkingState, parseChatStreamThinkingDelta,
-  ChatStreamThinkingState, ChatMessage, ChatSessionRecord, chatMessageImagePaths } from '../../domain/chat/ChatSessionTypes';
+import { buildAssistantStreamingRenderContent, buildChatToolTraceLine, createChatStreamThinkingState,
+  parseChatStreamThinkingDelta, ChatStreamThinkingState, ChatMessage, ChatSessionRecord,
+  chatMessageImagePaths } from '../../domain/chat/ChatSessionTypes';
 import { ChatStreamPersistencePort } from '../../ports/chat/ChatStreamPersistencePort';
 import { ChatOrchestratorEvent } from '../../ports/chat/ChatOrchestratorPort';
 import { cancelledChatContent } from './ChatRunProjection';
@@ -133,9 +134,8 @@ export class MainChatStreamViewModel {
         this.snapshotValue.visibleContent += parsed.contentDelta;
       }
     } else if (kind === 'tool_end') {
-      this.snapshotValue.toolTraceLines.push('工具：' + (toolName === undefined ? '' : toolName) +
-        '\n参数：' + (argumentsText === undefined ? '' : argumentsText) +
-        '\n结果：' + (content === undefined ? '' : content));
+      this.snapshotValue.toolTraceLines.push(buildChatToolTraceLine(toolName === undefined ? '' : toolName,
+        argumentsText === undefined ? '' : argumentsText, content === undefined ? '' : content));
     }
     return this.snapshot();
   }

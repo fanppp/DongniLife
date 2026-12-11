@@ -1,4 +1,4 @@
-import { CloudChatMessage } from '../../ports/model/CloudModelPort';
+import { CloudChatMessage, CloudToolCall, CloudToolCallFunction } from '../../ports/model/CloudModelPort';
 import { CHAT_MODE_CLOUD_AGENT, CHAT_MODE_LOCAL_INFERENCE, chatModeLabel } from './ChatMode';
 import {
   ChatVoiceMetadata,
@@ -551,10 +551,17 @@ export function buildCloudContextMessages(messages: ChatMessage[]): CloudChatMes
   let context: CloudChatMessage[] = [];
   for (let i = 0; i < messages.length; i++) {
     let message = messages[i];
-    let content = message.content.trim();
+    let content = chatMessageContextText(message);
     if (content.length === 0 || message.kind === CHAT_MESSAGE_KIND_TASK_TRACE ||
       message.kind === CHAT_MESSAGE_KIND_CONTEXT_NOTICE) {
       continue;
+    }
+    if (message.role === 'assistant' && message.kind === CHAT_MESSAGE_KIND_CHAT) {
+      let toolCalls = chatToolTraceRecords(message.trace);
+      if (toolCalls.length > 0) {
+        appendChatToolTranscript(context, message.id, toolCalls, content);
+        continue;
+      }
     }
     if (message.role === 'user' || message.role === 'assistant' || message.role === 'system') {
       context.push({
@@ -569,4 +576,131 @@ export function buildCloudContextMessages(messages: ChatMessage[]): CloudChatMes
     }
   }
   return context;
+}
+
+const CHAT_TOOL_TRACE_TOOL_PREFIX = '工具：';
+const CHAT_TOOL_TRACE_ARGUMENTS_SEPARATOR = '\n参数：';
+const CHAT_TOOL_TRACE_RESULT_SEPARATOR = '\n结果：';
+// OpenAI 兼容服务对 tool_call_id 的通用约束：以 "call_" 开头，长度不超过 40 个字符。
+const CHAT_TOOL_CALL_ID_PREFIX = 'call_';
+const CHAT_TOOL_CALL_ID_KEY_LENGTH = 12;
+
+/** 助手某一轮里的一次真实工具调用（从该轮助手消息的 trace 行还原）。 */
+export interface ChatToolTraceRecord {
+  toolName: string;
+  argumentsText: string;
+  content: string;
+}
+
+/** 工具执行记录在会话里的唯一存储格式：助手消息 trace 数组里的一行。 */
+export function buildChatToolTraceLine(toolName: string, argumentsText: string, content: string): string {
+  return CHAT_TOOL_TRACE_TOOL_PREFIX + toolName + CHAT_TOOL_TRACE_ARGUMENTS_SEPARATOR + argumentsText +
+    CHAT_TOOL_TRACE_RESULT_SEPARATOR + content;
+}
+
+/** 逆操作：不是工具执行记录格式的行返回 null。 */
+export function parseChatToolTraceLine(line: string): ChatToolTraceRecord | null {
+  if (!line.startsWith(CHAT_TOOL_TRACE_TOOL_PREFIX)) {
+    return null;
+  }
+  let argumentsIndex = line.indexOf(CHAT_TOOL_TRACE_ARGUMENTS_SEPARATOR);
+  if (argumentsIndex < 0) {
+    return null;
+  }
+  let argumentsStart = argumentsIndex + CHAT_TOOL_TRACE_ARGUMENTS_SEPARATOR.length;
+  let resultIndex = line.indexOf(CHAT_TOOL_TRACE_RESULT_SEPARATOR, argumentsStart);
+  if (resultIndex < 0) {
+    return null;
+  }
+  let toolName = line.substring(CHAT_TOOL_TRACE_TOOL_PREFIX.length, argumentsIndex).trim();
+  if (toolName.length === 0) {
+    return null;
+  }
+  let record: ChatToolTraceRecord = {
+    toolName: toolName,
+    argumentsText: line.substring(argumentsStart, resultIndex),
+    content: line.substring(resultIndex + CHAT_TOOL_TRACE_RESULT_SEPARATOR.length)
+  };
+  return record;
+}
+
+/** 助手消息进入模型上下文时使用的正文：只保留当时的最终回答，推理过程（<think>）不回放。 */
+export function chatMessageContextText(message: ChatMessage): string {
+  if (message.role !== 'assistant' || message.kind !== CHAT_MESSAGE_KIND_CHAT) {
+    return message.content.trim();
+  }
+  return stripAssistantReasoning(message.content).trim();
+}
+
+/** 去掉全部推理段：调用过工具的一轮里，工具调用前后会各有一段 <think>。 */
+function stripAssistantReasoning(content: string): string {
+  let rest = content;
+  while (true) {
+    let open = rest.toLowerCase().indexOf(CHAT_THINK_OPEN_TAG);
+    if (open < 0) {
+      break;
+    }
+    let close = rest.toLowerCase().indexOf(CHAT_THINK_CLOSE_TAG, open);
+    if (close < 0) {
+      return rest.substring(0, open);
+    }
+    rest = rest.substring(0, open) + rest.substring(close + CHAT_THINK_CLOSE_TAG.length);
+  }
+  return rest;
+}
+
+function chatToolTraceRecords(trace: string[]): ChatToolTraceRecord[] {
+  let records: ChatToolTraceRecord[] = [];
+  for (let i = 0; i < trace.length; i++) {
+    let record = parseChatToolTraceLine(trace[i]);
+    if (record !== null) {
+      records.push(record);
+    }
+  }
+  return records;
+}
+
+function chatToolCallId(messageId: string, index: number): string {
+  let key = '';
+  for (let i = messageId.length - 1; i >= 0 && key.length < CHAT_TOOL_CALL_ID_KEY_LENGTH; i--) {
+    let code = messageId.charCodeAt(i);
+    let isAlphanumeric = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+    if (isAlphanumeric) {
+      key = messageId.charAt(i) + key;
+    }
+  }
+  return CHAT_TOOL_CALL_ID_PREFIX + key + '_' + index.toString();
+}
+
+/**
+ * 历史里的工具调用必须以模型能识别的结构回放，否则模型看到的是“助手直接回复了执行结果”，
+ * 会照着这个样子只叙述、不调用。顺序与运行时一致：发起调用 → 每个调用的结果 → 最终回答。
+ */
+function appendChatToolTranscript(context: CloudChatMessage[], messageId: string,
+  records: ChatToolTraceRecord[], answer: string): void {
+  let toolCalls: CloudToolCall[] = [];
+  for (let i = 0; i < records.length; i++) {
+    let functionCall: CloudToolCallFunction = {
+      name: records[i].toolName,
+      arguments: records[i].argumentsText
+    };
+    let toolCall: CloudToolCall = {
+      id: chatToolCallId(messageId, i),
+      type: 'function',
+      function: functionCall
+    };
+    toolCalls.push(toolCall);
+  }
+  let callMessage: CloudChatMessage = { role: 'assistant', content: '', tool_calls: toolCalls };
+  context.push(callMessage);
+  for (let i = 0; i < records.length; i++) {
+    let resultMessage: CloudChatMessage = {
+      role: 'tool',
+      tool_call_id: toolCalls[i].id,
+      content: records[i].content
+    };
+    context.push(resultMessage);
+  }
+  let answerMessage: CloudChatMessage = { role: 'assistant', content: answer };
+  context.push(answerMessage);
 }

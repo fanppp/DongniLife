@@ -889,7 +889,8 @@ let sessionTypesSource = await fs.readFile(new URL('ChatSessionTypes.ets', chatD
 sessionTypesSource = sessionTypesSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '')
   .replace(/export\s*\{\s*CHAT_MODE_CLOUD_AGENT\s*,\s*CHAT_MODE_LOCAL_INFERENCE\s*\};/, '');
 const chatDomainCode = stripTypeScriptTypes(chatModeSource + '\n' + voiceTypesSource + '\n' + sessionTypesSource, { mode: 'strip' });
-const { createChatMessage, CHAT_MESSAGE_KIND_CHAT } = await import(`data:text/javascript;base64,${Buffer.from(chatDomainCode).toString('base64')}`);
+const { createChatMessage, CHAT_MESSAGE_KIND_CHAT, buildCloudContextMessages, buildChatToolTraceLine,
+  parseChatToolTraceLine, chatMessageContextText } = await import(`data:text/javascript;base64,${Buffer.from(chatDomainCode).toString('base64')}`);
 let chatStorageSource = await fs.readFile(new URL('../entry/src/main/ets/utils/ChatSessionStorage.ets', import.meta.url), 'utf8');
 chatStorageSource = chatStorageSource.replace(/import\s+fs\s+from\s+['"][^'"]+['"];\s*/g, '')
   .replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
@@ -9438,6 +9439,106 @@ const tests = [
     assert.equal(message.thinkingContent, 'reason');
     assert.deepEqual(message.imagePaths, ['image', 'second']);
   }],
+  ['CHAT-CONTEXT-TRANSCRIPT-01 a turn that used a tool is replayed as call, result, then the answer', async () => {
+    // 真机故障的形状：助手消息的正文是“任务已完成”的叙述，工具调用只留在 trace 里。
+    const history = [
+      createChatMessage('u1', 'user', CHAT_MESSAGE_KIND_CHAT, '购买华为Mate 80 Pro', 1),
+      createChatMessage('a1', 'assistant', CHAT_MESSAGE_KIND_CHAT,
+        '<think>任务执行成功了。</think> **淘宝购买任务已完成**', 2,
+        [buildChatToolTraceLine('run_mobile_gui_task', '{"task":"在淘宝搜索华为Mate 80 Pro，不下单"}', '{"ok":true,"actions":["打开淘宝"]}')]),
+      createChatMessage('u2', 'user', CHAT_MESSAGE_KIND_CHAT, '购买华为Mate 80 Pro', 3)
+    ];
+    const context = buildCloudContextMessages(history);
+    assert.deepEqual(context.map(message => message.role), ['user', 'assistant', 'tool', 'assistant', 'user']);
+    assert.equal(context[1].content, '');
+    assert.equal(context[1].tool_calls.length, 1);
+    assert.equal(context[1].tool_calls[0].type, 'function');
+    assert.equal(context[1].tool_calls[0].function.name, 'run_mobile_gui_task');
+    assert.equal(context[1].tool_calls[0].function.arguments, '{"task":"在淘宝搜索华为Mate 80 Pro，不下单"}');
+    assert.equal(context[2].tool_call_id, context[1].tool_calls[0].id);
+    assert.match(context[2].tool_call_id, /^call_[A-Za-z0-9_]+$/);
+    assert.ok(context[2].tool_call_id.length <= 40, 'tool_call_id stays within the common provider limit');
+    assert.equal(context[2].content, '{"ok":true,"actions":["打开淘宝"]}');
+    assert.equal(context[3].content, '**淘宝购买任务已完成**', 'only the answer is replayed, never the reasoning');
+    assert.equal(context.some(message => String(message.content).includes('<think>')), false);
+    assert.equal(context[4].content, '购买华为Mate 80 Pro');
+  }],
+  ['CHAT-CONTEXT-TRANSCRIPT-02 every replayed call is paired with exactly one result', async () => {
+    const history = [
+      createChatMessage('u1', 'user', CHAT_MESSAGE_KIND_CHAT, '查看今天的营养统计', 1),
+      createChatMessage('a1', 'assistant', CHAT_MESSAGE_KIND_CHAT, '已记录。', 2, [
+        buildChatToolTraceLine('query_events', '{"limit":5}', '[]'),
+        buildChatToolTraceLine('ask_sub_agent', '{"agent_id":"health"}', '{"ok":true,"meal_saved":true}')
+      ]),
+      createChatMessage('u2', 'user', CHAT_MESSAGE_KIND_CHAT, '谢谢', 3),
+      createChatMessage('a2', 'assistant', CHAT_MESSAGE_KIND_CHAT, '不客气。', 4,
+        [buildChatToolTraceLine('run_mobile_gui_task', '{"task":"打开设置"}', '{"ok":true}')])
+    ];
+    const context = buildCloudContextMessages(history);
+    const pending = [];
+    for (let i = 0; i < context.length; i++) {
+      const message = context[i];
+      if (message.role === 'tool') {
+        assert.equal(pending.shift(), message.tool_call_id, 'a result always answers the call right before it');
+      } else {
+        assert.equal(pending.length, 0, 'no call is left without its result');
+        for (const call of message.tool_calls || []) pending.push(call.id);
+      }
+    }
+    assert.equal(pending.length, 0);
+    assert.deepEqual(context[1].tool_calls.map(call => call.function.name), ['query_events', 'ask_sub_agent']);
+    const ids = context.flatMap(message => (message.tool_calls || []).map(call => call.id));
+    assert.equal(new Set(ids).size, ids.length, 'replayed call ids never collide');
+    assert.equal(context.filter(message => message.role === 'tool' && message.content.includes('meal_saved')).length, 1);
+  }],
+  ['CHAT-CONTEXT-TRANSCRIPT-03 reasoning, empty turns and unrelated trace lines stay out of the transcript', async () => {
+    const history = [
+      createChatMessage('u1', 'user', CHAT_MESSAGE_KIND_CHAT, '帮我记录这一餐', 1),
+      createChatMessage('a1', 'assistant', CHAT_MESSAGE_KIND_CHAT, '<think>只有推理</think>', 2),
+      createChatMessage('a2', 'assistant', CHAT_MESSAGE_KIND_CHAT, '', 3,
+        [buildChatToolTraceLine('ask_sub_agent', '{"task":"记录"}', '{"ok":false}')]),
+      createChatMessage('u2', 'user', CHAT_MESSAGE_KIND_CHAT, '步骤说明？', 4),
+      createChatMessage('a3', 'assistant', CHAT_MESSAGE_KIND_CHAT, '先打开淘宝，再搜索。', 5, ['步骤 1/3：打开淘宝']),
+      createChatMessage('u3', 'user', CHAT_MESSAGE_KIND_CHAT, '<think>不是助手内容</think>', 6),
+      createChatMessage('a4', 'assistant', CHAT_MESSAGE_KIND_CHAT, '让我先查询。<think>结果为空</think> 没有记录。', 7,
+        [buildChatToolTraceLine('query_events', '{}', '[]')])
+    ];
+    const context = buildCloudContextMessages(history);
+    assert.deepEqual(context.map(message => message.role), ['user', 'user', 'assistant', 'user', 'assistant', 'tool', 'assistant']);
+    // 没有最终回答的一轮整体不回放：不留一条后面没有助手消息的 tool 结果。
+    assert.equal(context.some(message => message.role === 'tool' && message.content === '{"ok":false}'), false);
+    assert.equal(context[2].content, '先打开淘宝，再搜索。');
+    assert.equal(context[2].tool_calls, undefined);
+    assert.equal(context[3].content, '<think>不是助手内容</think>', 'user text is never rewritten');
+    assert.equal(context[4].content, '');
+    assert.equal(context[5].content, '[]');
+    // 调用过工具的一轮：工具调用前后会各有一段推理，两段都不回放。
+    assert.equal(context[6].content, '让我先查询。\n\n没有记录。');
+    assert.equal(chatMessageContextText(history[1]), '');
+    // 真机会话里的原始形状：推理标签仍留在正文中，前后各一段。
+    const raw = { ...history[6], content: '让我先查询。<think>第一段</think><think>第二段</think> 没有记录。' };
+    assert.equal(chatMessageContextText(raw), '让我先查询。 没有记录。');
+    const unfinished = { ...createChatMessage('a', 'assistant', CHAT_MESSAGE_KIND_CHAT, 'x', 1), content: '前文<think>未结束的推理' };
+    assert.equal(chatMessageContextText(unfinished), '前文');
+    assert.equal(chatMessageContextText(createChatMessage('b', 'assistant', CHAT_MESSAGE_KIND_CHAT,
+      '<think>第一段</think>中间<THINK>第二段</THINK>结论', 1)), '中间结论');
+  }],
+  ['CHAT-CONTEXT-TRANSCRIPT-04 the stored tool record round-trips and rejects other formats', async () => {
+    const stream = new MainChatStreamViewModel(false);
+    stream.apply('tool_end', '{"ok":true}', 'run_mobile_gui_task', '{"task":"打开淘宝"}');
+    const parsed = parseChatToolTraceLine(stream.snapshot().toolTraceLines[0]);
+    assert.deepEqual(parsed, { toolName: 'run_mobile_gui_task', argumentsText: '{"task":"打开淘宝"}', content: '{"ok":true}' });
+    const multiline = parseChatToolTraceLine(buildChatToolTraceLine('ask_sub_agent', '{"task":"a\\nb"}', '第一行\n结果：第二行'));
+    assert.equal(multiline.argumentsText, '{"task":"a\\nb"}');
+    assert.equal(multiline.content, '第一行\n结果：第二行');
+    for (const line of ['', '步骤 1/3：打开淘宝', '工具：run_mobile_gui_task', '工具：\n参数：{}\n结果：x', '工具：x结果：y']) {
+      assert.equal(parseChatToolTraceLine(line), null, JSON.stringify(line));
+    }
+    assert.equal(buildCloudContextMessages([
+      createChatMessage('u1', 'user', CHAT_MESSAGE_KIND_CHAT, '问题', 1),
+      createChatMessage('a1', 'assistant', CHAT_MESSAGE_KIND_CHAT, '回答', 2, ['工具：没有参数段'])
+    ]).length, 2);
+  }],
   ['MIG-AUDIT-02 existing unreadable or future records are never overwritten', async () => {
     const legacy = JSON.parse(await fs.readFile(new URL('./fixtures/legacy-agent-audit.json', import.meta.url), 'utf8'));
     const record = normalizeAgentAuditRecord(legacy, 'health', 'legacy-run');
@@ -10837,6 +10938,12 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     // 路由说明：何时调用、写明停止点、千问交接句
     const routing = buildPhoneGuiRoutingPromptBlock();
     assert.match(routing, /run_mobile_gui_task/); assert.match(routing, /com\.aliyun\.tongyi4ohos/); assert.match(routing, /不下单/);
+    // 工具契约写在工具自己的描述里（模型挑选工具时最先看它）：何时必须用、每次都要重新调用、何时不用。
+    const description = createPhoneGuiTaskTool(makePort()).description;
+    assert.match(description, /唯一途径/);
+    assert.match(description, /不能只用文字给出步骤、建议，也不能声称已经操作/);
+    assert.match(description, /每次新的手机操作请求都要重新调用/);
+    assert.match(description, /不适用[\s\S]*不要操作手机/);
     const root = new URL('../entry/src/main/', import.meta.url);
     const read = async (rel) => fs.readFile(new URL(rel, root), 'utf8');
     const index = await read('ets/pages/Index.ets');

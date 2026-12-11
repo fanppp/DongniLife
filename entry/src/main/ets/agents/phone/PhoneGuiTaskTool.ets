@@ -107,7 +107,10 @@ export function phoneGuiTaskRunResult(ok: boolean, status: string, errorCode: st
 export function createPhoneGuiTaskTool(port: PhoneGuiTaskPort): ChatTool {
   let tool: ChatTool = {
     name: MOBILE_GUI_TASK_TOOL_NAME,
-    description: '执行一个需要手机 GUI 操作的高层任务：由云端 Agent 操作本机应用完成，执行前会弹窗请用户确认。',
+    description: '让云端 Agent 实际操作本机 App 来完成用户要求的一件事（如打开、搜索、查看、比价、选购），执行前会弹窗请用户确认。' +
+      '这是你操作手机的唯一途径：用户要在某个 App 里完成具体操作，或要把需求交给千问 App 时，必须调用本工具，' +
+      '不能只用文字给出步骤、建议，也不能声称已经操作。每次新的手机操作请求都要重新调用，之前做过的不算这次已做。' +
+      '不适用：只是咨询、解释、闲聊或征求建议；查询本 App 已记录的记忆和事件；记录餐食、行程等由子智能体负责的数据——这些用各自的工具，不要操作手机。',
     parameters: phoneGuiTaskToolParameters(),
     strict: false,
     // 手机任务由步数上限和对话总时限约束，不适用对话运行时默认的 30 秒工具级超时。
@@ -242,9 +245,13 @@ export function phoneGuiTaskTerminalResultMessage(content: string): string | nul
 export function buildPhoneGuiRoutingPromptBlock(): string {
   return '# 手机操作工具\n' +
     '用户要求在手机 App 里完成一件具体的事（如在淘宝搜索或购买商品、点外卖、查询车票、打开或查看某个应用），' +
-    '或希望把需求交给千问 App 处理时，调用 run_mobile_gui_task 工具，不要只回复操作步骤。\n' +
-    'task 写成一句明确的目标，带上用户已说明的条件（平台、商品、数量、预算等）；商品、数量、预算等关键条件缺失时，先用卡片或提问向用户确认，再调用。\n' +
-    '调用后 App 会弹窗请用户确认，确认后才会操作手机；用户拒绝或取消时本轮会终止，不要再发起同一任务。\n' +
+    '或希望把需求交给千问 App 处理时，必须调用 run_mobile_gui_task 工具，不要只回复操作步骤、建议或卡片。' +
+    '只说了目标时（例如“淘宝购买华为Mate 80 Pro”）也直接调用工具，由用户在确认弹窗中决定是否执行。' +
+    'task 写成一句明确的目标，带上用户已说明的条件（平台、商品、数量、预算等）。' +
+    '\n你本人不能直接操作手机，只有 run_mobile_gui_task 工具能操作。没有调用这个工具并拿到它的返回结果之前，' +
+    '不能说你已经打开、搜索、查看、下单、发送或完成了任何手机操作，也不能把历史对话中“已完成”的说法当成本次已经完成的依据。' +
+    '用户每次提出新的手机操作需求，都必须重新调用工具，即使之前做过同样的操作。' +
+    '\n调用后 App 会弹窗请用户确认，确认后才会操作手机；用户拒绝或取消时本轮会终止，不要再发起同一任务。\n' +
     '购买、下单、支付、转账、发送消息类任务，除非用户明确要求完成，否则在 task 里写明停止点（如"不下单""不支付""不发送"），只做到用户要求的那一步。\n' +
     '需要交给千问时，task 写成：' + buildQwenTaskHandoff('<需求>') + '。\n' +
     '工具返回 ok=true 表示手机操作已按任务执行完成，回答时以返回的 target_app 和 actions 为准，' +
