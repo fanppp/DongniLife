@@ -10,6 +10,35 @@ import { makeMessageUpdate, makeAgentEnd, makeAgentError, makeAgentStart, makeTo
 import { RuntimeEvent } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { ClockPort } from '../../agent-core/ports/AgentPorts';
 
+import { stripChatActionCardBlocks } from '../../domain/chat/ChatActionCard';
+import { parseJsonCompat } from '../../utils/JsonCompat';
+
+interface TravelReplyPayload {
+  action?: string;
+  message?: string;
+  card_block?: string;
+  plan_text?: string[];
+}
+
+export function travelReply(modelText: string, facts: AgentToolFact[]): string {
+  for (let i = facts.length - 1; i >= 0; i--) {
+    const fact = facts[i];
+    if (fact.toolName === 'save_trip') continue;
+    try {
+      const result = parseJsonCompat<TravelReplyPayload>(fact.content);
+      if (result.action === 'result') continue;
+      if (!result.action || !result.message) continue;
+      const lines = result.action === 'progress' && result.card_block?.includes('查看攻略规划') ?
+        [] : [result.message].concat(result.plan_text ?? []);
+      if (result.card_block) lines.push(result.card_block);
+      return lines.join('\n\n');
+    } catch (_) {
+      continue;
+    }
+  }
+  return stripChatActionCardBlocks(modelText);
+}
+
 export class RuntimeAgentTarget implements AgentExecutionTarget {
   private static nextRunSequence: number = 0;
   private spec: AgentTargetSpec;
@@ -116,12 +145,13 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
       let result = await this.runtime.prompt({ text: text, scope: scope,
         imageDataUrls: dataUrls, imagePaths: imagePaths }, this.runtimeSpec);
       if (this.cancelRequested) throw new Error('Agent run cancelled.');
-      this.emit(makeAgentEnd(this.spec.id, runId, new Date().getTime(), result.content,
+      const content = result.content;
+      this.emit(makeAgentEnd(this.spec.id, runId, new Date().getTime(), content,
         result.finishReason, result.iterations, result.toolCallCount, result.finishReason === 'limit'));
       return {
         runId: runId,
         agentId: this.spec.id,
-        content: result.content,
+        content: content,
         finishReason: result.finishReason,
         iterations: result.iterations,
         toolCallCount: result.toolCallCount,

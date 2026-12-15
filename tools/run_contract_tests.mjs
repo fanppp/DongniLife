@@ -250,7 +250,7 @@ const accountWatcherEnd = indexConsentSource.indexOf('  private async initialize
 assert.ok(accountWatcherStart >= 0 && accountWatcherEnd > accountWatcherStart);
 const accountWatcherCode = stripTypeScriptTypes(`const AiServiceAccess = { isAllowed: () => globalThis.__accountAllowed !== false };\n` +
   `const runPageCleanup = globalThis.__runPageCleanup, AppLogger = { warnCause() {} }, MAIN_VOICE_OWNER_ID = 'main-index';\n` +
-  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.avatarActions = { invalidate() {} }; this.mainAvatar = this.avatarActions; this.agentCancels = 0; this.mobileCapability = { cancelActive: (reason) => { this.agentCancels++; this.cancelReason = reason; } }; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
+  `class AccountWatcherTest { constructor(vm) { this.aiAccess = { isAllowed: () => globalThis.__accountAllowed !== false }; this.mainDataSyncViewModel = vm; this.homeStartup = { resetAutoStart() {} }; this.avatarActions = { invalidate() {} }; this.travelJourneys = ['stale']; this.refreshTravelJourneys = () => { this.travelRefreshes = (this.travelRefreshes ?? 0) + 1; }; this.mainAvatar = this.avatarActions; this.agentCancels = 0; this.mobileCapability = { cancelActive: (reason) => { this.agentCancels++; this.cancelReason = reason; } }; this.pageLifecycle = { accountGeneration: 0, accountChanged: (allowed, before) => { this.pageLifecycle.accountGeneration++; before(); this.resources().accountChanged(allowed); } }; this.starts = 0; } resources() { return globalThis.__makePageResources(this); } initializeStartupServices() { this.starts++; }\n` +
   indexConsentSource.slice(accountWatcherStart, accountWatcherEnd) + `}\nexport { AccountWatcherTest };`, { mode: 'strip' });
 globalThis.__runPageCleanup = runPageCleanup;
 const { AccountWatcherTest } = await import(`data:text/javascript;base64,${Buffer.from(accountWatcherCode).toString('base64')}`);
@@ -268,7 +268,8 @@ const { classifyPhoneGuiTaskFailure } = await import(`data:text/javascript;base6
 let resourceSchedulerSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/OperationConcurrency.ts', import.meta.url), 'utf8'));
 let scopeFactorySource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agent-core/module/AgentScopeFactory.ts', import.meta.url), 'utf8'));
 let taskManagerModuleSource = stripImports(await fs.readFile(new URL('../entry/src/main/ets/agent-core/task/TaskManager.ts', import.meta.url), 'utf8'));
-const { TaskManager, TaskAbortedError, taskDeadlineMs, TASK_DEVICE_BUSY_MESSAGE, TASK_NOT_CONFIRMED_MESSAGE, PHONE_DEVICE_RESOURCE, ManagedResourceScheduler } =
+const { TaskManager, TaskAbortedError, taskDeadlineMs, TASK_DEVICE_BUSY_MESSAGE, TASK_NOT_CONFIRMED_MESSAGE, PHONE_DEVICE_RESOURCE,
+  TRAVEL_PLAN_RESOURCE, TASK_TRAVEL_BUSY_MESSAGE, taskResource, ManagedResourceScheduler } =
   await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
     [source, resourceSchedulerSource, agentScopeSource, scopeFactorySource, taskManagerModuleSource].join('\n'), { mode: 'strip' })).toString('base64')}`);
 const compositionSource = await fs.readFile(new URL('../entry/src/main/ets/composition/MainCompositionRoot.ets', import.meta.url), 'utf8');
@@ -602,12 +603,14 @@ attachmentVmSource = attachmentVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"
 attachmentPolicySource = attachmentPolicySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { ChatAttachmentViewModel: TestChatAttachmentViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(attachmentPolicySource + '\n' + attachmentVmSource, { mode: 'strip' })).toString('base64')}`);
 const agentsPageSource = await fs.readFile(new URL('../entry/src/main/ets/pages/agents/AgentsPage.ets', import.meta.url), 'utf8');
+const agentMessageRequestSource = await fs.readFile(new URL('../entry/src/main/ets/domain/agent/AgentMessageRequest.ets', import.meta.url), 'utf8');
 const agentPageMethodsStart = agentsPageSource.indexOf('  private onInitialAgentIdChanged(');
 const agentPageMethodsEnd = agentsPageSource.indexOf('  @Builder PageHeader()', agentPageMethodsStart);
 assert.ok(agentPageMethodsStart >= 0 && agentPageMethodsEnd > agentPageMethodsStart);
-const { AgentPageLifecycleTest } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+const { AgentPageLifecycleTest, buildAgentMessageRequest } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+  agentMessageRequestSource + '\n' +
   `const AGENT_ICON_TEXT = {}, SUB_AGENT_CHAT_IMAGE_MAX = 4, showToastSafely = () => {};\n` +
-  `class AgentPageLifecycleTest { constructor() { this.initialAgentId = ''; this.handledInitialAgentId = ''; this.isActive = true; this.selectedAgentId = 'health'; this.chatGeneration = 0; this.chatBusy = false; this.chatTurns = []; this.chatInput = 'draft'; this.pendingImageUris = ['image']; this.onCancelPending = () => {}; this.pageScroller = { scrollTo() {} }; }\n` +
+  `class AgentPageLifecycleTest { constructor() { this.initialAgentId = ''; this.handledInitialAgentId = ''; this.isActive = true; this.selectedAgentId = 'health'; this.chatGeneration = 0; this.chatBusy = false; this.chatTurns = []; this.chatInput = 'draft'; this.pendingImageUris = ['image']; this.onCancelPending = () => {}; this.pageScroller = { scrollTo() {} }; this.messageRequest = ''; this.handledMessageRequest = ''; }\n` +
   agentsPageSource.slice(agentPageMethodsStart, agentPageMethodsEnd) + '\n} export { AgentPageLifecycleTest };',
   { mode: 'strip' })).toString('base64')}`);
 workspaceSource = workspaceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
@@ -2303,7 +2306,7 @@ const tests = [
       'StartupSyncSettingViewModel', 'SyncReminderViewModel', 'AgentRouteViewModel', 'HomeStartupViewModel',
       'ChatDisplayViewModel', 'CloudLogViewModel', 'PageBootstrap', 'PageWindowViewModel', 'MainSettings',
       'AiAccess', 'CollectionReminder', 'ChatAttachmentViewModel', 'ProfileKnockShare',
-      'MainVoiceViewModel', 'MainAvatarViewModel', 'MainPageViewModel'];
+      'MainVoiceViewModel', 'MainAvatarViewModel', 'MainPageViewModel', 'TravelJourneyPort'];
     const root = { createModelBundle: () => model, createPageDependencies: () => dependencies,
       createHomeComfortChatStore: () => conversation };
     for (const name of factories) root[`create${name}`] = (...args) => created[name] = { args };
@@ -2320,6 +2323,8 @@ const tests = [
     const { MainPageBundle } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
     const bundle = new MainPageBundle(context, bootstrapContext, uiContext, attachmentContext, voiceHost, resources);
     assert.equal(bundle.homeComfortChatStore, conversation);
+    // 首页旅程区经组合根提供的端口读取和操作攻略规划，页面不直接持有规划服务。
+    assert.equal(bundle.travelJourney, created.TravelJourneyPort);
     assert.equal(bundle.model, model);
     assert.equal(bundle.data, data);
     assert.equal(bundle.dependencies, dependencies);
@@ -5570,6 +5575,37 @@ const tests = [
     const before = page.chatGeneration;
     page.closeAgent();
     assert.equal(cancelled, 1); assert.equal(page.selectedAgentId, ''); assert.ok(page.chatGeneration > before);
+  }],
+  ['AGENT-PAGE-03 a message request from the home or plan page opens the agent and sends the message once', async () => {
+    // 首页“新建攻略”、攻略页“调整安排”经主页面转成请求：智能体编号、请求时间、消息原文。
+    const message = '查看攻略规划进度 task-1#步骤';
+    const page = new AgentPageLifecycleTest(); const opened = []; const sent = [];
+    page.openAgent = async agentId => { opened.push(agentId); page.selectedAgentId = agentId; };
+    page.sendChatCardAction = async text => { sent.push(text); };
+    page.messageRequest = buildAgentMessageRequest('travel', message, 1);
+    page.onMessageRequestChanged();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    assert.deepEqual(opened, ['travel']);
+    assert.deepEqual(sent, [message], 'the message keeps separators that belong to its own text');
+    page.onMessageRequestChanged();
+    await Promise.resolve();
+    assert.equal(sent.length, 1, 'the same request is delivered only once');
+    // 页面不在前台或正在回复时不发送，回到前台并空闲后再发。
+    page.isActive = false; page.chatBusy = true;
+    page.messageRequest = buildAgentMessageRequest('travel', '继续完善我的旅行需求', 2);
+    page.onMessageRequestChanged();
+    await Promise.resolve();
+    assert.equal(sent.length, 1);
+    page.isActive = true; page.chatBusy = false;
+    await page.deliverMessageRequest();
+    assert.equal(sent[1], '继续完善我的旅行需求');
+    assert.equal(opened.length, 1, 'the agent that is already open is not reopened');
+    // 没有消息或没有智能体编号的请求被忽略。
+    page.messageRequest = 'travel#3#'; page.handledMessageRequest = '';
+    await page.deliverMessageRequest();
+    page.messageRequest = '#3#你好'; page.handledMessageRequest = '';
+    await page.deliverMessageRequest();
+    assert.equal(sent.length, 2);
   }],
   ['AGENT-WORKSPACE-02 history waits for its own run and busy clear is rejected', async () => {
     let release, reads = 0, clears = 0, historyDone = false;
@@ -9809,6 +9845,16 @@ const tests = [
     assert.equal(watcher.pageLifecycle.accountGeneration, 1);
     assert.equal(runs, 0);
     assert.equal(watcher.agentCancels, 0);
+    // 账号仍有效时重新读取首页旅程区；账号失效后不再显示上一个账号的旅程。
+    assert.equal(watcher.travelRefreshes, 1);
+    globalThis.__accountAllowed = false;
+    try {
+      watcher.onAiAccountSessionChanged();
+    } finally {
+      globalThis.__accountAllowed = true;
+    }
+    assert.deepEqual(watcher.travelJourneys, []);
+    assert.equal(watcher.agentCancels, 1);
   }],
   ['SYNC-QUICK-01 serializes source commands and suppresses stale readiness errors', async () => {
     let release, rejectReadiness, visible = true, runs = 0;
@@ -11085,7 +11131,9 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     // 人工确认由 Harness 统一完成：页面层不再自己弹确认框，组合根为 TaskManager 注入确认适配器
     assert.doesNotMatch(index, /confirmPhoneGuiTask/, 'the page layer must not confirm phone tasks itself');
     const confirmationAdapter = await read('ets/adapters/agent/TaskConfirmationAdapter.ets');
-    assert.match(confirmationAdapter, /return request\.source === 'chat';/, 'model-generated chat tasks are confirmed; explicit home/task-page starts are not asked twice');
+    // 模型生成的手机任务要逐次确认；首页、任务页上的开始按钮不重复确认。旅游规划任务已由需求确认卡确认，不弹手机确认框。
+    assert.match(confirmationAdapter, /return request\.source === 'chat' && request\.kind !== 'travel_plan';/,
+      'model-generated chat phone tasks are confirmed; explicit home/task-page starts and travel planning are not asked twice');
     assert.match(index, /cancel: \(\): void => \{ this\.mobileCapability\.cancelActive\('cancelled_by_user'\); \}/);
     // 真机复现过的问题：手机任务把目标应用切到前台 → 页面隐藏流程取消聊天 → 聊天取消又停掉手机任务。
     // 修复：聊天发起的手机任务执行期间，页面隐藏不再取消聊天；注销登录、页面销毁仍然取消。
@@ -11236,6 +11284,62 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     // 采集任务、手机操作任务、连接测试共用同一部手机：互斥由 Harness 的设备锁统一负责，引擎只保留自身的重入保护
     assert.match(workflowEngine, /AgentExecutionController\.isExecutionActive\(\) \|\| hub\.snapshot\(\)\.running/);
     assert.match(capability, /kind: 'device_test', source: 'device_settings'/, 'the HDC connection test also goes through the device lock');
+  }],
+
+  ['TRAVEL-MAP-01 transit, driving, weather and city-scoped place lookups read what the Amap response provides', async () => {
+    // 夹具：高德各类接口的固定响应，用例只引用这里的标识。
+    const amapFixture = {
+      transit: { status: '1', route: { transits: [{ duration: '2100', walking_distance: '600', cost: '6', segments: [
+        { walking: { distance: '300' }, bus: { buslines: [{ distance: '4800' }, { distance: '9999' }] } },
+        { walking: { distance: '300' }, bus: { buslines: [{ distance: '1200' }] } }] }] } },
+      noTransit: { status: '1', route: { transits: [] } },
+      driving: { status: '1', route: { taxi_cost: '23.5', paths: [{ distance: '8000', duration: '1500' }] } },
+      district: { status: '1', districts: [{ name: '成都市', adcode: '510100' }] },
+      weather: { status: '1', forecasts: [{ casts: [{ date: '2027-04-04', dayweather: '多云', nightweather: '晴', daytemp: '25', nighttemp: '15' }] }] },
+      places: { status: '1', pois: [{ id: 'POI-1', adcode: '510100', name: '人民公园', type: '风景名胜;公园广场;公园', address: '祠堂街', pname: '四川省', cityname: '成都市',
+        adname: '青羊区', location: '104.05,30.66' }] }
+    };
+    const originalCreate = AppRequests.createHttp, originalRequest = AppRequests.requestCancellable; const urls = []; let reply = amapFixture.transit;
+    AppRequests.createHttp = () => ({ request: async () => ({ responseCode: 200, result: JSON.stringify(reply) }), destroy() {} });
+    AppRequests.requestCancellable = (request, url, options) => { urls.push(url); return originalRequest(request, url, options); };
+    try {
+      // 公交：耗时与票价取自首个换乘方案，距离为步行距离加上每段首条线路的乘车距离
+      const transit = await AmapPoiSearch.transitEstimate('104,30', '104.1,30.1', '成都', 'key');
+      assert.deepEqual(transit, { distanceMeters: 6600, durationSeconds: 2100, costCny: 6 });
+      assert.match(urls[0], /direction\/transit\/integrated\?/); assert.match(urls[0], /city=%E6%88%90%E9%83%BD/); assert.match(urls[0], /extensions=base/);
+      reply = { status: '1', route: { transits: [
+        { duration: '900', cost: '3', segments: [{ bus: { buslines: [{ type: '地铁线路', name: '1号线', distance: '2000' }] } }] },
+        { duration: '1800', cost: '2', segments: [{ bus: { buslines: [{ type: '普通公交线路', name: '1路', distance: '3000' }] } }] }
+      ] } };
+      const comparisons = await AmapPoiSearch.transitOptions('104,30', '104.1,30.1', '成都', 'key');
+      assert.deepEqual(comparisons.map(item => [item.mode, item.durationSeconds, item.costCny]), [['metro', 900, 3], ['bus', 1800, 2]]);
+      assert.deepEqual((await AmapPoiSearch.transitOptions('104,30', '104.1,30.1', '成都', 'key', undefined, true))
+        .map(item => item.mode), ['bus']);
+      assert.match(urls.at(-1), /strategy=5/);
+      reply = amapFixture.noTransit;
+      await assert.rejects(AmapPoiSearch.transitEstimate('104,30', '104.1,30.1', '成都', 'key'), /公交路线/);
+      // 驾车：附带地图给出的打车费用
+      reply = amapFixture.driving;
+      assert.deepEqual(await AmapPoiSearch.drivingEstimate('104,30', '104.1,30.1', 'key'), { distanceMeters: 8000, durationSeconds: 1500, costCny: 23.5 });
+      // 天气：城市名先换成行政区划编码；直接给编码时不再查询行政区划
+      reply = amapFixture.district;
+      const byName = AmapPoiSearch.forecast('成都', 'key');
+      await Promise.resolve(); await Promise.resolve();
+      reply = amapFixture.weather;
+      assert.deepEqual((await byName).map(item => [item.date, item.dayWeather, item.nightTemp]), [['2027-04-04', '多云', '15']]);
+      assert.match(urls[urls.length - 2], /config\/district\?keywords=%E6%88%90%E9%83%BD/); assert.match(urls[urls.length - 1], /weatherInfo\?city=510100/);
+      const before = urls.length;
+      await AmapPoiSearch.forecast('510100', 'key');
+      assert.equal(urls.length, before + 1, 'an adcode is used as is');
+      // 指定城市的地点查询只在当地搜索，并带回地点编号与城市编码
+      reply = amapFixture.places;
+      const places = await AmapPoiSearch.search('公园', 'key', '成都');
+      assert.deepEqual(places, [{ id: 'POI-1', cityCode: '510100', name: '人民公园', type: '风景名胜;公园广场;公园', address: '祠堂街',
+        district: '四川省成都市青羊区', latitude: 30.66, longitude: 104.05, rating: 0, cost: '', openTime: '' }]);
+      assert.match(urls[urls.length - 1], /city=%E6%88%90%E9%83%BD&citylimit=true/);
+    } finally {
+      AppRequests.createHttp = originalCreate; AppRequests.requestCancellable = originalRequest;
+    }
   }],
 
   ['TASK-MANAGER-01 phone tasks share one lifecycle in the Harness: device lock, cancellation, deadline, audit', async () => {
@@ -11407,6 +11511,136 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     assert.ok(timers.slice(0, timersBeforeResume).every(timer => timer.cancelled), 'the old deadline timer is replaced');
     unblockResume();
     assert.equal((await longPause).termination, 'completed', 'a long pause does not end in deadline_exceeded');
+  }],
+
+  ['TASK-MANAGER-03 travel planning uses its own seat beside phone tasks, with separate events and audit ownership', async () => {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    let now = 0; const timers = []; const audit = []; const phoneEvents = []; const travelEvents = [];
+    const clock = { monotonicNow: () => now };
+    const scheduler = { schedule: (delay, callback) => { const timer = { delay, callback, cancelled: false }; timers.push(timer);
+      return { cancel: () => { timer.cancelled = true; } }; } };
+    const manager = new TaskManager({ clock, scheduler, resources: new ManagedResourceScheduler(),
+      audit: { record: entry => audit.push(entry) }, wallClock: () => 1000 });
+    manager.onTaskEvent(event => phoneEvents.push(event.kind + ':' + event.type));
+    manager.onTravelTaskEvent(event => travelEvents.push(event.kind + ':' + event.type));
+    // 时限与执行席位按任务类型区分：手机操作共用设备锁，旅游规划用自己的席位
+    assert.equal(taskDeadlineMs('travel_plan'), 10 * 60 * 1000);
+    assert.equal(taskResource('gui_task'), PHONE_DEVICE_RESOURCE);
+    assert.equal(taskResource('workflow'), PHONE_DEVICE_RESOURCE);
+    assert.equal(taskResource('travel_plan'), TRAVEL_PLAN_RESOURCE);
+    assert.equal(manager.isDeviceBusy(), false); assert.equal(manager.isTravelBusy(), false);
+    // 1) 手机任务占用设备期间，旅游规划在自己的席位上并行运行，互不阻塞
+    let releasePhone = null; const phoneContexts = [];
+    const phone = manager.run({ kind: 'gui_task', source: 'home', sessionId: 'home', goal: '打开地图' },
+      async context => { phoneContexts.push(context); await new Promise(resolve => { releasePhone = resolve; }); return 'done'; });
+    await tick();
+    let releaseTravel = null; let travelCancelSeen = false;
+    const travel = manager.run({ kind: 'travel_plan', source: 'chat', sessionId: 'travel', goal: '规划攻略', accountKey: 'account-a' },
+      async context => { context.cancellation.subscribe(() => { travelCancelSeen = true; });
+        await new Promise(resolve => { releaseTravel = resolve; }); return 'draft'; });
+    await tick();
+    assert.equal(manager.isDeviceBusy(), true); assert.equal(manager.isTravelBusy(), true);
+    assert.equal(manager.activeTask().kind, 'gui_task', 'the phone view is not disturbed by the travel task');
+    assert.equal(manager.travelTask().kind, 'travel_plan');
+    assert.notEqual(manager.travelTask().taskId, manager.activeTask().taskId);
+    // 同类席位被占用时立即拒绝，提示语区分两类任务
+    let secondTravelRan = false;
+    const second = await manager.run({ kind: 'travel_plan', source: 'home', sessionId: 'travel-2', goal: '另一份攻略' },
+      async () => { secondTravelRan = true; });
+    assert.equal(secondTravelRan, false); assert.equal(second.termination, 'failed'); assert.equal(second.error, TASK_TRAVEL_BUSY_MESSAGE);
+    // 2) 取消按任务编号精确到达：旅游任务被取消，手机任务不受影响
+    assert.equal(manager.cancel(manager.travelTask().taskId), true);
+    assert.equal(travelCancelSeen, true);
+    assert.equal(phoneContexts[0].cancellation.cancelled, false);
+    releaseTravel();
+    assert.equal((await travel).termination, 'cancelled_by_user');
+    assert.equal(manager.travelTask(), null); assert.equal(manager.isTravelBusy(), false);
+    assert.equal(manager.activeTask().kind, 'gui_task');
+    releasePhone(); const phoneResult = await phone;
+    assert.equal(phoneResult.termination, 'completed'); assert.equal(phoneResult.value, 'done');
+    // 3) 事件分流：手机能力的订阅者只收到手机任务的事件，不会把旅游任务的结束当成手机任务结束
+    assert.ok(phoneEvents.length > 0 && phoneEvents.every(name => name.startsWith('gui_task:')));
+    assert.deepEqual(travelEvents, ['travel_plan:task_started', 'travel_plan:task_cancel_requested', 'travel_plan:task_finished']);
+    // 4) 审计记录任务归属的账号与会话
+    const travelAudit = audit.filter(entry => entry.kind === 'travel_plan');
+    assert.deepEqual(travelAudit.map(entry => [entry.accountKey, entry.sessionId, entry.termination]), [
+      ['', 'travel-2', 'failed'], ['account-a', 'travel', 'cancelled_by_user']]);
+  }],
+
+  ['TRAVEL-AGENT-01 travel tools turn model arguments into validated commands and return service cards verbatim', async () => {
+    // 夹具：模型给出的参数与工具返回的视图，用例只引用这里的标识。
+    const toolFixture = {
+      session: { sessionId: 'travel-session' },
+      token: { isCancelled: false, throwIfCancelled() {}, onCancel() { return () => {}; } },
+      briefArgs: { cities: [{ city: '成都', days: 2 }, { city: '重庆', days: 2 }], start_date: '2027-04-04', duration_days: 4,
+        budget_cny: 3000, must_visit: [{ name: '武侯祠', city: '成都', day_index: 1, start_time: '09:30' }],
+        day_windows: [{ day_index: 2, start_time: '10:00', end_time: '20:00' }] },
+      expectedChanges: { cities: [{ city: '成都', days: 2 }, { city: '重庆', days: 2 }], startDate: '2027-04-04', durationDays: 4,
+        budgetCny: 3000, mustVisit: [{ id: '', kind: 'visit', name: '武侯祠', city: '成都', dayIndex: 1, startTime: '09:30' }],
+        dayWindows: [{ dayIndex: 2, startTime: '10:00', endTime: '20:00' }] },
+      confirmCard: { title: '请确认旅行需求', text: '目的地：成都、重庆', actions: [{ label: '开始规划', message: '确认攻略需求 brief-1 版本 3，开始规划' }] }
+    };
+    const calls = [];
+    const views = {
+      update: { ok: true, action: 'confirm', message: '旅行需求已齐全', brief: { id: 'brief-1', version: 3 }, card: toolFixture.confirmCard },
+      confirm: { ok: true, action: 'progress', message: '正在排程', task: { taskId: 'task-1', state: 'running', phase: 'schedule', attempt: 1, waitingFor: [] } },
+      retry: { ok: false, action: 'error', message: '没有可以重试的攻略规划' }
+    };
+    const fakeService = {
+      resolveTravelIntent: async (intent, session) => { calls.push(['intent', intent, session]); return views[intent.action] ?? views.update; },
+      confirmBrief: async (briefId, version, session) => { calls.push(['confirm', briefId, version, session]); return views.confirm; },
+      readTravelTask: async (taskId, after, session) => { calls.push(['read', taskId, after, session]); return views.confirm; },
+      correctPreference: async (statement, memoryId, revision) => { calls.push(['correct', statement, memoryId, revision]); return { ok: true, action: 'result', message: '已更新' }; },
+      rememberPreference: async statement => { calls.push(['remember', statement]); return { ok: true, action: 'result', message: '已记住' }; }
+    };
+    globalThis.__travelFakeService = fakeService;
+    const source = (await fs.readFile(new URL('../entry/src/main/ets/agents/travel/TravelTools.ets', import.meta.url), 'utf8'))
+      .replace(/import[^;]+;\s*/g, '');
+    const { createTravelTools } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
+      'const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n' +
+      'const TravelPlanningBridge = { current: () => globalThis.__travelFakeService, ensureRecovered() {} };\n' + source,
+      { mode: 'strip' })).toString('base64')}`);
+    const tools = createTravelTools(fakeService);
+    const tool = name => tools.find(item => item.definition.name === name);
+    const run = (name, args) => tool(name).execute('call-1', JSON.stringify(args), toolFixture.token, { sessionId: toolFixture.session.sessionId });
+    // 工具集合覆盖需求、确认、进度、取消、重试、打开、修订、生效、地点、天气与偏好
+    assert.deepEqual(tools.map(item => item.definition.name), ['save_travel_brief', 'confirm_travel_brief', 'read_travel_task',
+      'cancel_travel_task', 'retry_travel_task', 'open_travel_target', 'revise_trip_plan', 'publish_trip_plan', 'search_travel_places',
+      'travel_weather', 'read_travel_preferences', 'remember_travel_preference', 'forget_travel_preference']);
+    // 1) 模型给出的下划线参数转换成领域的字段变更，并定位到本会话
+    const saved = JSON.parse((await run('save_travel_brief', toolFixture.briefArgs)).content);
+    assert.deepEqual(calls[0], ['intent', { action: 'update', targetId: undefined, expectedVersion: undefined, changes: toolFixture.expectedChanges }, toolFixture.session]);
+    assert.equal(saved.ok, true); assert.equal(saved.action, 'confirm');
+    assert.equal(saved.brief_id, 'brief-1'); assert.equal(saved.version, 3);
+    // 确认卡由服务生成，工具把它原样放进结果，模型只需照抄
+    assert.ok(saved.card_block.startsWith('```card\n{') && saved.card_block.endsWith('\n```'));
+    assert.deepEqual(JSON.parse(saved.card_block.slice('```card\n'.length, -'\n```'.length)), toolFixture.confirmCard);
+    await run('save_travel_brief', { create_new: true, title: null, budget_cny: null, interests: null });
+    assert.equal(calls[1][1].action, 'create', 'an explicit new request creates a new brief');
+    assert.deepEqual(calls[1][1].changes, { title: null, budgetCny: null, interests: null }, 'null clears and omitted fields stay unchanged');
+    // 2) 确认、进度与修订把卡片上的编号和版本带给服务
+    await run('confirm_travel_brief', { brief_id: 'brief-1', expected_version: 3 });
+    assert.deepEqual(calls[2], ['confirm', 'brief-1', 3, toolFixture.session]);
+    const progress = JSON.parse((await run('read_travel_task', { task_id: 'task-1', after_sequence: 4 })).content);
+    assert.deepEqual(calls[3], ['read', 'task-1', 4, toolFixture.session]);
+    assert.equal(progress.task_id, 'task-1'); assert.equal(progress.task_state, 'running'); assert.equal(progress.task_phase, 'schedule');
+    await run('read_travel_task', { referenced: true, mention: '成都' });
+    assert.deepEqual(calls[4][1], { action: 'progress', targetId: undefined, referenced: true, mention: '成都' });
+    await run('revise_trip_plan', { plan_id: 'plan-1', expected_version: 2, day_windows: [{ day_index: 2, start_time: '10:00', end_time: '20:00' }] });
+    assert.equal(calls[5][1].action, 'revise'); assert.equal(calls[5][1].targetId, 'plan-1'); assert.equal(calls[5][1].expectedVersion, 2);
+    // 3) 服务报告的失败如实返回给模型
+    const failed = await run('retry_travel_task', {});
+    assert.equal(failed.success, false);
+    assert.equal(JSON.parse(failed.content).message, '没有可以重试的攻略规划');
+    // 4) 纠正偏好携带期望版本；没有规划服务时工具明确报告不可用
+    await run('remember_travel_preference', { key: 'activity_start', value: '09:00', text: '更正九点出门', corrected: true,
+      expected_memory_id: 'm-early', expected_revision: 2 });
+    assert.deepEqual(calls.find(call => call[0] === 'correct'),
+      ['correct', { key: 'activity_start', value: '09:00', text: '更正九点出门', corrected: true }, 'm-early', 2]);
+    globalThis.__travelFakeService = null;
+    const orphan = await createTravelTools()[0].execute('call-2', '{}', toolFixture.token, {});
+    assert.equal(orphan.success, false);
+    assert.match(orphan.content, /尚未初始化/);
   }],
 ];
 

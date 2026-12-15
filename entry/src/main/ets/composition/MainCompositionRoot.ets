@@ -16,6 +16,23 @@ import { PhoneGuiEngine } from '../capabilities/mobile/PhoneGuiEngine';
 import { PhoneWorkflowEngine } from '../capabilities/mobile/PhoneWorkflowEngine';
 import { TaskAuditAdapter } from '../adapters/agent/TaskAuditAdapter';
 import { TaskConfirmationAdapter } from '../adapters/agent/TaskConfirmationAdapter';
+import { TravelPlanStoreAdapter } from '../adapters/agent/TravelPlanStoreAdapter';
+import { TravelCancellationScope } from '../adapters/agent/TravelCancellationScope';
+import { TravelHarnessAdapter } from '../adapters/agent/TravelHarnessAdapter';
+import { TravelPlanningBridge } from '../adapters/agent/TravelPlanningBridge';
+import { TravelJourneyAdapter } from '../adapters/home/TravelJourneyAdapter';
+import { TravelPlanAdapter } from '../adapters/travel/TravelPlanAdapter';
+import { TravelPlanViewModel } from '../services/travel/TravelPlanViewModel';
+import type { TravelJourneyPort } from '../ports/home/TravelJourneyPort';
+import { AmapTravelMapAdapter } from '../adapters/platform/AmapTravelMapAdapter';
+import { TravelMemoryAdapter } from '../adapters/platform/TravelMemoryAdapter';
+import { CloudTravelGuideAdapter } from '../adapters/model/CloudTravelGuideAdapter';
+import { TravelPlanningService } from '../domain/travel/TravelPlanningService';
+import type { TripPlan } from '../domain/travel/TripPlan';
+import { configuredEndpointSecretOrDefault } from '../config/DefaultEndpointConfig';
+import { DEFAULT_GALLERY_AMAP_WEB_KEY } from '../utils/gallery/GallerySettingsDefaults';
+import { PiDomainEventPublisher } from '../intelligence/PiDomainEventPublisher';
+import { piTripCancelledRecord, piTripConfirmedRecord } from '../intelligence/domains/travel/PiTravelDomain';
 import { TaskControlOverlay } from '../services/agent/TaskControlOverlay';
 import nativeApi from 'libentry.so';
 import { SourceSyncPageActions } from '../services/data/SourceSyncPageActions';
@@ -509,6 +526,8 @@ export class MainPageBundle {
   readonly avatar: MainAvatarViewModel;
   readonly lifecycle: MainPageViewModel;
   readonly homeComfortChatStore: HomeComfortChatStore;
+  /** 首页的旅程区：读取旅程、取消和重试攻略规划。 */
+  readonly travelJourney: TravelJourneyPort;
   private resourceCoordinator: PageResourcePort | null = null;
   private readonly recommendationContext: () => common.UIAbilityContext;
 
@@ -605,6 +624,7 @@ export class MainPageBundle {
     // 餐食记录的下游观察者：经公共领域适配器把规范事件发布到个人智能闭环（Data Core）。
     HealthMealService.observe(new PiHealthRecordObserver());
     this.homeComfortChatStore = MainCompositionRoot.createHomeComfortChatStore();
+    this.travelJourney = MainCompositionRoot.createTravelJourneyPort();
     this.model = MainCompositionRoot.createModelBundle();
     this.dependencies = MainCompositionRoot.createPageDependencies();
     this.aiAccess = MainCompositionRoot.createAiAccess(uiContext);
@@ -656,19 +676,72 @@ export class MainCompositionRoot {
     return new HomePageActions(home, bindings);
   }
   /**
-   * 手机能力的统一入口。Harness 的 TaskManager 统一管理时限、取消、设备锁（HDC_PHONE，容量 1）和任务级审计；
-   * 两个引擎各用独立的模型客户端，取消时只影响本任务的请求。
+   * 手机能力的统一入口。手机操作与旅游规划共用同一个 Harness 入口：TaskManager 统一管理时限、取消、
+   * 执行席位和任务级审计；手机操作占用设备锁（HDC_PHONE，容量 1），旅游规划有自己的席位，两者互不阻塞。
    */
   static createMobileCapability(bindings: MobileCapabilityBindings): MobileCapability {
-    let taskManager = new TaskManager({
-      clock: new OperationMonotonicClock(), scheduler: new OperationScheduler(),
-      resources: new ManagedResourceScheduler(), audit: new TaskAuditAdapter(bindings.filesDir),
-      alerts: new OperationResourceAlertAdapter(), confirmation: new TaskConfirmationAdapter()
-    });
+    let taskManager = MainCompositionRoot.sharedTaskManager(bindings.filesDir);
     let capability = new MobileCapability(taskManager, new PhoneGuiEngine(bindings, new CloudModelClient(), nativeApi),
       new PhoneWorkflowEngine(bindings, new CloudModelClient()), bindings);
     MobileCapabilityBridge.register(capability);
     return capability;
+  }
+  /** 进程内共享的 Harness 任务入口；第一次调用时按标准装配创建，之后复用同一个实例。 */
+  static sharedTaskManager(filesDir: () => string): TaskManager {
+    if (MainCompositionRoot.taskManager === null) {
+      MainCompositionRoot.taskManager = new TaskManager({
+        clock: new OperationMonotonicClock(), scheduler: new OperationScheduler(),
+        resources: new ManagedResourceScheduler(), audit: new TaskAuditAdapter(filesDir),
+        alerts: new OperationResourceAlertAdapter(), confirmation: new TaskConfirmationAdapter()
+      });
+    }
+    return MainCompositionRoot.taskManager;
+  }
+  /** 高德 Web 服务 Key：设置里的值优先，未配置或为遮罩值时使用默认值。 */
+  static amapWebKey(): string {
+    return configuredEndpointSecretOrDefault(AppStorage.get<string>('galleryAmapWebKey') ?? '', DEFAULT_GALLERY_AMAP_WEB_KEY);
+  }
+  /**
+   * 旅游规划服务：主 Agent、旅游 Agent 与首页入口共用这一份。账号归属取自宿主会话；
+   * 账号切换时停止当前账号的规划，攻略确认生效后把行程事件发布到个人智能闭环。
+   */
+  static createTravelPlanningService(filesDir: string): TravelPlanningService {
+    const cancellation = new TravelCancellationScope();
+    const service = new TravelPlanningService({
+      store: new TravelPlanStoreAdapter(filesDir),
+      harness: new TravelHarnessAdapter(MainCompositionRoot.sharedTaskManager((): string => filesDir),
+        TravelPlanningBridge.accountKey, cancellation),
+      map: new AmapTravelMapAdapter((): string => MainCompositionRoot.amapWebKey(), cancellation),
+      preferences: new TravelMemoryAdapter(filesDir),
+      // 攻略参考使用自己的模型客户端：取消规划任务时只中止这一次模型请求，不影响正在进行的对话。
+      guide: new CloudTravelGuideAdapter(MainCompositionRoot.createCloudGateway(), (): CloudModelConfig => readChatCloudConfig()),
+      accountKey: TravelPlanningBridge.accountKey,
+      now: (): string => new Date().toISOString(),
+      nextId: (prefix: string): string => prefix + '-' + Date.now().toString(36) + '-' +
+        Math.random().toString(36).slice(2, 8),
+      onPlanCancelled: (plan: TripPlan): Promise<void> => PiDomainEventPublisher.publishRecord(filesDir,
+        piTripCancelledRecord(plan.id, plan.stays[0].city, plan.stays[0].startDate,
+          plan.stays[plan.stays.length - 1].endDate, new Date().toISOString())),
+      onPlanConfirmed: (plan: TripPlan): Promise<void> => MainCompositionRoot.publishConfirmedTrip(filesDir, plan)
+    });
+    personalIntelligenceSession.onInvalidate((): void => { service.suspend(); });
+    TravelPlanningBridge.register(service);
+    return service;
+  }
+  private static publishConfirmedTrip(filesDir: string, plan: TripPlan): Promise<void> {
+    const first = plan.stays[0];
+    const last = plan.stays[plan.stays.length - 1];
+    const now = new Date().toISOString();
+    return PiDomainEventPublisher.publishRecord(filesDir,
+      piTripConfirmedRecord(plan.id, first.city, first.startDate, last.endDate, now, now));
+  }
+  /** 首页“我的旅程”读取、取消和重试攻略规划的入口；规划服务经 TravelPlanningBridge 取得。 */
+  static createTravelJourneyPort(): TravelJourneyPort {
+    return new TravelJourneyAdapter();
+  }
+  /** 攻略页的 ViewModel：读取与修改经规划服务完成，地图地点由调用方提供打开方式。 */
+  static createTravelPlanViewModel(openMapLink: (keyword: string, city: string) => Promise<void>): TravelPlanViewModel {
+    return new TravelPlanViewModel(new TravelPlanAdapter(), openMapLink);
   }
   /** 把手机 GUI 工具注册进主聊天的工具表：模型即可在对话中调用 run_mobile_gui_task。 */
   static registerPhoneGuiTaskTool(registry: ChatToolRegistry, port: PhoneGuiTaskPort): void {
@@ -716,6 +789,8 @@ export class MainCompositionRoot {
   private static readonly modelConcurrency: ManagedConcurrencyLimiter = new ManagedConcurrencyLimiter(
     { global: 4, user: 2, agent: 1, maxPending: 32 });
   private static readonly agentRecovery: AgentRecoveryRegistry = new AgentRecoveryRegistry();
+  /** 手机操作与旅游规划共用的 Harness 任务入口，进程内只创建一次。 */
+  private static taskManager: TaskManager | null = null;
   static createMainPageBundle(context: () => common.UIAbilityContext,
     bootstrapContext: () => common.UIAbilityContext, uiContext: () => UIContext,
     attachmentContext: () => common.Context, voiceHost: () => VoiceHostPort,
@@ -807,7 +882,8 @@ export class MainCompositionRoot {
     config: () => CloudModelConfig, cloudReady: () => boolean): AgentWorkspaceService {
     let composition = AgentCompositionService.initialize(filesDir, storage, client, config,
       new AgentConcurrencyAdapter(MainCompositionRoot.modelConcurrency),
-      (retry: () => Promise<boolean>): (() => void) => MainCompositionRoot.agentRecovery.track(retry));
+      (retry: () => Promise<boolean>): (() => void) => MainCompositionRoot.agentRecovery.track(retry),
+      MainCompositionRoot.createTravelPlanningService(filesDir));
     return new AgentWorkspaceService(composition.directory, composition.targets,
       { filesDir: filesDir, cloudReady: cloudReady }, MainCompositionRoot.createPhotoPicker());
   }

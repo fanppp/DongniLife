@@ -12,6 +12,7 @@ import { createAgentModuleAdapter, AgentAdapterBundle } from '../../adapters/age
 import { RuntimeAgentTarget } from '../../adapters/agent/RuntimeAgentTarget';
 import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
 import { AgentConcurrencyPort } from '../../agent-core/runtime/AgentRuntimeTypes';
+import type { TravelPlanningService } from '../../domain/travel/TravelPlanningService';
 
 export interface AgentCompositionResult {
   directory: AgentDirectory;
@@ -22,11 +23,13 @@ export interface AgentCompositionResult {
 export class AgentCompositionService {
   static initialize(filesDir: string, storage: DataManagerStorage, modelPort: CloudModelPort,
     configProvider: () => CloudModelConfig, concurrency?: AgentConcurrencyPort,
-    onCleanupBlocked?: (retry: () => Promise<boolean>) => () => void): AgentCompositionResult {
+    onCleanupBlocked?: (retry: () => Promise<boolean>) => () => void,
+    travelPlanning?: TravelPlanningService): AgentCompositionResult {
     let directory = new AgentDirectory(storage);
     let main = new MainAgentModule();
     let health = new HealthAgentModule();
-    let travel = new TravelAgentModule();
+    // 旅游 Agent 经共享的规划服务执行命令：主 Agent 转交、旅游 Agent 直聊和首页入口读写同一份数据。
+    let travel = new TravelAgentModule(travelPlanning);
     let personalMemory = new PersonalMemoryAgentModule();
     directory.register(health.manifest);
     directory.register(travel.manifest);

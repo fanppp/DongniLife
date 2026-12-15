@@ -7,7 +7,8 @@ import { IntelligenceMemory } from '../entry/src/main/ets/intelligence/Intellige
 import { PiDomainRegistry } from '../entry/src/main/ets/intelligence/domains/PiDomainAdapter.ets';
 import { piCreateDomainRegistry } from '../entry/src/main/ets/intelligence/domains/PiDomainCatalog.ets';
 import { PiTravelDomain, piTripCancelledKey, piTripCancelledRecord, piTripConfirmedRecord, piTripContextKey, piTripOfGoal,
-  PI_TRAVEL_PLACE_SAVED, PI_TRAVEL_PLACE_SEARCHED, PI_TRAVEL_STRATEGY_OPPORTUNITY, PI_TRAVEL_STRATEGY_STATE } from '../entry/src/main/ets/intelligence/domains/travel/PiTravelDomain.ets';
+  piTravelPreferenceRecord, PI_TRAVEL_PLACE_SAVED, PI_TRAVEL_PLACE_SEARCHED, PI_TRAVEL_STRATEGY_OPPORTUNITY, PI_TRAVEL_STRATEGY_STATE,
+  PI_TRAVEL_PREFERENCE_EXPRESSED } from '../entry/src/main/ets/intelligence/domains/travel/PiTravelDomain.ets';
 import { piMealContextKey, piMealRecord } from '../entry/src/main/ets/intelligence/domains/health/PiHealthDomain.ets';
 import { PiSourceEnvelope } from '../entry/src/main/ets/intelligence/datacore/PiSourceEnvelope.ets';
 import { DataCoreEventJournal } from '../entry/src/main/ets/intelligence/datacore/PiEventJournal.ets';
@@ -197,6 +198,30 @@ test('a confirmed trip forms Goal and State memories with a goal state machine; 
     await loop.data.publishRecord(trip('trip-1', '成都', '2026-12-20', '2026-12-23', '2026-11-26T06:00:00.000Z'));
     assert.equal((await loop.goals.goals('travel')).length, 1);
     assert.equal((await loop.goals.goals('travel'))[0].status, 'confirmed');
+  } finally { loop.connection.close(); }
+});
+
+test('an expressed travel preference forms one explicit memory; a correction replaces it and forgetting keeps it from returning', async () => {
+  const loop = await openLoop();
+  try {
+    await loop.data.publishRecord(piTravelPreferenceRecord('activity_start', '10:00', '以后旅行都十点出门', false, NOW));
+    let memories = await loop.memoryService.memories('travel');
+    assert.deepEqual(memories.map(memory => [memory.memoryType, memory.predicate, memory.value, memory.confirmation]),
+      [['preference', 'travel.preference.activity_start', '10:00', 'user_confirmed']]);
+    assert.equal((await loop.memoryService.query({ purpose: 'share_with_agent', domains: ['travel'], memoryTypes: ['preference'], limit: 20 })).items.length, 1);
+    // 同一偏好键的新表达带有用户的纠正，旧值不再出现在有效记忆里。
+    await loop.data.publishRecord(piTravelPreferenceRecord('activity_start', '09:00', '更正：旅行九点出门', true, NOW));
+    memories = await loop.memoryService.memories('travel');
+    assert.deepEqual(memories.map(memory => [memory.value, memory.confirmation, memory.content]), [['09:00', 'user_corrected', '更正：旅行九点出门']]);
+    const forgotten = memories[0].memoryId;
+    await loop.memoryService.forget(forgotten);
+    assert.equal((await loop.memoryService.memories('travel')).length, 0);
+    // 同一组证据重放不会让被忘记的偏好回来；新的独立表达仍可以重新记住。
+    await loop.data.publishRecord(piTravelPreferenceRecord('activity_start', '09:00', '更正：旅行九点出门', true, NOW));
+    assert.equal((await loop.memoryService.memories('travel')).length, 0);
+    await loop.data.publishRecord(piTravelPreferenceRecord('activity_start', '08:30', '以后八点半出门', false, '2026-11-26T05:00:00.000Z'));
+    assert.deepEqual((await loop.memoryService.memories('travel')).map(memory => memory.value), ['08:30']);
+    assert.equal(PI_TRAVEL_PREFERENCE_EXPRESSED, 'travel.preference_expressed');
   } finally { loop.connection.close(); }
 });
 

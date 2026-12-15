@@ -1,6 +1,10 @@
 import { promptAction } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { AppTheme } from '../../utils/AppTheme';
+import { TravelPlanningBridge } from '../../adapters/agent/TravelPlanningBridge';
+import type { TravelView } from '../../domain/travel/TravelPlanningService';
+import { TravelPhaseProgress } from '../travel/TravelPhaseProgress';
+import { TRAVEL_PLAN_CHANGE_KEY } from '../../ports/travel/TravelPlanPort';
 import {
   CHAT_MESSAGE_KIND_CHAT,
   CHAT_MESSAGE_KIND_CONTEXT_NOTICE,
@@ -512,9 +516,9 @@ struct ChatMarkdownContentView {
   @Prop role: ChatMessageRole = 'assistant';
 
   build() {
-    if (chatHasVisibleContent(this.detail)) {
+    if (chatHasVisibleContent(this.detail) && !this.isOldTravelReceipt()) {
       if (this.detail.streamingActive) {
-        Text(this.detail.content)
+        Text(this.detail.content.replace(/\b(?:plan|brief|task)-[a-z0-9]{7,}-[a-z0-9]{4,6}\b/gi, '当前行程'))
           .fontSize(15)
           .fontColor(AppTheme.text(chatContentTextColorFor(this.role)))
           .lineHeight(22)
@@ -523,11 +527,18 @@ struct ChatMarkdownContentView {
           .width('100%')
           .margin({ top: 6 })
       } else {
-        MarkdownView({ text: this.detail.content, variant: chatMarkdownVariantFor(this.role) })
+        MarkdownView({ text: this.detail.content.replace(/\b(?:plan|brief|task)-[a-z0-9]{7,}-[a-z0-9]{4,6}\b/gi, '当前行程'),
+          variant: chatMarkdownVariantFor(this.role) })
           .width('100%')
           .margin({ top: 6 })
       }
     }
+  }
+
+  private isOldTravelReceipt(): boolean {
+    return /^(?:排队中|正在规划|准备规划行程)/.test(this.detail.content.trim()) &&
+      this.detail.cards.some((card: ChatActionCard): boolean => card.actions.some((action: ChatCardAction): boolean =>
+        /^查看攻略规划\s+\S+$/.test(action.message.trim())));
   }
 }
 
@@ -613,30 +624,101 @@ struct ChatCardInputActionView {
 struct ChatActionCardView {
   @Prop cardTitle: string = '';
   @Prop cardText: string = '';
-  @Prop cardActions: ChatCardAction[] = [];
+  @Prop @Watch('reloadTravelTask') cardActions: ChatCardAction[] = [];
   @Prop cardAgentId: string = '';
   @Prop actionsEnabled: boolean = true;
+  @StorageLink(TRAVEL_PLAN_CHANGE_KEY) @Watch('reloadTravelTask') private travelRevision: number = 0;
+  @State private travelView: TravelView | null = null;
+  private taskId: string = '';
+  private readRevision: number = 0;
   onCardAction: (message: string, agentId: string) => void = () => {};
+
+  aboutToAppear(): void {
+    this.reloadTravelTask();
+  }
+
+  aboutToDisappear(): void {
+    this.readRevision++;
+  }
+
+  private reloadTravelTask(): void {
+    const revision = ++this.readRevision;
+    const command = this.cardActions.find((action: ChatCardAction): boolean =>
+      /^查看攻略规划\s+\S+$/.test(action.message.trim()));
+    this.taskId = command?.message.trim().substring('查看攻略规划 '.length).trim() ?? '';
+    const service = TravelPlanningBridge.current();
+    if (this.taskId.length === 0 || service === null) {
+      this.travelView = null;
+      return;
+    }
+    void service.readTravelTask(this.taskId, 0, { sessionId: '' }).then((view: TravelView): void => {
+      if (revision === this.readRevision) this.travelView = view;
+    });
+  }
+
+  private titleText(): string {
+    const state = this.travelView?.task?.state;
+    if (state === 'queued') return '准备规划行程';
+    if (state === 'running') return '正在规划行程';
+    return this.travelView?.card?.title ?? this.travelView?.message ?? this.cardTitle;
+  }
+
+  private bodyText(): string {
+    const state = this.travelView?.task?.state;
+    if (state === 'running' || state === 'queued') return '';
+    return this.travelView?.card?.text ?? this.travelView?.message ?? this.cardText;
+  }
+
+  private actions(): ChatCardAction[] {
+    if (this.travelView === null) return this.cardActions;
+    if (this.travelView.plan !== undefined && this.travelView.task?.state === 'succeeded') {
+      return [{ label: '查看攻略', message: '打开攻略 ' + this.travelView.plan.id }];
+    }
+    return (this.travelView.card?.actions ?? []).filter((action: ChatCardAction): boolean => action.label !== '查看进度');
+  }
+
+  private async act(message: string): Promise<void> {
+    if (this.travelView?.plan !== undefined && message === '打开攻略 ' + this.travelView.plan.id) {
+      await this.getUIContext().getRouter().pushUrl({ url: 'pages/travel/TravelPlanPage',
+        params: { planId: this.travelView.plan.id } });
+      return;
+    }
+    const service = TravelPlanningBridge.current();
+    if (this.taskId.length > 0 && service !== null) {
+      if (message === '取消攻略规划 ' + this.taskId) {
+        await service.cancelTravelTask(this.taskId, { sessionId: '' });
+        return;
+      }
+      if (message === '重试攻略规划 ' + this.taskId) {
+        await service.retryTravelTask(this.taskId, { sessionId: '' });
+        return;
+      }
+    }
+    this.onCardAction(message, this.cardAgentId);
+  }
 
   build() {
     Column() {
-      if (this.cardTitle.length > 0) {
-        Text(this.cardTitle)
+      if (this.titleText().length > 0) {
+        Text(this.titleText())
           .fontSize(14)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppTheme.text('#111827'))
           .width('100%')
       }
-      if (this.cardText.length > 0) {
-        Text(this.cardText)
+      if (this.bodyText().length > 0) {
+        Text(this.bodyText())
           .fontSize(13)
           .fontColor(AppTheme.text('#4B5563'))
           .lineHeight(19)
           .width('100%')
           .margin({ top: 6 })
       }
+      if (this.travelView?.task?.state === 'running' || this.travelView?.task?.state === 'queued') {
+        TravelPhaseProgress({ phase: this.travelView.task.phase, running: this.travelView.task.state === 'running' })
+      }
       Flex({ wrap: FlexWrap.Wrap }) {
-        ForEach(this.cardActions, (action: ChatCardAction, index?: number) => {
+        ForEach(this.actions(), (action: ChatCardAction, index?: number) => {
           if (action.input === true) {
             ChatCardInputActionView({
               actionLabel: action.label,
@@ -658,7 +740,7 @@ struct ChatActionCardView {
               .opacity(this.actionsEnabled ? 1 : 0.5)
               .margin({ right: 8, top: 10 })
               .onClick(() => {
-                if (this.actionsEnabled) this.onCardAction(action.message, this.cardAgentId);
+                if (this.actionsEnabled) void this.act(action.message);
               })
           }
         }, (action: ChatCardAction, index?: number) => String(index === undefined ? 0 : index) + ':' + action.label)

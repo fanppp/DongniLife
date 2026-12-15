@@ -32,6 +32,9 @@ import { CHAT_IMAGE_ATTACHMENT_SOURCE_CAMERA, CHAT_IMAGE_ATTACHMENT_SOURCE_ALBUM
   chatImageAttachmentSourceLabel } from '../chat/ChatAttachmentPolicy';
 import { HomeComfortSection } from './HomeComfortSection';
 import { HomeComfortChatStore } from './HomeComfortChatStore';
+import { HomeTravelSection } from './HomeTravelSection';
+import type { TravelJourneyChatAction } from './HomeTravelSection';
+import type { TravelJourneyView } from '../../domain/travel/TravelJourneyView';
 import { HomeCategoryIcon } from '../../components/HomeCategoryIcon';
 import { HomeEmptyHint } from '../../components/HomeEmptyHint';
 import { showCalendarWeekDialog } from '../../components/CalendarWeekDialog';
@@ -62,6 +65,15 @@ export struct HomePage {
   onRefreshComfortConcerns: () => Promise<void> = async () => {};
   onSendComfortMessage: (concern: HomeComfortConcern, history: HomeComfortChatMessage[]) => Promise<string> =
     async (concern: HomeComfortConcern, history: HomeComfortChatMessage[]): Promise<string> => '';
+  // 旅程区：读取、取消、重试和回到旅游助手都由页面宿主完成，这里只负责展示。
+  @Prop travelJourneys: TravelJourneyView[] = [];
+  @Prop travelJourneysLoading: boolean = false;
+  @Prop travelJourneyError: string = '';
+  onNewTravelPlan: () => void = (): void => {};
+  onOpenTravelPlan: (planId: string) => void = (): void => {};
+  onCancelTravelPlanning: (taskId: string) => void = (): void => {};
+  onRetryTravelPlanning: (taskId: string) => void = (): void => {};
+  onTravelJourneyChat: (journey: TravelJourneyView, action: TravelJourneyChatAction) => void = (): void => {};
   onSetRecommendationCompleted: (id: string, completed: boolean) => void = (id: string, completed: boolean) => {};
   onExecuteAgentTask: (taskDescription: string, keepTargetAppAfterFinish: boolean) => Promise<void> =
     async (taskDescription: string, keepTargetAppAfterFinish: boolean) => {};
@@ -2348,6 +2360,27 @@ export struct HomePage {
           onSendMessage: async (concern: HomeComfortConcern,
             history: HomeComfortChatMessage[]): Promise<string> => {
             return await this.onSendComfortMessage(concern, history);
+          }
+        })
+
+        HomeTravelSection({
+          journeys: this.travelJourneys,
+          loading: this.travelJourneysLoading,
+          errorMessage: this.travelJourneyError,
+          onNewPlan: (): void => {
+            this.onNewTravelPlan();
+          },
+          onOpenPlan: (planId: string): void => {
+            this.onOpenTravelPlan(planId);
+          },
+          onCancel: (taskId: string): void => {
+            this.onCancelTravelPlanning(taskId);
+          },
+          onRetry: (taskId: string): void => {
+            this.onRetryTravelPlanning(taskId);
+          },
+          onChat: (journey: TravelJourneyView, action: TravelJourneyChatAction): void => {
+            this.onTravelJourneyChat(journey, action);
           }
         })
 

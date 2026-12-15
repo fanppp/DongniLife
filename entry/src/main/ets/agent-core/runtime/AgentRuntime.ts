@@ -149,8 +149,12 @@ export class AgentRuntime {
           let result = await this.deps.pluginHost.beforeContext(items as Object[], pluginContext);
           return result as RuntimeMessage[];
         });
-      let result = await this.loop.run(messages, effectiveSpec, context, token, toolContext);
+      const direct = effectiveSpec.handleDirectRequest === undefined || userMessage.imageDataUrls?.length > 0 ? null :
+        await effectiveSpec.handleDirectRequest(toolContext);
+      let result: AgentRunResult = direct === null ? await this.loop.run(messages, effectiveSpec, context, token, toolContext) :
+        { content: direct, finishReason: 'stop', iterations: 0, toolCallCount: 0, toolFacts: [] };
       token.throwIfCancelled();
+      if (direct === null && effectiveSpec.presentResult !== undefined) result.content = effectiveSpec.presentResult(result.content, result.toolFacts);
       await this.deps.session.append({ role: 'assistant', content: result.content });
       token.throwIfCancelled();
       await this.deps.pluginHost.afterRun(result as Object, context);

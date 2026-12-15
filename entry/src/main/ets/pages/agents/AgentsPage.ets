@@ -1,3 +1,7 @@
+import { TravelPlanningBridge } from '../../adapters/agent/TravelPlanningBridge';
+import { TRAVEL_PLAN_CHANGE_KEY } from '../../ports/travel/TravelPlanPort';
+import { travelJourneyStateLabel } from '../../domain/travel/TravelJourneyView';
+import type { TravelJourneyView } from '../../domain/travel/TravelJourneyView';
 import { AppTheme } from '../../utils/AppTheme';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FrostedPage } from '../../components/FrostedPage';
@@ -10,6 +14,7 @@ import { HealthMealPanel } from '../../components/health/HealthMealPanel';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
 import { subAgentChatMessages } from './SubAgentChatMessages';
 import { CHAT_IMAGE_ATTACHMENT_MAX_COUNT } from '../../domain/chat/ChatImagePolicy';
+import { parseAgentMessageRequest } from '../../domain/agent/AgentMessageRequest';
 import {
   AgentAuditSummary,
   AgentChatTurn,
@@ -33,12 +38,16 @@ export struct AgentsPage {
   deleteMeal: (id: string, canContinue?: () => boolean) => Promise<void> = async (): Promise<void> => {};
   @State private mealRecords: MealRecord[] = [];
   @State private mealLoadError: string = '';
+  @State private travelRecords: TravelJourneyView[] = [];
+  @StorageLink(TRAVEL_PLAN_CHANGE_KEY) @Watch('reloadTravelRecords') private travelChange: number = 0;
   @Prop @Watch('onMealRevisionChanged') mealRecordsRevision: number = 0;
   onCancelPending: () => void = (): void => {};
   @Prop overviews: AgentOverview[] = [];
   @Prop navigationBottomInset: number = 0;
   @Prop @Watch('onInitialAgentIdChanged') initialAgentId: string = '';
   @Prop @Watch('onActiveChanged') isActive: boolean = true;
+  // 主页面转来的请求（首页、攻略页回到旅游助手时使用）：打开指定智能体，并把一条消息作为用户的第一句发给它。
+  @Prop @Watch('onMessageRequestChanged') messageRequest: string = '';
   loadDetail: (agentId: string) => AgentDetail = (): AgentDetail => {
     return { id: '', displayName: '', description: '', memoryEntries: [], audits: [] };
   };
@@ -72,6 +81,7 @@ export struct AgentsPage {
   private pageScroller: Scroller = new Scroller();
   private chatGeneration: number = 0;
   private handledInitialAgentId: string = '';
+  private handledMessageRequest: string = '';
 
   aboutToAppear(): void {
     if (this.isActive) this.onActiveChanged();
@@ -82,8 +92,22 @@ export struct AgentsPage {
     if (this.initialAgentId.length === 0) { this.handledInitialAgentId = ''; return; }
     if (this.isActive && this.initialAgentId.length > 0) {
       this.handledInitialAgentId = this.initialAgentId;
-      this.openAgent(this.initialAgentId);
+      this.openAgent(this.initialAgentId).then((): Promise<void> => this.deliverMessageRequest());
     }
+  }
+
+  private onMessageRequestChanged(): void {
+    void this.deliverMessageRequest();
+  }
+
+  /** 每个请求只处理一次；页面不在前台或正在回复时不处理，留到回到前台后再发。 */
+  private async deliverMessageRequest(): Promise<void> {
+    const request = parseAgentMessageRequest(this.messageRequest);
+    if (request === null || this.messageRequest === this.handledMessageRequest) return;
+    if (!this.isActive || this.chatBusy) return;
+    this.handledMessageRequest = this.messageRequest;
+    if (this.selectedAgentId !== request.agentId) await this.openAgent(request.agentId);
+    await this.sendChatCardAction(request.message);
   }
 
   private onActiveChanged(): void {
@@ -97,10 +121,12 @@ export struct AgentsPage {
     }
     if (this.initialAgentId.length > 0 && this.initialAgentId !== this.handledInitialAgentId) {
       this.handledInitialAgentId = this.initialAgentId;
-      this.openAgent(this.initialAgentId);
+      this.openAgent(this.initialAgentId).then((): Promise<void> => this.deliverMessageRequest());
     } else if (this.selectedAgentId.length > 0) {
-      this.reloadVisibleHistory();
+      this.reloadVisibleHistory().then((): Promise<void> => this.deliverMessageRequest());
       if (this.selectedAgentId === 'health' && this.detailVisible) this.openDetails();
+    } else {
+      void this.deliverMessageRequest();
     }
   }
   private onMealRevisionChanged(): void {
@@ -163,6 +189,10 @@ export struct AgentsPage {
   }
   private async openDetails(): Promise<void> {
     this.detailVisible = true;
+    if (this.selectedAgentId === 'travel') {
+      await this.reloadTravelRecords();
+      return;
+    }
     if (this.selectedAgentId !== 'health') return;
     const generation = this.chatGeneration;
     this.mealLoadError = '';
@@ -170,6 +200,16 @@ export struct AgentsPage {
       const records = await this.loadMeals();
       if (generation === this.chatGeneration && this.selectedAgentId === 'health') this.mealRecords = records;
     } catch (error) { this.mealLoadError = (error as Error).message; }
+  }
+
+  private async reloadTravelRecords(): Promise<void> {
+    if (!this.detailVisible || this.selectedAgentId !== 'travel') return;
+    const service = TravelPlanningBridge.current();
+    const generation = this.chatGeneration;
+    const records = service === null ? [] : await service.listJourneys();
+    if (generation !== this.chatGeneration || this.selectedAgentId !== 'travel' || !this.detailVisible) return;
+    this.travelRecords = records.filter((item: TravelJourneyView): boolean => item.planId.length > 0 &&
+      item.steps.length > 0);
   }
 
   private async clearChatHistory(): Promise<void> {
@@ -262,6 +302,7 @@ export struct AgentsPage {
   // 交互卡片按钮：把 action.message 作为用户消息发回子 Agent（与手动输入同一链路）。
   private async sendChatCardAction(message: string): Promise<void> {
     let text = message.trim();
+    if (await TravelPlanningBridge.showTaskProgress(text, this.getUIContext())) return;
     if (text.length === 0 || this.chatBusy) return;
     this.chatInput = text;
     await this.sendChatMessage();
@@ -449,6 +490,21 @@ export struct AgentsPage {
           onPickImages: (): Promise<string[]> => this.pickImages(1)
         })
       }
+    } else if (detail.id === 'travel') {
+      this.SectionLabel('旅游记录')
+      if (this.travelRecords.length === 0) {
+        Text('还没有保存的旅游攻略').fontSize(14).width('92%')
+      }
+      ForEach(this.travelRecords, (item: TravelJourneyView) => {
+        Column({ space: 6 }) {
+          Text(item.title).fontSize(16).fontWeight(FontWeight.Medium)
+          Text(item.dateText + ' · ' + travelJourneyStateLabel(item.state)).fontSize(13)
+          Button('管理攻略').onClick((): void => {
+            void this.getUIContext().getRouter().pushUrl({ url: 'pages/travel/TravelPlanPage',
+              params: { planId: item.planId } });
+          })
+        }.width('92%').alignItems(HorizontalAlign.Start).padding(12)
+      }, (item: TravelJourneyView): string => item.id)
     } else {
       this.SectionLabel('记忆条目')
       this.MemoryList(detail.memoryEntries)
