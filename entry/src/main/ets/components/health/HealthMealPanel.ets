@@ -3,7 +3,7 @@ import {
   MEAL_CATEGORIES, MealAttachment, MealDaySummary, MealDraft, MealFood, MealRecord, copyMeal,
   localMealDate, mealAdvice, mealCategoryLabel, summarizeMeals
 } from '../../domain/health/MealModels';
-import { findNutrient, NUTRIENT_IDS, NUTRIENT_LABELS, NUTRIENT_SOURCE_LABELS, NUTRIENT_UNITS } from '../../domain/health/NutritionModels';
+import { findNutrient, NUTRIENT_IDS, NUTRIENT_LABELS, NUTRIENT_SOURCE_LABELS } from '../../domain/health/NutritionModels';
 import { nutrientValue } from '../../domain/health/NutritionModels';
 import type { NutrientId, NutrientSourceKind, NutrientValue } from '../../domain/health/NutritionModels';
 import { formatAmount, localDateTimeLabel, parseLocalDateTime, shiftDateKey } from '../../domain/health/HealthFormat';
@@ -29,11 +29,6 @@ const LUNCH_START_HOUR: number = 10;
 const SNACK_START_HOUR: number = 14;
 const DINNER_START_HOUR: number = 17;
 const LATE_START_HOUR: number = 21;
-const MICRO_NUTRIENT_IDS: NutrientId[] = ['sugars', 'saturatedFat', 'fiber', 'monounsaturatedFat', 'polyunsaturatedFat', 'transFat',
-  'cholesterol', 'sodium', 'potassium', 'calcium', 'magnesium', 'iron', 'zinc', 'phosphorus', 'vitaminC', 'vitaminA', 'vitaminD',
-  'vitaminB6', 'vitaminB12', 'niacin'];
-const MICRO_COLUMN_WIDTH: string = '50%';
-const MICRO_SECTION_LABEL: string = '微量营养素（糖、脂肪酸、纤维、矿物质、维生素等）';
 const GRAM_UNIT: string = 'g';
 const SOURCE_USER: NutrientSourceKind = 'user';
 
@@ -42,10 +37,6 @@ function inferCategory(hour: number): string {
   if (hour < LUNCH_START_HOUR) { return 'breakfast'; }
   if (hour < SNACK_START_HOUR) { return 'lunch'; }
   return hour < DINNER_START_HOUR ? 'snack' : 'dinner';
-}
-
-function itemUnit(id: NutrientId): string {
-  return NUTRIENT_UNITS[id];
 }
 
 function mealNumericInput(input: string, label: string): number | undefined {
@@ -145,16 +136,11 @@ interface HealthMealMetric {
   count: number;
 }
 
-interface HealthMicroMetric {
-  id: NutrientId;
-}
-
 @Component
 struct HealthMealFoodEditor {
   @ObjectLink food: HealthMealFoodEdit;
   @Prop busy: boolean = false;
   onRemove: () => void = (): void => {};
-  @State private microExpanded: boolean = false;
 
   @Builder
   field($$: HealthMealInput) {
@@ -166,21 +152,6 @@ struct HealthMealFoodEditor {
         .backgroundColor(AppTheme.inputBackground())
         .accessibilityText($$.label)
         .onChange($$.onChange)
-    }
-    .alignItems(HorizontalAlign.Start)
-    .layoutWeight(1)
-  }
-
-  @Builder
-  microField($$: HealthMicroMetric) {
-    Column({ space: 4 }) {
-      Text(NUTRIENT_LABELS[$$.id]).fontSize(12).fontColor(AppTheme.text('#5B6472'))
-      TextInput({ text: this.food.textOf($$.id), placeholder: '未知可留空' })
-        .height(40)
-        .fontSize(14)
-        .backgroundColor(AppTheme.inputBackground())
-        .accessibilityText(NUTRIENT_LABELS[$$.id])
-        .onChange((text: string): void => { this.food.setText($$.id, text); })
     }
     .alignItems(HorizontalAlign.Start)
     .layoutWeight(1)
@@ -223,16 +194,6 @@ struct HealthMealFoodEditor {
           this.food.setText('carbs', text);
         } })
       }.width('100%')
-      Button(this.microExpanded ? '收起微量营养素' : MICRO_SECTION_LABEL, { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .height(36)
-        .onClick((): void => { this.microExpanded = !this.microExpanded; })
-      if (this.microExpanded) {
-        Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(MICRO_NUTRIENT_IDS, (id: NutrientId) => {
-            this.microField({ id: id })
-          }, (id: NutrientId): string => id)
-        }.width('100%')
-      }
     }
     .width('100%')
     .padding(12)
@@ -272,7 +233,6 @@ export struct HealthMealPanel {
   @State private today: HealthMealDailySummary = { summary: summarizeMeals([], ''), foodCount: 0 };
   @State private selectedTab: number = TAB_DIET;
   @State private selectedDate: string = localMealDate(new Date());
-  @State private microExpanded: boolean = false;
   @State private weights: WeightRecord[] = [];
   @State private weightsLoading: boolean = false;
   @State private weightsError: string = '';
@@ -306,21 +266,6 @@ export struct HealthMealPanel {
     const foodCount = this.records.filter((record: MealRecord): boolean => localMealDate(record.eatenAt) === date)
       .reduce((count: number, record: MealRecord): number => count + record.foods.length, 0);
     this.today = { summary: summary, foodCount: foodCount };
-  }
-
-  private microTotals(): NutrientValue[] {
-    const totals: NutrientValue[] = [];
-    for (const id of MICRO_NUTRIENT_IDS) {
-      let sum: number | undefined = undefined;
-      for (const record of this.dayMeals()) {
-        for (const food of record.foods) {
-          const item = findNutrient(food.nutrients, id);
-          if (item !== undefined) sum = (sum ?? 0) + item.value;
-        }
-      }
-      if (sum !== undefined) totals.push(nutrientValue(id, sum, SOURCE_USER));
-    }
-    return totals;
   }
 
   private historyCalories(record: MealRecord): string {
@@ -504,18 +449,6 @@ export struct HealthMealPanel {
     .alignItems(HorizontalAlign.Start)
   }
 
-  @Builder microRow($$: HealthMicroMetric) {
-    Text(NUTRIENT_LABELS[$$.id] + '  ' + this.microTotalLabel($$.id)).fontSize(13).fontColor(AppTheme.text('#5B6472'))
-  }
-
-  private microTotalLabel(id: NutrientId): string {
-    let sum: number | undefined = undefined;
-    for (const item of this.microTotals()) {
-      if (item.id === id) sum = item.value;
-    }
-    return sum === undefined ? '暂无数据' : formatAmount(sum) + ' ' + itemUnit(id);
-  }
-
   @Builder dailySummary() {
     Column({ space: 14 }) {
       Row({ space: 8 }) {
@@ -541,18 +474,6 @@ export struct HealthMealPanel {
         this.metric({ caption: '碳水', amount: this.today.summary.carbs, unit: 'g',
           missing: this.today.summary.missingCarbs, count: this.today.foodCount })
       }.width('100%')
-      Button(this.microExpanded ? '收起微量营养素' : MICRO_SECTION_LABEL, { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .height(36)
-        .onClick((): void => { this.microExpanded = !this.microExpanded; })
-      if (this.microExpanded) {
-        Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(MICRO_NUTRIENT_IDS, (id: NutrientId) => {
-            Column() {
-              this.microRow({ id: id })
-            }.width(MICRO_COLUMN_WIDTH).padding({ top: 2, bottom: 2 })
-          }, (id: NutrientId): string => id)
-        }.width('100%')
-      }
       Text('营养建议').fontSize(14).fontWeight(FontWeight.Medium).fontColor(AppTheme.text('#11182F'))
       Text(mealAdvice(this.today.summary)).fontSize(13).lineHeight(20).fontColor(AppTheme.text('#5B6472'))
       Button('补记一餐', { buttonStyle: ButtonStyleMode.NORMAL }).height(42).width('100%').enabled(!this.busy)
@@ -608,15 +529,7 @@ export struct HealthMealPanel {
         .fontSize(13).fontColor(AppTheme.text('#5B6472'))
       Text('脂肪 ' + mealMetric(food.fat, 'g') + '  ·  碳水 ' + mealMetric(food.carbs, 'g'))
         .fontSize(13).fontColor(AppTheme.text('#5B6472'))
-      ForEach(this.foodMicroValues(food), (item: NutrientValue) => {
-        Text(NUTRIENT_LABELS[item.id] + ' ' + formatAmount(item.value) + ' ' + item.unit + ' · ' + NUTRIENT_SOURCE_LABELS[item.source])
-          .fontSize(12).fontColor(AppTheme.text('#5B6472'))
-      }, (item: NutrientValue): string => item.id)
     }.width('100%').alignItems(HorizontalAlign.Start)
-  }
-
-  private foodMicroValues(food: MealFood): NutrientValue[] {
-    return (food.nutrients ?? []).filter((item: NutrientValue): boolean => MICRO_NUTRIENT_IDS.indexOf(item.id) >= 0);
   }
 
   private foodSourceLabel(food: MealFood): string {

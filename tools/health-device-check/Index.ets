@@ -4,6 +4,7 @@ import { DuplicateRecordHost } from '../components/DuplicateRecordHost';
 import { HealthMealPanel } from '../components/health/HealthMealPanel';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { MealAttachment, MealDraft, MealRecord, localMealDate, summarizeMeals } from '../domain/health/MealModels';
+import { NUTRIENT_IDS } from '../domain/health/NutritionModels';
 import { RecSignals } from '../recommend/RecSignals';
 import { HealthMealService } from '../services/health/HealthMealService';
 import { ExpressRecordService } from '../services/records/ExpressRecordService';
@@ -91,8 +92,9 @@ struct HealthDeviceCheckPage {
       .reduce((sum: number, record: MealRecord): number => sum + record.foods.reduce((foodSum: number, food): number => foodSum + (food.calories ?? 0), 0), 0);
     const calories = week.nutrients.find((item): boolean => item.id === 'calories');
     if (calories === undefined || calories.total !== knownCalories) throw new Error('周报热量合计与已记录用餐不符');
-    const calcium = week.nutrients.find((item): boolean => item.id === 'calcium');
-    if (calcium === undefined || calcium.total !== undefined) throw new Error('未记录的钙不应有合计');
+    if (week.nutrients.length !== NUTRIENT_IDS.length || week.nutrients.some((item): boolean => item.total === undefined)) {
+      throw new Error('周报应只包含热量和三大营养素，且已记录的营养项都有合计');
+    }
     this.feedback = 'PASS · 周报体重变化 ' + week.weight.change.toFixed(1) + ' kg，7 日均值 ' + EXPECTED_MOVING_AVERAGE.toString() + ' kg';
   }
 

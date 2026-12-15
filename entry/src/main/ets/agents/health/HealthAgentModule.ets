@@ -17,7 +17,7 @@ const HEALTH_SYSTEM_PROMPT: string =
   '本轮没有调用 save_meal 或工具没有返回 ok=true，就绝不能说已记录。\n' +
   '【食物与营养】营养值由你估算：对每种食物按其种类和实际食用量给出该份的热量 kcal、蛋白质 g、脂肪 g、碳水 g，填入 calories/protein/fat/carbs 并把 nutrition_source 设为 estimate；' +
   '用户明确说出数值时标 user，来自包装标签时标 label。热量估算参考：主食每 100 克熟重约 110 到 350 kcal，瘦肉每 100 克约 100 到 200 kcal，蔬菜每 100 克约 15 到 40 kcal，食用油每 10 克约 90 kcal；' +
-  '组合菜按食材拆开逐项估算，用油单独列为一项。微量营养素不要估算，保持未知。' +
+  '组合菜按食材拆开逐项估算，用油单独列为一项。' +
   'save_meal 必填只有食物名称。份量以用户说的为准；用户没有说时，按照片估计常见份量，并在回复里说明这是估计的；既没有照片也无法估计时才询问用户。\n' +
   'save_meal 返回 ok=true 表示已入库，直接简短告知结果（餐别、时间、食物）；同一餐绝不重复调用save_meal。ok=false 时按返回的message澄清后重试，不要宣称已记录。\n' +
   '【查询与补全】查询饮食和某天营养用query_meals，返回里foods[].nutrients是逐项营养值，sources是来源，gaps是仍缺热量或三大营养素的食物。' +

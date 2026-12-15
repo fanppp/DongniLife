@@ -13,7 +13,7 @@ const { MealRecordStore } = await load('services/health/MealRecordStore.ts');
 const { WeightRecordStore } = await load('services/health/WeightRecordStore.ts');
 const report = await load('domain/health/HealthReport.ts');
 const format = await load('domain/health/HealthFormat.ts');
-const { nutrientValue } = await load('domain/health/NutritionModels.ts');
+const { nutrientValue, NUTRIENT_IDS } = await load('domain/health/NutritionModels.ts');
 const { latestWeight } = await load('domain/health/WeightModels.ts');
 hook.deregister();
 
@@ -34,19 +34,20 @@ const localDate = dateKey => { const [year, month, day] = dateKey.split('-').map
 
 const draftOf = foods => ({ category: 'lunch', eatenAt: new Date().toISOString(), foods, attachments: [], source: 'test', sourceKey: 'test' });
 
-test('nutrition comes from model estimates; user and label values are kept per nutrient and estimates stay within energy and macros', async () => {
+test('nutrition covers energy and the three macros only; user and label values are kept per nutrient', async () => {
   let document = { records: [], deletedSourceKeys: [] };
   const store = new MealRecordStore({ load: () => document, save: next => { document = next; } }, () => new Date('2026-12-14T08:00:00Z'), () => 'id');
   await store.save(draftOf([{ name: '包子', portion: '两个', nutritionSource: 'estimate', calories: 300, protein: 12, fat: 8, carbs: 50 }]), async () => false);
   const estimated = store.list()[0].foods[0];
   assert.deepEqual(estimated.nutrients.map(item => [item.id, item.source]), [['calories', 'estimate'], ['protein', 'estimate'], ['fat', 'estimate'], ['carbs', 'estimate']]);
   assert.equal(estimated.nutritionSource, 'estimate');
-  const mixed = policies.validateMealDraft(draftOf([{ name: '牛奶', portion: '', nutritionSource: 'unknown', nutrients: [nutrient('calories', 120, 'estimate'), nutrient('calcium', 125, 'label')] }]));
+  const mixed = policies.validateMealDraft(draftOf([{ name: '牛奶', portion: '', nutritionSource: 'unknown', nutrients: [nutrient('calories', 120, 'estimate'), nutrient('protein', 8, 'label')] }]));
   assert.equal(mixed.foods[0].calories, 120); assert.equal(mixed.foods[0].nutritionSource, 'label', 'compat fields follow the per-nutrient data and the label wins over the estimate');
-  assert.equal(mixed.foods[0].nutrients.find(item => item.id === 'calcium').source, 'label');
+  assert.equal(mixed.foods[0].nutrients.find(item => item.id === 'protein').source, 'label');
   const zero = policies.validateMealDraft(draftOf([{ name: '水', portion: '', nutritionSource: 'user', calories: 0 }]));
   assert.equal(zero.foods[0].calories, 0, 'an explicit zero is kept');
-  assert.throws(() => policies.validateMealDraft(draftOf([{ name: 'x', portion: '', nutritionSource: 'unknown', nutrients: [nutrient('calcium', 1, 'estimate')] }])), /模型估算仅限/);
+  assert.deepEqual(NUTRIENT_IDS, ['calories', 'protein', 'fat', 'carbs'], 'only energy and the three macros exist');
+  assert.throws(() => policies.validateMealDraft(draftOf([{ name: 'x', portion: '', nutritionSource: 'unknown', nutrients: [nutrient('calcium', 1, 'user')] }])), /营养项标识无效/, 'micro nutrients are no longer accepted');
   assert.throws(() => policies.validateMealDraft(draftOf([{ name: 'x', portion: '', nutritionSource: 'unknown', calories: 100 }])), /标明来源/);
 });
 
@@ -70,14 +71,14 @@ test('legacy records are projected per nutrient on read and compat fields are re
   const saved = await store.save({ category: 'dinner', eatenAt: '2026-12-14T10:00:00Z', foods: [{ name: '鸡蛋', portion: '', calories: 80, protein: 7, nutritionSource: 'user' }], attachments: [], source: 'chat', sourceKey: 'legacy' }, async () => false);
   assert.deepEqual(saved.foods[0].nutrients.map(item => [item.id, item.value, item.source]), [['calories', 80, 'user'], ['protein', 7, 'user']]);
   assert.equal(saved.version, 1);
-  const rich = policies.validateMealDraft({ category: 'dinner', eatenAt: '2026-12-14T10:00:00Z', foods: [{ name: 'x', portion: '', nutritionSource: 'unknown', nutrients: [nutrient('calories', 100, 'estimate'), nutrient('calcium', 5, 'label')] }], attachments: [], source: 't', sourceKey: 'k' });
+  const rich = policies.validateMealDraft({ category: 'dinner', eatenAt: '2026-12-14T10:00:00Z', foods: [{ name: 'x', portion: '', nutritionSource: 'unknown', nutrients: [nutrient('calories', 100, 'estimate'), nutrient('fat', 5, 'label')] }], attachments: [], source: 't', sourceKey: 'k' });
   assert.equal(rich.foods[0].calories, 100); assert.equal(rich.foods[0].nutritionSource, 'label', 'compat fields follow the per-nutrient data');
-  const updated = await store.updateNutrition(saved.id, 1, [{ index: 0, values: [nutrient('calcium', 25, 'label')], clear: ['protein'] }]);
+  const updated = await store.updateNutrition(saved.id, 1, [{ index: 0, values: [nutrient('fat', 25, 'label')], clear: ['protein'] }]);
   assert.equal(updated.version, 2); assert.equal(updated.foods[0].protein, undefined); assert.equal(updated.foods[0].calories, 80);
   await assert.rejects(store.updateNutrition(saved.id, 1, [{ index: 0, values: [] }]), /已变化/, 'a stale version cannot overwrite');
   await assert.rejects(store.updateNutrition(saved.id, 2, [{ index: 0, name: '米饭', values: [] }]), /不是/, 'index and target food must agree');
   await assert.rejects(store.updateNutrition('missing', 1, []), /已删除/);
-  const cleared = await store.updateNutrition(saved.id, 2, [{ index: 0, values: [], clear: ['calories', 'calcium'] }]);
+  const cleared = await store.updateNutrition(saved.id, 2, [{ index: 0, values: [], clear: ['calories', 'fat'] }]);
   assert.equal(cleared.foods[0].calories, undefined); assert.equal(cleared.foods[0].nutritionSource, 'unknown');
 });
 
@@ -101,17 +102,17 @@ test('weight ledger is idempotent per operation, keeps tombstones, checks versio
 
 test('report periods use the local calendar and the nutrition example adds up as specified', () => {
   const records = [
-    meal('a', '2016-02-29', [{ nutrients: [nutrient('calcium', 100)] }, { nutrients: [] }]),
-    meal('b', '2016-03-01', [{ nutrients: [nutrient('calcium', 0)] }]),
+    meal('a', '2016-02-29', [{ nutrients: [nutrient('protein', 100)] }, { nutrients: [] }]),
+    meal('b', '2016-03-01', [{ nutrients: [nutrient('protein', 0)] }]),
     meal('c', '2016-03-02', [{ nutrients: [] }])
   ];
   const week = report.reportRange('week', localDate('2016-02-29'), localDate('2016-03-02'));
   assert.deepEqual([week.startDate, week.endDate, week.throughDate, week.ongoing, week.periodDays, week.validDays], ['2016-02-29', '2016-03-06', '2016-03-02', true, 7, 3]);
   const result = report.buildHealthReport(records, [], week);
-  const calcium = result.nutrients.find(item => item.id === 'calcium');
-  assert.equal(calcium.total, 100); assert.equal(calcium.dailyAverage, 50); assert.deepEqual([calcium.knownItems, result.recordedItems], [2, 4]);
-  assert.deepEqual([calcium.knownDays, result.mealDays], [2, 3]);
-  assert.equal(result.nutrients.find(item => item.id === 'iron').total, undefined, 'a nutrient nobody recorded has no total');
+  const protein = result.nutrients.find(item => item.id === 'protein');
+  assert.equal(protein.total, 100); assert.equal(protein.dailyAverage, 50); assert.deepEqual([protein.knownItems, result.recordedItems], [2, 4]);
+  assert.deepEqual([protein.knownDays, result.mealDays], [2, 3]);
+  assert.equal(result.nutrients.find(item => item.id === 'fat').total, undefined, 'a nutrient nobody recorded has no total');
   const lastDay = report.buildHealthReport(records, [], report.reportRange('week', localDate('2016-03-06'), localDate('2016-03-06')));
   assert.deepEqual([lastDay.validDays, lastDay.ongoing, lastDay.mealDays], [7, true, 3]);
   assert.equal(report.reportRange('week', localDate('2016-03-06'), localDate('2016-03-07')).ongoing, false);

@@ -1,4 +1,4 @@
-import { ESTIMATABLE_NUTRIENT_IDS, NUTRIENT_SOURCE_KINDS, nutrientValue } from './NutritionModels';
+import { NUTRIENT_IDS, NUTRIENT_SOURCE_KINDS, nutrientValue } from './NutritionModels';
 import type { NutrientId, NutrientSourceKind, NutrientValue } from './NutritionModels';
 
 export interface MealPortion {
@@ -106,7 +106,7 @@ export function legacyFoodNutrients(food: MealFood): NutrientValue[] | undefined
   const source = LEGACY_SOURCES[food.nutritionSource];
   if (source === undefined) return undefined;
   const values: NutrientValue[] = [];
-  for (const id of ESTIMATABLE_NUTRIENT_IDS) {
+  for (const id of NUTRIENT_IDS) {
     const value = compatNutrient(food, id);
     if (value !== undefined) values.push(nutrientValue(id, value, source));
   }
@@ -145,10 +145,13 @@ export function compatFromNutrients(values: NutrientValue[]): MealCompatValues {
 
 export function copyNutrientValues(values: NutrientValue[] | undefined): NutrientValue[] | undefined {
   if (values === undefined) return undefined;
-  return values.map((item: NutrientValue): NutrientValue => {
+  const copies: NutrientValue[] = [];
+  for (const item of values) {
+    if (NUTRIENT_IDS.indexOf(item.id) < 0) continue;
     const known = NUTRIENT_SOURCE_KINDS.indexOf(item.source) >= 0;
-    return { id: item.id, unit: item.unit, value: item.value, source: known ? item.source : UNRECOGNISED_SOURCE_READS_AS };
-  });
+    copies.push({ id: item.id, unit: item.unit, value: item.value, source: known ? item.source : UNRECOGNISED_SOURCE_READS_AS });
+  }
+  return copies;
 }
 
 export function copyMealFood(food: MealFood): MealFood {

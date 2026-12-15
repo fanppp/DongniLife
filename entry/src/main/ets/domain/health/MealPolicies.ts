@@ -1,7 +1,7 @@
 import { compatFromNutrients, copyMeal, localMealDate, MEAL_CATEGORIES, MEAL_NUTRITION_SOURCES } from './MealModels';
 import type { MealAttachment, MealCompatValues, MealDraft, MealFood, MealPortion, MealRecord } from './MealModels';
 import { parseFlexibleMealTime } from './MealTime';
-import { ESTIMATABLE_NUTRIENT_IDS, NUTRIENT_IDS, NUTRIENT_SOURCE_KINDS, NUTRIENT_UNITS, nutrientValue } from './NutritionModels';
+import { NUTRIENT_IDS, NUTRIENT_SOURCE_KINDS, NUTRIENT_UNITS, nutrientValue } from './NutritionModels';
 import type { NutrientValue } from './NutritionModels';
 
 const DUPLICATE_WINDOW_MS = 2 * 60 * 60 * 1000;
@@ -74,9 +74,6 @@ function validateNutrients(values: NutrientValue[] | undefined): NutrientValue[]
     seen.add(item.id);
     if (item.unit !== NUTRIENT_UNITS[item.id]) throw new Error('营养项单位无效：' + item.id);
     if (NUTRIENT_SOURCE_KINDS.indexOf(item.source) < 0) throw new Error('营养项来源无效：' + item.id);
-    if (item.source === 'estimate' && ESTIMATABLE_NUTRIENT_IDS.indexOf(item.id) < 0) {
-      throw new Error('模型估算仅限热量和三大营养素：' + item.id);
-    }
     const value = mealNutrient(item.value, '营养值');
     if (value === undefined) throw new Error('营养值不能为空：' + item.id);
     result.push(nutrientValue(item.id, value, item.source));

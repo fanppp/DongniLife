@@ -62,7 +62,7 @@ const KCAL_PER_GRAM_FAT: number = 9;
 interface HealthMealAmountInput { amount: number; unit: string; }
 interface HealthNutrientValueInput { id: string; value: number; source?: string; }
 interface HealthMealFoodInput { name: string; portion?: string; dish?: string; calories?: number; protein?: number;
-  fat?: number; carbs?: number; nutrition_source?: string; amount?: HealthMealAmountInput; nutrients?: HealthNutrientValueInput[]; }
+  fat?: number; carbs?: number; nutrition_source?: string; amount?: HealthMealAmountInput; }
 interface HealthMealArguments { category?: string; eaten_at?: string; time_confirmed?: boolean; foods: HealthMealFoodInput[]; notes?: string; }
 interface HealthMealQueryArguments { date?: string; }
 interface HealthNutritionUpdateFood { index?: number; name?: string; set?: HealthNutrientValueInput[]; clear?: string[]; }
@@ -164,24 +164,16 @@ function compatValue(item: HealthMealFoodInput, id: string): number | undefined 
 
 function toolSource(item: HealthMealFoodInput): string {
   if (TOOL_SOURCE_NAMES.indexOf(item.nutrition_source ?? '') >= 0) return item.nutrition_source as string;
-  const declared = (item.nutrients ?? []).length > 0 || COMPAT_KEYS.some((id: string): boolean => compatValue(item, id) !== undefined);
+  const declared = COMPAT_KEYS.some((id: string): boolean => compatValue(item, id) !== undefined);
   return declared ? SOURCE_ESTIMATE : SOURCE_UNKNOWN;
 }
 
-/** 模型给出的显式数值：四项兼容字段按 nutrition_source 归类，nutrients 数组逐项归类；同项以 nutrients 数组为准。 */
+/** 模型给出的热量和三大营养素数值，按 nutrition_source 归类。 */
 function explicitNutrients(item: HealthMealFoodInput, source: string): NutrientValue[] {
   const values: NutrientValue[] = [];
   for (const id of COMPAT_KEYS) {
     const value = compatValue(item, id);
     if (value !== undefined) values.push(nutrientValue(id as NutrientId, value, source as NutrientSourceKind));
-  }
-  for (const entry of item.nutrients ?? []) {
-    const value = nonNegative(entry.value);
-    if (value === undefined || NUTRIENT_IDS.indexOf(entry.id as NutrientId) < 0) continue;
-    const kind: NutrientSourceKind = entry.source === SOURCE_LABEL ? SOURCE_LABEL : entry.source === SOURCE_ESTIMATE ? SOURCE_ESTIMATE : SOURCE_USER;
-    const next = nutrientValue(entry.id as NutrientId, value, kind);
-    const existing = values.findIndex((current: NutrientValue): boolean => current.id === entry.id);
-    if (existing < 0) values.push(next); else values[existing] = next;
   }
   return values;
 }
@@ -258,9 +250,6 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
   foodProperties['carbs'] = { type: 'number', description: '该份碳水化合物 g（同上）' } as HealthSchema;
   foodProperties['nutrition_source'] = { type: 'string', enum: ['user', 'label', 'estimate'],
     description: 'calories/protein/fat/carbs 的来源：用户说的标 user，包装标签标 label，自己估算标 estimate' } as HealthSchema;
-  foodProperties['nutrients'] = { type: 'array', items: { type: 'object', properties: nutrientProperties,
-    required: ['id', 'value'] } as HealthSchema,
-    description: '用户给出或包装标签上的其它营养项（如钙、钠）；估算只允许热量和三大营养素' } as HealthSchema;
   const properties: Record<string, HealthSchema> = {};
   properties['category'] = { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'late', 'snack'], description: '可省略：按用餐时刻自动推断' } as HealthSchema;
   properties['eaten_at'] = { type: 'string', description: '用户明确说出的用餐时间（如"今天 12:30""昨天晚上七点"）。用户没有说时间时省略，不要自己推断；' +
@@ -361,7 +350,7 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
   const update: ChatTool = {
     name: 'update_meal_nutrition',
     description: '补全或更正已有用餐记录中指定食物的营养字段（用户要求"补全/重新计算历史记录的营养"时用它，不是 save_meal）。' +
-      '只改营养，不改份量、餐别、时间和附件。set 的 source：用户提供的标 user，包装标签标 label，自己估算标 estimate（仅限热量和三大营养素）。',
+      '只改营养，不改份量、餐别、时间和附件。set 的 source：用户提供的标 user，包装标签标 label，自己估算标 estimate。',
     parameters: { type: 'object', properties: updateProperties, required: ['record_id', 'version', 'foods'], additionalProperties: false } as HealthSchema,
     execute: async (text: string, context: ChatToolExecutionContext): Promise<string> => {
       try {
