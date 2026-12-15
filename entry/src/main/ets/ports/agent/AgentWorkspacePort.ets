@@ -3,6 +3,7 @@ import { AgentMemoryEntry } from '../../domain/agent/AgentMemoryEntry';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
 import { WeightSaveInput, WeightRecord } from '../../domain/health/WeightModels';
 import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
+import type { DailyNutritionAnalysis } from '../../domain/health/DailyNutritionAnalysis';
 
 export abstract class AgentWorkspacePort {
   mealRecords(): Promise<MealRecord[]> { return Promise.resolve([]); }
@@ -14,6 +15,7 @@ export abstract class AgentWorkspacePort {
   }
   deleteWeight(_id: string): Promise<void> { return Promise.reject(new Error('体重记录服务未就绪')); }
   healthReport(_type: ReportPeriodType, _anchor: string): Promise<HealthReport> { return Promise.reject(new Error('健康报告服务未就绪')); }
+  healthDailyAnalysis(_date: string): Promise<DailyNutritionAnalysis | null> { return Promise.resolve(null); }
   abstract overviews(): AgentOverview[];
   abstract memoryEntries(agentId: string): AgentMemoryEntry[];
   abstract routingPromptBlock(): string;

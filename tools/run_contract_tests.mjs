@@ -614,7 +614,7 @@ const { AgentPageLifecycleTest } = await import(`data:text/javascript;base64,${B
   { mode: 'strip' })).toString('base64')}`);
 workspaceSource = workspaceSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { AgentWorkspaceService } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(
-  `class AgentWorkspacePort {} const CHAT_MESSAGE_KIND_CHAT = 'chat', AppLogger = { warnCause() {} };\n` + workspaceSource,
+  `class AgentWorkspacePort {} class DailyNutritionAnalysisService { constructor(gateway, config) { this.gateway = gateway; this.config = config; } async analyse(records, date) { return globalThis.__dailyAnalysis ? globalThis.__dailyAnalysis(records, date, this) : null; } } const CHAT_MESSAGE_KIND_CHAT = 'chat', AppLogger = { warnCause() {} };\n` + workspaceSource,
   { mode: 'strip' })).toString('base64')}`);
 agentTargetSource = agentTargetSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const agentTargetCode = stripTypeScriptTypes(`const AgentImageEncoder = { encodeUri: uri => globalThis.__agentTargetTest.encode(uri) };\n` +
@@ -10900,6 +10900,35 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     assert.ok(/update_meal_nutrition/.test(module) && /不要没调用工具就宣称"已补全"/.test(module), 'prompt forbids verbal backfill');
     const host = await fs.readFile(new URL('agents/AgentHostTool.ets', root), 'utf8');
     assert.ok(/补全\/重新计算历史记录的营养/.test(host), 'main-agent routing hands backfill requests to health');
+  }],
+
+  ['HEALTH-ANALYSIS-01 the daily nutrition analysis reaches the diet tab through the agent workspace, with the model supplied at composition', async () => {
+    const root = new URL('../entry/src/main/ets/', import.meta.url);
+    const read = async rel => fs.readFile(new URL(rel, root), 'utf8');
+    const service = await read('services/agent/AgentWorkspaceService.ets');
+    assert.ok(/modelConfig\?: \(\) => CloudModelConfig/.test(service) && /gateway\?: MainCloudGateway/.test(service), 'the workspace config carries optional model access');
+    assert.ok(/new DailyNutritionAnalysisService\(config\.gateway, config\.modelConfig\)/.test(service) &&
+      /this\.dailyAnalysis\.analyse\(records, date\)/.test(service), 'the workspace service produces the analysis of the requested day');
+    const composition = await read('composition/MainCompositionRoot.ets');
+    assert.ok(/modelConfig: config, gateway: client/.test(composition), 'composition passes the configured gateway to the workspace');
+    const index = await read('pages/Index.ets');
+    assert.ok(/loadAnalysis: async \(date: string, canContinue\?: \(\) => boolean\)/.test(index) &&
+      /this\.agentPageActions\.healthDailyAnalysis\(date\)/.test(index), 'Index loads the analysis of the selected day');
+    const page = await read('pages/agents/AgentsPage.ets');
+    assert.ok(/return this\.loadAnalysis\(date, \(\): boolean => this\.isActive && this\.detailVisible/.test(page), 'AgentsPage forwards the loader with its visibility guard');
+    const panel = await read('components/health/HealthMealPanel.ets');
+    assert.ok(/this\.analysis === null \? mealAdvice\(this\.today\.summary\) : this\.analysis\.summary/.test(panel),
+      'the diet tab shows the analysis and keeps the rule-based text as the fallback');
+    const asked = [];
+    globalThis.HealthMealService = { forDirectory: () => ({ async list() { return [{ id: 'lunch' }]; } }) };
+    globalThis.__dailyAnalysis = (records, date, owner) => { asked.push([records.map(record => record.id), date, owner.gateway, owner.config]); return { date: date, summary: 's', suggestions: [], generatedBy: 'model' }; };
+    try {
+      const gateway = {}, config = () => ({});
+      const workspace = new AgentWorkspaceService({}, {}, { filesDir: '/data', cloudReady: () => true, gateway: gateway, modelConfig: config }, {});
+      const analysis = await workspace.healthDailyAnalysis('2026-12-15');
+      assert.equal(analysis.date, '2026-12-15');
+      assert.deepEqual(asked, [[['lunch'], '2026-12-15', gateway, config]], 'the day\'s records and the configured model reach the analysis service');
+    } finally { delete globalThis.HealthMealService; delete globalThis.__dailyAnalysis; }
   }],
 
   ['REC-ACTIONS-01 candidate actions survive the personal-intelligence pipeline (proposal -> RDB -> pool item)', async () => {

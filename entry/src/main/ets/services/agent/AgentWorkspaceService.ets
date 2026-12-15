@@ -17,6 +17,10 @@ import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport
 import { HealthMealService } from '../health/HealthMealService';
 import { WeightRecordService } from '../health/WeightRecordService';
 import { HealthReportService } from '../health/HealthReportService';
+import { DailyNutritionAnalysisService } from '../health/DailyNutritionAnalysisService';
+import type { DailyNutritionAnalysis } from '../../domain/health/DailyNutritionAnalysis';
+import type { CloudModelConfig } from '../../ports/model/CloudModelConfig';
+import type { MainCloudGateway } from '../../ports/model/MainCloudGateway';
 import { RunCancellationToken } from '../../agent-core/runtime/CancellationToken';
 import { AgentSendOutcome, AgentToolFact } from '../../domain/agent/AgentTypes';
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
@@ -32,6 +36,8 @@ const PREVIOUS_USER_MESSAGE_OFFSET: number = 2;
 export interface AgentWorkspaceConfig {
   filesDir: string;
   cloudReady: () => boolean;
+  modelConfig?: () => CloudModelConfig;
+  gateway?: MainCloudGateway;
 }
 
 /** Application service for extensible Agent pages. ArkUI pages only bind its DTOs and commands. */
@@ -40,6 +46,7 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
   private targets: AgentTargetRegistry;
   private config: AgentWorkspaceConfig;
   private photoPicker: PhotoPickerPort;
+  private readonly dailyAnalysis: DailyNutritionAnalysisService;
   private disposed: boolean = false;
   private recordCancellation: RunCancellationToken | undefined;
   private ownedTargets: AgentExecutionTarget[] = [];
@@ -54,6 +61,7 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
     this.targets = targets;
     this.config = config;
     this.photoPicker = photoPicker;
+    this.dailyAnalysis = new DailyNutritionAnalysisService(config.gateway, config.modelConfig);
   }
 
   overviews(): AgentOverview[] { return this.directory.overviews(this.config.filesDir); }
@@ -84,6 +92,12 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
   }
   healthReport(type: ReportPeriodType, anchor: string): Promise<HealthReport> {
     return HealthReportService.report(this.config.filesDir, type, anchor);
+  }
+  async healthDailyAnalysis(date: string): Promise<DailyNutritionAnalysis | null> {
+    if (this.disposed) throw new Error('Agent workspace is disposed.');
+    const records = await HealthMealService.forDirectory(this.config.filesDir).list();
+    if (this.disposed) throw new Error('Agent workspace is disposed.');
+    return this.dailyAnalysis.analyse(records, date);
   }
 
   memoryEntries(agentId: string): AgentMemoryEntry[] {

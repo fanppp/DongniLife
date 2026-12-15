@@ -2,6 +2,7 @@ import { AppTheme } from '../utils/AppTheme';
 import { MealDraft, MealRecord, localMealDate } from '../domain/health/MealModels';
 import { WeightSaveInput, WeightRecord } from '../domain/health/WeightModels';
 import { HealthReport, ReportPeriodType } from '../domain/health/HealthReport';
+import type { DailyNutritionAnalysis } from '../domain/health/DailyNutritionAnalysis';
 import { DuplicateRecordHost } from '../components/DuplicateRecordHost';
 import { AgentOperationCancelledError } from '../domain/agent/AgentOperationCancelledError';
 import { ChatSessionActions } from '../services/chat/ChatSessionActions';
@@ -1671,6 +1672,12 @@ struct Index {
           await this.prepareHealthRecords();
           if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
           return this.agentPageActions.healthReport(type, anchor);
+        },
+        loadAnalysis: async (date: string, canContinue?: () => boolean): Promise<DailyNutritionAnalysis | null> => {
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          await this.prepareHealthRecords();
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          return this.agentPageActions.healthDailyAnalysis(date);
         },
         overviews: this.agentOverviews,
         isActive: this.pageLifecycleState.visible && this.currentTab === MainTabIndex.Agents,

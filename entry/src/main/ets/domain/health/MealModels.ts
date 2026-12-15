@@ -201,33 +201,50 @@ export function summarizeMeals(records: MealRecord[], date: string): MealDaySumm
   return summary;
 }
 
-export function mealAdvice(summary: MealDaySummary): string {
-  if (summary.mealCount === 0) {
-    return '今天还没有用餐记录。可先记录吃过的食物和份量。';
-  }
-  if (summary.missingCalories + summary.missingProtein + summary.missingFat + summary.missingCarbs > 0) {
-    return '今天的营养统计仍有缺项。可补充食物份量及已知营养值，完善今日记录。';
-  }
-  const proteinEnergy = summary.protein * 4;
-  const fatEnergy = summary.fat * 9;
-  const carbsEnergy = summary.carbs * 4;
+const KCAL_PER_GRAM_PROTEIN: number = 4;
+const KCAL_PER_GRAM_CARBS: number = 4;
+const KCAL_PER_GRAM_FAT: number = 9;
+const PROTEIN_ENERGY_SHARE_LOW: number = 0.10;
+const FAT_ENERGY_SHARE_HIGH: number = 0.35;
+const CARBS_ENERGY_SHARE_HIGH: number = 0.65;
+const NO_MEALS_ADVICE: string = '今天还没有用餐记录。可先记录吃过的食物和份量。';
+const INCOMPLETE_NUTRITION_ADVICE: string = '今天的营养统计仍有缺项。可补充食物份量及已知营养值，完善今日记录。';
+const BALANCED_MEAL_ADVICE: string = '可结合今天的用餐记录，留意接下来的餐食是否包含主食、蔬菜和蛋白质来源。';
+
+/** 规则建议：三大营养素的供能占比偏离常见范围时，各给出一条针对下一餐的做法。 */
+export function mealSuggestions(summary: MealDaySummary): string[] {
+  const proteinEnergy = summary.protein * KCAL_PER_GRAM_PROTEIN;
+  const fatEnergy = summary.fat * KCAL_PER_GRAM_FAT;
+  const carbsEnergy = summary.carbs * KCAL_PER_GRAM_CARBS;
   const macroEnergy = proteinEnergy + fatEnergy + carbsEnergy;
   const suggestions: string[] = [];
-  if (macroEnergy > 0) {
-    if (proteinEnergy < macroEnergy * 0.10) {
-      suggestions.push('蛋白质供能占比较低，下餐可搭配鸡蛋或豆腐');
-    }
-    if (fatEnergy > macroEnergy * 0.35) {
-      suggestions.push('脂肪供能占比较高，下餐可少选油炸食物');
-    }
-    if (carbsEnergy > macroEnergy * 0.65) {
-      suggestions.push('碳水化合物供能占比较高，下餐可给主食搭配蔬菜和蛋白质来源');
-    }
+  if (macroEnergy <= 0) {
+    return suggestions;
   }
+  if (proteinEnergy < macroEnergy * PROTEIN_ENERGY_SHARE_LOW) {
+    suggestions.push('蛋白质供能占比较低，下餐可搭配鸡蛋或豆腐');
+  }
+  if (fatEnergy > macroEnergy * FAT_ENERGY_SHARE_HIGH) {
+    suggestions.push('脂肪供能占比较高，下餐可少选油炸食物');
+  }
+  if (carbsEnergy > macroEnergy * CARBS_ENERGY_SHARE_HIGH) {
+    suggestions.push('碳水化合物供能占比较高，下餐可给主食搭配蔬菜和蛋白质来源');
+  }
+  return suggestions;
+}
+
+export function mealAdvice(summary: MealDaySummary): string {
+  if (summary.mealCount === 0) {
+    return NO_MEALS_ADVICE;
+  }
+  if (summary.missingCalories + summary.missingProtein + summary.missingFat + summary.missingCarbs > 0) {
+    return INCOMPLETE_NUTRITION_ADVICE;
+  }
+  const suggestions = mealSuggestions(summary);
   if (suggestions.length > 0) {
     return '已记录食物中，' + suggestions.join('。') + '。';
   }
-  return '可结合今天的用餐记录，留意接下来的餐食是否包含主食、蔬菜和蛋白质来源。';
+  return BALANCED_MEAL_ADVICE;
 }
 
 export function copyMeal(record: MealRecord): MealRecord {

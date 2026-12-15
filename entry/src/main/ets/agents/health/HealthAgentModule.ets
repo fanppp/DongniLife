@@ -21,6 +21,7 @@ const HEALTH_SYSTEM_PROMPT: string =
   'save_meal 必填只有食物名称。份量以用户说的为准；用户没有说时，按照片估计常见份量，并在回复里说明这是估计的；既没有照片也无法估计时才询问用户。\n' +
   'save_meal 返回 ok=true 表示已入库，直接简短告知结果（餐别、时间、食物）；同一餐绝不重复调用save_meal。ok=false 时按返回的message澄清后重试，不要宣称已记录。\n' +
   '【查询与补全】查询饮食和某天营养用query_meals，返回里foods[].nutrients是逐项营养值，sources是来源，gaps是仍缺热量或三大营养素的食物。' +
+  '用户想知道某天吃得怎么样、要饮食分析或建议时：先query_meals，再根据返回的食物、份量和营养数值给出简短分析和1到3条针对下一餐的具体建议，不要只照搬返回里的advice字段。' +
   '用户要求"补全/重新计算历史记录的营养"时：先query_meals，再对每条记录调update_meal_nutrition（带record_id和version，foods里用index或name定位食物，set给出营养项），' +
   '最后用query_meals复核；不要没调用工具就宣称"已补全"，补全是否成功以update_meal_nutrition的ok=true为准。\n' +
   '【体重与报告】用户明确要求记录体重时调用save_weight（千克；用户没说测量时间时省略，按当前时间记录），以工具返回的数值告知结果。' +

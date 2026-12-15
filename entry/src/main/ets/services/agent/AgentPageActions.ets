@@ -3,6 +3,7 @@ import { MainAgentViewModel } from './MainAgentViewModel';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
 import { WeightSaveInput, WeightRecord } from '../../domain/health/WeightModels';
 import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
+import type { DailyNutritionAnalysis } from '../../domain/health/DailyNutritionAnalysis';
 
 export class AgentPageActions {
   private readonly agent: MainAgentViewModel;
@@ -20,6 +21,7 @@ export class AgentPageActions {
   }
   deleteWeight(id: string): Promise<void> { return this.agent.deleteWeight(id); }
   healthReport(type: ReportPeriodType, anchor: string): Promise<HealthReport> { return this.agent.healthReport(type, anchor); }
+  healthDailyAnalysis(date: string): Promise<DailyNutritionAnalysis | null> { return this.agent.healthDailyAnalysis(date); }
   async history(agentId: string): Promise<AgentChatTurn[]> { return await this.agent.history(agentId); }
   async clearChat(agentId: string): Promise<void> { await this.agent.clear(agentId); }
   pickImages(maxCount: number): Promise<string[]> { return this.agent.pickImages(maxCount); }

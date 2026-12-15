@@ -10,6 +10,7 @@ import { HealthMealPanel } from '../../components/health/HealthMealPanel';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
 import { WeightSaveInput, WeightRecord } from '../../domain/health/WeightModels';
 import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
+import type { DailyNutritionAnalysis } from '../../domain/health/DailyNutritionAnalysis';
 import { subAgentChatMessages } from './SubAgentChatMessages';
 import { CHAT_IMAGE_ATTACHMENT_MAX_COUNT } from '../../domain/chat/ChatImagePolicy';
 import {
@@ -39,6 +40,8 @@ export struct AgentsPage {
   deleteWeight: (id: string, canContinue?: () => boolean) => Promise<void> = async (): Promise<void> => {};
   loadReport: (type: ReportPeriodType, anchor: string, canContinue?: () => boolean) => Promise<HealthReport> =
     async (): Promise<HealthReport> => { throw new Error('健康报告服务未就绪'); };
+  loadAnalysis: (date: string, canContinue?: () => boolean) => Promise<DailyNutritionAnalysis | null> =
+    async (): Promise<DailyNutritionAnalysis | null> => null;
   @State private mealRecords: MealRecord[] = [];
   @State private mealLoadError: string = '';
   @Prop @Watch('onMealRevisionChanged') mealRecordsRevision: number = 0;
@@ -469,6 +472,10 @@ export struct AgentsPage {
           loadReport: (type: ReportPeriodType, anchor: string): Promise<HealthReport> => {
             const generation = this.chatGeneration;
             return this.loadReport(type, anchor, (): boolean => this.isActive && this.detailVisible && generation === this.chatGeneration);
+          },
+          loadAnalysis: (date: string): Promise<DailyNutritionAnalysis | null> => {
+            const generation = this.chatGeneration;
+            return this.loadAnalysis(date, (): boolean => this.isActive && this.detailVisible && generation === this.chatGeneration);
           }
         })
       }

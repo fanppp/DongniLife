@@ -812,7 +812,7 @@ export class MainCompositionRoot {
       new AgentConcurrencyAdapter(MainCompositionRoot.modelConcurrency),
       (retry: () => Promise<boolean>): (() => void) => MainCompositionRoot.agentRecovery.track(retry));
     return new AgentWorkspaceService(composition.directory, composition.targets,
-      { filesDir: filesDir, cloudReady: cloudReady }, MainCompositionRoot.createPhotoPicker());
+      { filesDir: filesDir, cloudReady: cloudReady, modelConfig: config, gateway: client }, MainCompositionRoot.createPhotoPicker());
   }
   static createChatSessionViewModel(filesDir: string, mode: string): MainChatSessionViewModel {
     return new MainChatSessionViewModel(filesDir, mode, new ChatSessionAdapter(), new ChatMessageIdAdapter(),

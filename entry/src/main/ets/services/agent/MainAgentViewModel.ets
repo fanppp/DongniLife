@@ -5,6 +5,7 @@ import { AgentOperationCancelledError } from '../../domain/agent/AgentOperationC
 import { MealDraft, MealRecord, copyMeal } from '../../domain/health/MealModels';
 import { WeightSaveInput, WeightRecord, copyWeight } from '../../domain/health/WeightModels';
 import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
+import type { DailyNutritionAnalysis } from '../../domain/health/DailyNutritionAnalysis';
 
 function copyMemory(value: AgentMemoryEntry): AgentMemoryEntry {
   return { id: value.id, text: value.text, createdAt: value.createdAt, source: value.source };
@@ -86,6 +87,13 @@ export class MainAgentViewModel {
     const report = await workspace.healthReport(type, anchor);
     if (this.disposed || this.workspace !== workspace) throw new AgentOperationCancelledError();
     return report;
+  }
+  async healthDailyAnalysis(date: string): Promise<DailyNutritionAnalysis | null> {
+    const workspace = this.workspace;
+    if (this.disposed || workspace === null) return null;
+    const analysis = await workspace.healthDailyAnalysis(date);
+    if (this.disposed || this.workspace !== workspace) throw new AgentOperationCancelledError();
+    return analysis;
   }
   targetCount(): number { return this.disposed || this.workspace === null ? 0 : this.workspace.targetCount(); }
   overviews(): AgentOverview[] {

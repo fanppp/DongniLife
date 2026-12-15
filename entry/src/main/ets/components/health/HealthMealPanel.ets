@@ -8,6 +8,7 @@ import { nutrientValue } from '../../domain/health/NutritionModels';
 import type { NutrientId, NutrientSourceKind, NutrientValue } from '../../domain/health/NutritionModels';
 import { formatAmount, localDateTimeLabel, parseLocalDateTime, shiftDateKey } from '../../domain/health/HealthFormat';
 import type { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
+import type { DailyNutritionAnalysis } from '../../domain/health/DailyNutritionAnalysis';
 import type { WeightRecord, WeightSaveInput } from '../../domain/health/WeightModels';
 import { AppTheme } from '../../utils/AppTheme';
 import { GalleryPreviewImage } from '../GalleryPreviewImage';
@@ -216,6 +217,8 @@ export struct HealthMealPanel {
   deleteWeight: (id: string) => Promise<void> = async (): Promise<void> => {};
   loadReport: (type: ReportPeriodType, anchor: string) => Promise<HealthReport> =
     async (_type: ReportPeriodType, _anchor: string): Promise<HealthReport> => { throw new Error('健康报告服务未就绪'); };
+  loadAnalysis: (date: string) => Promise<DailyNutritionAnalysis | null> =
+    async (_date: string): Promise<DailyNutritionAnalysis | null> => null;
   mealRecordsRevision: number = 0;
   weightRecordsRevision: number = 0;
 
@@ -233,10 +236,12 @@ export struct HealthMealPanel {
   @State private today: HealthMealDailySummary = { summary: summarizeMeals([], ''), foodCount: 0 };
   @State private selectedTab: number = TAB_DIET;
   @State private selectedDate: string = localMealDate(new Date());
+  @State private analysis: DailyNutritionAnalysis | null = null;
   @State private weights: WeightRecord[] = [];
   @State private weightsLoading: boolean = false;
   @State private weightsError: string = '';
   private nextFoodKey: number = 0;
+  private analysisGeneration: number = 0;
   private weightsRevisionLoaded: number = WEIGHTS_NOT_LOADED;
 
   aboutToAppear(): void {
@@ -266,6 +271,26 @@ export struct HealthMealPanel {
     const foodCount = this.records.filter((record: MealRecord): boolean => localMealDate(record.eatenAt) === date)
       .reduce((count: number, record: MealRecord): number => count + record.foods.length, 0);
     this.today = { summary: summary, foodCount: foodCount };
+    this.refreshAnalysis();
+  }
+
+  /** 所选日期的用餐记录变化后重新取每日营养分析；结果返回时用户已切到别的日期则不采用。 */
+  private refreshAnalysis(): void {
+    const date = this.selectedDate;
+    const generation = ++this.analysisGeneration;
+    if (this.analysis !== null && this.analysis.date !== date) { this.analysis = null; }
+    if (this.today.summary.mealCount === 0) { this.analysis = null; return; }
+    this.loadAnalysis(date).then((analysis: DailyNutritionAnalysis | null): void => {
+      if (generation === this.analysisGeneration) { this.analysis = analysis; }
+    }, (): void => {});
+  }
+
+  private analysisSummary(): string {
+    return this.analysis === null ? mealAdvice(this.today.summary) : this.analysis.summary;
+  }
+
+  private analysisSuggestions(): string[] {
+    return this.analysis === null ? [] : this.analysis.suggestions;
   }
 
   private historyCalories(record: MealRecord): string {
@@ -474,8 +499,11 @@ export struct HealthMealPanel {
         this.metric({ caption: '碳水', amount: this.today.summary.carbs, unit: 'g',
           missing: this.today.summary.missingCarbs, count: this.today.foodCount })
       }.width('100%')
-      Text('营养建议').fontSize(14).fontWeight(FontWeight.Medium).fontColor(AppTheme.text('#11182F'))
-      Text(mealAdvice(this.today.summary)).fontSize(13).lineHeight(20).fontColor(AppTheme.text('#5B6472'))
+      Text('营养分析').fontSize(14).fontWeight(FontWeight.Medium).fontColor(AppTheme.text('#11182F'))
+      Text(this.analysisSummary()).fontSize(13).lineHeight(20).fontColor(AppTheme.text('#5B6472'))
+      ForEach(this.analysisSuggestions(), (suggestion: string) => {
+        Text('· ' + suggestion).fontSize(13).lineHeight(20).fontColor(AppTheme.text('#5B6472'))
+      }, (suggestion: string): string => suggestion)
       Button('补记一餐', { buttonStyle: ButtonStyleMode.NORMAL }).height(42).width('100%').enabled(!this.busy)
         .onClick((): void => { this.startCreate(); })
     }
