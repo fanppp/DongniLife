@@ -1,22 +1,13 @@
 // 身份分区合并的真实执行验证（node 直跑 MealRecordStore.mergePartitions，不依赖 hypium 运行器）。
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import { stripTypeScriptTypes } from 'node:module';
+import { registerHooks } from 'node:module';
 
-const root = new URL('../entry/src/main/ets/', import.meta.url);
-const read = (rel) => fs.readFile(new URL(rel, root), 'utf8');
-// 去掉 import/export-from 行（符号由 globalThis 注入），再剥 TS 类型。
-const strip = (src) => stripTypeScriptTypes(src
-  .replace(/^import\s+\{[^}]*\}\s+from\s+'[^']+';\s*$/gm, '')
-  .replace(/^import type\s+\{[^}]*\}\s+from\s+'[^']+';\s*$/gm, ''), { mode: 'strip' });
-const load = async (src) => import(`data:text/javascript;base64,${Buffer.from(strip(src)).toString('base64')}`);
-
-const { copyMeal, localMealDate, MEAL_CATEGORIES } = await load(await read('domain/health/MealModels.ts'));
-const { parseFlexibleMealTime } = await load(await read('domain/health/MealTime.ts'));
-Object.assign(globalThis, { copyMeal, localMealDate, MEAL_CATEGORIES, parseFlexibleMealTime });
-const { canonicalMealTime, findMealDuplicates, validateMealDraft } = await load(await read('domain/health/MealPolicies.ts'));
-Object.assign(globalThis, { canonicalMealTime, findMealDuplicates, validateMealDraft });
-const { MealRecordStore } = await load(await read('services/health/MealRecordStore.ts'));
+const hook = registerHooks({ resolve(specifier, context, next) {
+  if (/\.(ets|ts)$/.test(context.parentURL ?? '') && specifier.startsWith('.') && !/\.[a-z]+$/.test(specifier)) return next(specifier + '.ts', context);
+  return next(specifier, context);
+} });
+const { MealRecordStore } = await import('../entry/src/main/ets/services/health/MealRecordStore.ts');
+hook.deregister();
 
 class Mem { constructor() { this.document = { records: [], deletedSourceKeys: [] }; }
   load() { return JSON.parse(JSON.stringify(this.document)); }

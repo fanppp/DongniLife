@@ -54,6 +54,7 @@ export interface AgentRunRequest {
   scope: AgentScope;
   imageDataUrls?: string[];
   imagePaths?: string[];
+  withoutHistory?: boolean;
 }
 
 /**

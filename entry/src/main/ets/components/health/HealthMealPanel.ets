@@ -3,17 +3,49 @@ import {
   MEAL_CATEGORIES, MealAttachment, MealDaySummary, MealDraft, MealFood, MealRecord, copyMeal,
   localMealDate, mealAdvice, mealCategoryLabel, summarizeMeals
 } from '../../domain/health/MealModels';
+import { findNutrient, NUTRIENT_IDS, NUTRIENT_LABELS, NUTRIENT_SOURCE_LABELS, NUTRIENT_UNITS } from '../../domain/health/NutritionModels';
+import { nutrientValue } from '../../domain/health/NutritionModels';
+import type { NutrientId, NutrientSourceKind, NutrientValue } from '../../domain/health/NutritionModels';
+import { formatAmount, localDateTimeLabel, parseLocalDateTime, shiftDateKey } from '../../domain/health/HealthFormat';
+import type { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
+import type { WeightRecord, WeightSaveInput } from '../../domain/health/WeightModels';
 import { AppTheme } from '../../utils/AppTheme';
 import { GalleryPreviewImage } from '../GalleryPreviewImage';
+import { HealthWeightPanel } from './HealthWeightPanel';
+import { HealthReportPanel } from './HealthReportPanel';
 
-function localMealDateTime(date: Date): string {
-  return localMealDate(date) + ' ' + date.getHours().toString().padStart(2, '0') + ':' +
-    date.getMinutes().toString().padStart(2, '0');
+const TAB_DIET: number = 0;
+const TAB_WEIGHT: number = 1;
+const TAB_REPORT: number = 2;
+interface HealthTab { index: number; label: string; }
+const HEALTH_TABS: HealthTab[] = [{ index: TAB_DIET, label: '饮食' }, { index: TAB_WEIGHT, label: '体重' }, { index: TAB_REPORT, label: '报告' }];
+const PREVIOUS_STEP: number = -1;
+const NEXT_STEP: number = 1;
+const WEIGHTS_NOT_LOADED: number = -1;
+const RECORD_SOURCE_MANUAL: string = 'manual';
+const SOURCE_KEY_SEPARATOR: string = ':';
+const BREAKFAST_START_HOUR: number = 5;
+const LUNCH_START_HOUR: number = 10;
+const SNACK_START_HOUR: number = 14;
+const DINNER_START_HOUR: number = 17;
+const LATE_START_HOUR: number = 21;
+const MICRO_NUTRIENT_IDS: NutrientId[] = ['sugars', 'saturatedFat', 'fiber', 'monounsaturatedFat', 'polyunsaturatedFat', 'transFat',
+  'cholesterol', 'sodium', 'potassium', 'calcium', 'magnesium', 'iron', 'zinc', 'phosphorus', 'vitaminC', 'vitaminA', 'vitaminD',
+  'vitaminB6', 'vitaminB12', 'niacin'];
+const MICRO_COLUMN_WIDTH: string = '50%';
+const MICRO_SECTION_LABEL: string = '微量营养素（糖、脂肪酸、纤维、矿物质、维生素等）';
+const GRAM_UNIT: string = 'g';
+const SOURCE_USER: NutrientSourceKind = 'user';
+
+function inferCategory(hour: number): string {
+  if (hour < BREAKFAST_START_HOUR || hour >= LATE_START_HOUR) { return 'late'; }
+  if (hour < LUNCH_START_HOUR) { return 'breakfast'; }
+  if (hour < SNACK_START_HOUR) { return 'lunch'; }
+  return hour < DINNER_START_HOUR ? 'snack' : 'dinner';
 }
 
-function mealTimeLabel(timestamp: string): string {
-  const date = new Date(timestamp);
-  return Number.isFinite(date.getTime()) ? localMealDateTime(date) : timestamp;
+function itemUnit(id: NutrientId): string {
+  return NUTRIENT_UNITS[id];
 }
 
 function mealNumericInput(input: string, label: string): number | undefined {
@@ -27,52 +59,65 @@ function mealNumericInput(input: string, label: string): number | undefined {
 }
 
 function mealMetric(value: number | undefined, unit: string): string {
-  return value === undefined ? '未知' : value.toFixed(1).replace(/\.0$/, '') + ' ' + unit;
+  return value === undefined ? '未知' : formatAmount(value) + ' ' + unit;
 }
 
 @Observed
 class HealthMealFoodEdit {
   key: string;
-  original: MealFood;
+  original: MealFood | undefined;
   foodName: string;
   portionText: string;
-  calorieText: string;
-  proteinText: string;
-  fatText: string;
-  carbText: string;
+  gramText: string;
+  private readonly texts: Map<NutrientId, string> = new Map<NutrientId, string>();
 
-  constructor(key: string, food: MealFood) {
+  constructor(key: string, food: MealFood | undefined) {
     this.key = key;
     this.original = food;
-    this.foodName = food.name;
-    this.portionText = food.portion;
-    this.calorieText = food.calories?.toString() ?? '';
-    this.proteinText = food.protein?.toString() ?? '';
-    this.fatText = food.fat?.toString() ?? '';
-    this.carbText = food.carbs?.toString() ?? '';
+    this.foodName = food === undefined ? '' : food.name;
+    this.portionText = food === undefined ? '' : food.portion;
+    this.gramText = food !== undefined && food.amount !== undefined && food.amount.unit === GRAM_UNIT ?
+      food.amount.amount.toString() : '';
+    for (const id of NUTRIENT_IDS) {
+      const item = food === undefined ? undefined : findNutrient(food.nutrients, id);
+      this.texts.set(id, item === undefined ? '' : item.value.toString());
+    }
+  }
+
+  textOf(id: NutrientId): string {
+    return this.texts.get(id) ?? '';
+  }
+
+  setText(id: NutrientId, text: string): void {
+    this.texts.set(id, text);
   }
 
   toFood(): MealFood {
     const name = this.foodName.trim();
     if (name.length === 0) { throw new Error('请填写每项食物名称，或移除空白项。'); }
-    const calories = mealNumericInput(this.calorieText, '热量');
-    const protein = mealNumericInput(this.proteinText, '蛋白质');
-    const fat = mealNumericInput(this.fatText, '脂肪');
-    const carbs = mealNumericInput(this.carbText, '碳水');
-    const keepsEstimate = this.original.nutritionSource === 'estimate' && (
-      (calories !== undefined && calories === this.original.calories) ||
-      (protein !== undefined && protein === this.original.protein) ||
-      (fat !== undefined && fat === this.original.fat) ||
-      (carbs !== undefined && carbs === this.original.carbs));
-    let nutritionSource = 'unknown';
-    if (keepsEstimate) { nutritionSource = 'estimate'; }
-    else if (calories !== undefined || protein !== undefined || fat !== undefined || carbs !== undefined) {
-      nutritionSource = 'user';
+    const values: NutrientValue[] = [];
+    for (const id of NUTRIENT_IDS) {
+      const text = this.textOf(id).trim();
+      if (text.length === 0) { continue; }
+      const number = mealNumericInput(text, NUTRIENT_LABELS[id]);
+      if (number === undefined) { continue; }
+      const item = this.original === undefined ? undefined : findNutrient(this.original.nutrients, id);
+      const unchanged = item !== undefined && item.value === number;
+      values.push(nutrientValue(id, number, unchanged ? item.source : SOURCE_USER));
     }
-    return {
-      name: name, portion: this.portionText.trim(), calories: calories,
-      protein: protein, fat: fat, carbs: carbs, nutritionSource: nutritionSource
-    };
+    const nutritionSource = this.original === undefined ? 'unknown' : this.original.nutritionSource;
+    const food: MealFood = { name: name, portion: this.portionText.trim(), nutritionSource: nutritionSource };
+    if (values.length > 0) food.nutrients = values;
+    const gramText = this.gramText.trim();
+    if (gramText.length > 0) {
+      const grams = mealNumericInput(gramText, '克数');
+      if (grams === undefined || grams <= 0) { throw new Error('克数请输入大于 0 的数字。'); }
+      food.amount = { amount: grams, unit: GRAM_UNIT };
+    } else if (this.original !== undefined && this.original.amount !== undefined) {
+      food.amount = this.original.amount;
+    }
+    if (this.original !== undefined && this.original.dish !== undefined) food.dish = this.original.dish;
+    return food;
   }
 }
 
@@ -100,21 +145,42 @@ interface HealthMealMetric {
   count: number;
 }
 
+interface HealthMicroMetric {
+  id: NutrientId;
+}
+
 @Component
 struct HealthMealFoodEditor {
   @ObjectLink food: HealthMealFoodEdit;
   @Prop busy: boolean = false;
   onRemove: () => void = (): void => {};
+  @State private microExpanded: boolean = false;
 
-  @Builder field($$: HealthMealInput) {
+  @Builder
+  field($$: HealthMealInput) {
     Column({ space: 4 }) {
       Text($$.label).fontSize(12).fontColor(AppTheme.text('#5B6472'))
-      TextInput({ text: $$.text, placeholder: $$.label })
+      TextInput({ text: $$.text, placeholder: '未知可留空' })
         .height(42)
         .fontSize(14)
         .backgroundColor(AppTheme.inputBackground())
         .accessibilityText($$.label)
         .onChange($$.onChange)
+    }
+    .alignItems(HorizontalAlign.Start)
+    .layoutWeight(1)
+  }
+
+  @Builder
+  microField($$: HealthMicroMetric) {
+    Column({ space: 4 }) {
+      Text(NUTRIENT_LABELS[$$.id]).fontSize(12).fontColor(AppTheme.text('#5B6472'))
+      TextInput({ text: this.food.textOf($$.id), placeholder: '未知可留空' })
+        .height(40)
+        .fontSize(14)
+        .backgroundColor(AppTheme.inputBackground())
+        .accessibilityText(NUTRIENT_LABELS[$$.id])
+        .onChange((text: string): void => { this.food.setText($$.id, text); })
     }
     .alignItems(HorizontalAlign.Start)
     .layoutWeight(1)
@@ -127,34 +193,45 @@ struct HealthMealFoodEditor {
         Button('移除食物', { buttonStyle: ButtonStyleMode.TEXTUAL })
           .height(40)
           .fontColor(AppTheme.text('#CC3948'))
+          .enabled(!this.busy)
           .onClick(this.onRemove)
       }.width('100%')
       Row({ space: 8 }) {
         this.field({ label: '名称', text: this.food.foodName, onChange: (text: string): void => {
           this.food.foodName = text;
         } })
-        this.field({ label: '份量', text: this.food.portionText, onChange: (text: string): void => {
+        this.field({ label: '份量（原文）', text: this.food.portionText, onChange: (text: string): void => {
           this.food.portionText = text;
         } })
-      }.width('100%')
-      Row({ space: 8 }) {
-        this.field({ label: '热量（kcal）', text: this.food.calorieText, onChange: (text: string): void => {
-          this.food.calorieText = text;
-        } })
-        this.field({ label: '蛋白质（g）', text: this.food.proteinText, onChange: (text: string): void => {
-          this.food.proteinText = text;
+        this.field({ label: '克数', text: this.food.gramText, onChange: (text: string): void => {
+          this.food.gramText = text;
         } })
       }.width('100%')
       Row({ space: 8 }) {
-        this.field({ label: '脂肪（g）', text: this.food.fatText, onChange: (text: string): void => {
-          this.food.fatText = text;
+        this.field({ label: '热量（kcal）', text: this.food.textOf('calories'), onChange: (text: string): void => {
+          this.food.setText('calories', text);
         } })
-        this.field({ label: '碳水（g）', text: this.food.carbText, onChange: (text: string): void => {
-          this.food.carbText = text;
+        this.field({ label: '蛋白质（g）', text: this.food.textOf('protein'), onChange: (text: string): void => {
+          this.food.setText('protein', text);
         } })
       }.width('100%')
-      if (this.food.original.nutritionSource === 'estimate') {
-        Text('保留的原营养估值仍标为估算。').fontSize(12).fontColor(AppTheme.text('#5B6472'))
+      Row({ space: 8 }) {
+        this.field({ label: '脂肪（g）', text: this.food.textOf('fat'), onChange: (text: string): void => {
+          this.food.setText('fat', text);
+        } })
+        this.field({ label: '碳水（g）', text: this.food.textOf('carbs'), onChange: (text: string): void => {
+          this.food.setText('carbs', text);
+        } })
+      }.width('100%')
+      Button(this.microExpanded ? '收起微量营养素' : MICRO_SECTION_LABEL, { buttonStyle: ButtonStyleMode.TEXTUAL })
+        .height(36)
+        .onClick((): void => { this.microExpanded = !this.microExpanded; })
+      if (this.microExpanded) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(MICRO_NUTRIENT_IDS, (id: NutrientId) => {
+            this.microField({ id: id })
+          }, (id: NutrientId): string => id)
+        }.width('100%')
       }
     }
     .width('100%')
@@ -172,10 +249,19 @@ export struct HealthMealPanel {
   onSave: (id: string, draft: MealDraft, imageUris: string[]) => Promise<void> = async (): Promise<void> => {};
   onDelete: (id: string) => Promise<void> = async (): Promise<void> => {};
   onPickImages: () => Promise<string[]> = async (): Promise<string[]> => [];
+  loadWeights: () => Promise<WeightRecord[]> = async (): Promise<WeightRecord[]> => [];
+  saveWeight: (id: string, version: number, input: WeightSaveInput) => Promise<WeightRecord | null> =
+    async (_id: string, _version: number, _input: WeightSaveInput): Promise<WeightRecord | null> => null;
+  deleteWeight: (id: string) => Promise<void> = async (): Promise<void> => {};
+  loadReport: (type: ReportPeriodType, anchor: string) => Promise<HealthReport> =
+    async (_type: ReportPeriodType, _anchor: string): Promise<HealthReport> => { throw new Error('健康报告服务未就绪'); };
+  mealRecordsRevision: number = 0;
+  weightRecordsRevision: number = 0;
 
   @State private selectedId: string = '';
   @State private sheetVisible: boolean = false;
   @State private editing: boolean = false;
+  @State private creating: boolean = false;
   @State private busy: boolean = false;
   @State private errorText: string = '';
   @State private selectedCategory: string = '';
@@ -184,7 +270,14 @@ export struct HealthMealPanel {
   @State private editImages: HealthMealImage[] = [];
   @State private expandedImage: string = '';
   @State private today: HealthMealDailySummary = { summary: summarizeMeals([], ''), foodCount: 0 };
+  @State private selectedTab: number = TAB_DIET;
+  @State private selectedDate: string = localMealDate(new Date());
+  @State private microExpanded: boolean = false;
+  @State private weights: WeightRecord[] = [];
+  @State private weightsLoading: boolean = false;
+  @State private weightsError: string = '';
   private nextFoodKey: number = 0;
+  private weightsRevisionLoaded: number = WEIGHTS_NOT_LOADED;
 
   aboutToAppear(): void {
     this.updateToday();
@@ -194,17 +287,40 @@ export struct HealthMealPanel {
     return this.records.find((record: MealRecord): boolean => record.id === this.selectedId);
   }
 
-  private orderedMeals(): MealRecord[] {
-    return this.records.slice().sort((left: MealRecord, right: MealRecord): number =>
-      new Date(right.eatenAt).getTime() - new Date(left.eatenAt).getTime());
+  private dayMeals(): MealRecord[] {
+    const date = this.selectedDate;
+    return this.records.filter((record: MealRecord): boolean => localMealDate(record.eatenAt) === date)
+      .sort((left: MealRecord, right: MealRecord): number => left.eatenAt.localeCompare(right.eatenAt));
+  }
+
+  /** 不在所选日期的记录：始终列出，避免切换到某一天后看起来像记录丢了。 */
+  private otherMeals(): MealRecord[] {
+    const date = this.selectedDate;
+    return this.records.filter((record: MealRecord): boolean => localMealDate(record.eatenAt) !== date)
+      .sort((left: MealRecord, right: MealRecord): number => right.eatenAt.localeCompare(left.eatenAt));
   }
 
   private updateToday(): void {
-    const date = localMealDate(new Date());
+    const date = this.selectedDate;
     const summary = summarizeMeals(this.records, date);
     const foodCount = this.records.filter((record: MealRecord): boolean => localMealDate(record.eatenAt) === date)
       .reduce((count: number, record: MealRecord): number => count + record.foods.length, 0);
     this.today = { summary: summary, foodCount: foodCount };
+  }
+
+  private microTotals(): NutrientValue[] {
+    const totals: NutrientValue[] = [];
+    for (const id of MICRO_NUTRIENT_IDS) {
+      let sum: number | undefined = undefined;
+      for (const record of this.dayMeals()) {
+        for (const food of record.foods) {
+          const item = findNutrient(food.nutrients, id);
+          if (item !== undefined) sum = (sum ?? 0) + item.value;
+        }
+      }
+      if (sum !== undefined) totals.push(nutrientValue(id, sum, SOURCE_USER));
+    }
+    return totals;
   }
 
   private historyCalories(record: MealRecord): string {
@@ -212,13 +328,11 @@ export struct HealthMealPanel {
     if (foods.length === 0) { return '热量未知'; }
     const total = foods.reduce((sum: number, food: MealFood): number => sum + (food.calories ?? 0), 0);
     const estimate = foods.some((food: MealFood): boolean => food.nutritionSource === 'estimate');
-    return '已知 ' + mealMetric(total, 'kcal') + (estimate ? ' · 含估算' : '');
+    return '已记录 ' + mealMetric(total, 'kcal') + (estimate ? ' · 含估算' : '');
   }
 
   private addFood(): void {
-    this.editFoods = this.editFoods.concat([
-      new HealthMealFoodEdit((++this.nextFoodKey).toString(), { name: '', portion: '', nutritionSource: 'unknown' })
-    ]);
+    this.editFoods = this.editFoods.concat([new HealthMealFoodEdit((++this.nextFoodKey).toString(), undefined)]);
   }
 
   private removeFood(key: string): void {
@@ -228,6 +342,7 @@ export struct HealthMealPanel {
   private openMeal(id: string): void {
     this.selectedId = id;
     this.editing = false;
+    this.creating = false;
     this.errorText = '';
     this.expandedImage = '';
     this.sheetVisible = true;
@@ -236,14 +351,30 @@ export struct HealthMealPanel {
   private startEdit(record: MealRecord): void {
     const meal = copyMeal(record);
     this.selectedCategory = meal.category;
-    this.eatenText = mealTimeLabel(meal.eatenAt);
+    this.eatenText = localDateTimeLabel(meal.eatenAt);
     this.editFoods = meal.foods.map((food: MealFood): HealthMealFoodEdit =>
       new HealthMealFoodEdit((++this.nextFoodKey).toString(), food));
     this.editImages = meal.attachments.map((attachment: MealAttachment): HealthMealImage =>
       ({ uri: attachment.path, retained: true }));
     this.errorText = '';
     this.expandedImage = '';
+    this.creating = false;
     this.editing = true;
+  }
+
+  private startCreate(): void {
+    const now = new Date();
+    this.selectedId = '';
+    this.selectedCategory = inferCategory(now.getHours());
+    this.eatenText = this.selectedDate + ' ' + now.getHours().toString().padStart(2, '0') + ':' +
+      now.getMinutes().toString().padStart(2, '0');
+    this.editFoods = [new HealthMealFoodEdit((++this.nextFoodKey).toString(), undefined)];
+    this.editImages = [];
+    this.errorText = '';
+    this.expandedImage = '';
+    this.sheetVisible = true;
+    this.editing = false;
+    this.creating = true;
   }
 
   private removeImage(uri: string): void {
@@ -271,40 +402,35 @@ export struct HealthMealPanel {
     }
   }
 
-  private editedMealTime(original: string): string {
+  private editedMealTime(): string {
     const text = this.eatenText.trim();
-    if (text === mealTimeLabel(original)) { return original; }
-    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(text)) {
-      throw new Error('请按 YYYY-MM-DD HH:mm 填写用餐时间。');
-    }
-    const date = new Date(text.replace(' ', 'T') + ':00');
-    if (!Number.isFinite(date.getTime()) || localMealDateTime(date) !== text) {
-      throw new Error('请选择有效的用餐日期和时间。');
-    }
-    return date.toISOString();
+    const parsed = parseLocalDateTime(text);
+    if (parsed === undefined) { throw new Error('请按 YYYY-MM-DD HH:mm 填写有效的用餐时间。'); }
+    return parsed;
   }
 
   private async saveMeal(): Promise<void> {
     const record = this.currentMeal();
-    if (this.busy || record === undefined) { return; }
+    if (this.busy || (!this.creating && record === undefined)) { return; }
     this.busy = true;
     this.errorText = '';
     try {
       if (this.editFoods.length === 0) { throw new Error('请至少添加一项食物。'); }
       const draft: MealDraft = {
         category: this.selectedCategory,
-        eatenAt: this.editedMealTime(record.eatenAt),
+        eatenAt: this.editedMealTime(),
         foods: this.editFoods.map((food: HealthMealFoodEdit): MealFood => food.toFood()),
-        attachments: record.attachments.filter((item: MealAttachment): boolean =>
+        attachments: (record === undefined ? [] : record.attachments).filter((item: MealAttachment): boolean =>
           this.editImages.some((image: HealthMealImage): boolean => image.retained && image.uri === item.path)),
-        source: record.source,
-        sourceKey: record.sourceKey,
-        notes: record.notes
+        source: record === undefined ? RECORD_SOURCE_MANUAL : record.source,
+        sourceKey: record === undefined ? RECORD_SOURCE_MANUAL + SOURCE_KEY_SEPARATOR + new Date().getTime().toString() : record.sourceKey,
+        notes: record === undefined ? undefined : record.notes
       };
       const images = this.editImages.filter((image: HealthMealImage): boolean => !image.retained)
         .map((image: HealthMealImage): string => image.uri);
-      await this.onSave(record.id, draft, images);
+      await this.onSave(record === undefined ? '' : record.id, draft, images);
       this.editing = false;
+      this.creating = false;
       this.expandedImage = '';
       this.sheetVisible = false;
     } catch (error) {
@@ -337,6 +463,36 @@ export struct HealthMealPanel {
     }
   }
 
+  private async refreshWeights(): Promise<void> {
+    this.weightsLoading = true;
+    this.weightsError = '';
+    try {
+      const records = await this.loadWeights();
+      this.weights = records;
+      this.weightsRevisionLoaded = this.weightRecordsRevision;
+    } catch (error) {
+      this.weightsError = (error as Error).message || '读取失败';
+    } finally {
+      this.weightsLoading = false;
+    }
+  }
+
+  private onTabShown(index: number): void {
+    this.selectedTab = index;
+    if (index === TAB_WEIGHT && (this.weightsRevisionLoaded !== this.weightRecordsRevision || this.weightsError.length > 0)) {
+      this.refreshWeights();
+    }
+  }
+
+  private shiftDay(direction: number): void {
+    this.selectedDate = shiftDateKey(this.selectedDate, direction);
+    this.updateToday();
+  }
+
+  private reportRevision(): number {
+    return this.mealRecordsRevision + this.weightRecordsRevision;
+  }
+
   @Builder metric($$: HealthMealMetric) {
     Column({ space: 4 }) {
       Text($$.caption).fontSize(12).fontColor(AppTheme.text('#5B6472'))
@@ -348,14 +504,31 @@ export struct HealthMealPanel {
     .alignItems(HorizontalAlign.Start)
   }
 
+  @Builder microRow($$: HealthMicroMetric) {
+    Text(NUTRIENT_LABELS[$$.id] + '  ' + this.microTotalLabel($$.id)).fontSize(13).fontColor(AppTheme.text('#5B6472'))
+  }
+
+  private microTotalLabel(id: NutrientId): string {
+    let sum: number | undefined = undefined;
+    for (const item of this.microTotals()) {
+      if (item.id === id) sum = item.value;
+    }
+    return sum === undefined ? '暂无数据' : formatAmount(sum) + ' ' + itemUnit(id);
+  }
+
   @Builder dailySummary() {
     Column({ space: 14 }) {
       Row({ space: 8 }) {
-        Text('今日营养').fontSize(18).fontWeight(FontWeight.Bold).fontColor(AppTheme.text('#11182F'))
-        Text(this.today.summary.mealCount.toString() + ' 餐 · 已知合计' +
-          (this.today.summary.estimated ? ' · 含估算' : ''))
-          .fontSize(12).fontColor(AppTheme.text('#5B6472'))
+        Button('‹', { buttonStyle: ButtonStyleMode.NORMAL }).height(36).width(40)
+          .onClick((): void => { this.shiftDay(PREVIOUS_STEP); })
+        Text(this.selectedDate === localMealDate(new Date()) ? '今天 · ' + this.selectedDate : this.selectedDate)
+          .fontSize(16).fontWeight(FontWeight.Bold).fontColor(AppTheme.text('#11182F')).layoutWeight(1).textAlign(TextAlign.Center)
+        Button('›', { buttonStyle: ButtonStyleMode.NORMAL }).height(36).width(40)
+          .onClick((): void => { this.shiftDay(NEXT_STEP); })
       }.width('100%')
+      Text(this.today.summary.mealCount.toString() + ' 餐 · 已记录合计' +
+        (this.today.summary.estimated ? ' · 含估算' : ''))
+        .fontSize(12).fontColor(AppTheme.text('#5B6472')).width('100%')
       Row({ space: 12 }) {
         this.metric({ caption: '热量', amount: this.today.summary.calories, unit: 'kcal',
           missing: this.today.summary.missingCalories, count: this.today.foodCount })
@@ -368,8 +541,22 @@ export struct HealthMealPanel {
         this.metric({ caption: '碳水', amount: this.today.summary.carbs, unit: 'g',
           missing: this.today.summary.missingCarbs, count: this.today.foodCount })
       }.width('100%')
+      Button(this.microExpanded ? '收起微量营养素' : MICRO_SECTION_LABEL, { buttonStyle: ButtonStyleMode.TEXTUAL })
+        .height(36)
+        .onClick((): void => { this.microExpanded = !this.microExpanded; })
+      if (this.microExpanded) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(MICRO_NUTRIENT_IDS, (id: NutrientId) => {
+            Column() {
+              this.microRow({ id: id })
+            }.width(MICRO_COLUMN_WIDTH).padding({ top: 2, bottom: 2 })
+          }, (id: NutrientId): string => id)
+        }.width('100%')
+      }
       Text('营养建议').fontSize(14).fontWeight(FontWeight.Medium).fontColor(AppTheme.text('#11182F'))
       Text(mealAdvice(this.today.summary)).fontSize(13).lineHeight(20).fontColor(AppTheme.text('#5B6472'))
+      Button('补记一餐', { buttonStyle: ButtonStyleMode.NORMAL }).height(42).width('100%').enabled(!this.busy)
+        .onClick((): void => { this.startCreate(); })
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -384,7 +571,7 @@ export struct HealthMealPanel {
         Row({ space: 8 }) {
           Text(mealCategoryLabel(record.category)).fontSize(14).fontWeight(FontWeight.Medium)
             .fontColor(AppTheme.text('#008866'))
-          Text(mealTimeLabel(record.eatenAt)).fontSize(12).fontColor(AppTheme.text('#5B6472'))
+          Text(localDateTimeLabel(record.eatenAt)).fontSize(12).fontColor(AppTheme.text('#5B6472'))
         }.width('100%')
         Text(record.foods.map((food: MealFood): string => food.name).join('、'))
           .fontSize(15).fontColor(AppTheme.text('#11182F')).maxLines(2)
@@ -415,19 +602,44 @@ export struct HealthMealPanel {
     .onClick((): void => { this.expandedImage = this.expandedImage === uri ? '' : uri; })
   }
 
+  @Builder nutrientLine(food: MealFood) {
+    Column({ space: 2 }) {
+      Text('热量 ' + mealMetric(food.calories, 'kcal') + '  ·  蛋白质 ' + mealMetric(food.protein, 'g'))
+        .fontSize(13).fontColor(AppTheme.text('#5B6472'))
+      Text('脂肪 ' + mealMetric(food.fat, 'g') + '  ·  碳水 ' + mealMetric(food.carbs, 'g'))
+        .fontSize(13).fontColor(AppTheme.text('#5B6472'))
+      ForEach(this.foodMicroValues(food), (item: NutrientValue) => {
+        Text(NUTRIENT_LABELS[item.id] + ' ' + formatAmount(item.value) + ' ' + item.unit + ' · ' + NUTRIENT_SOURCE_LABELS[item.source])
+          .fontSize(12).fontColor(AppTheme.text('#5B6472'))
+      }, (item: NutrientValue): string => item.id)
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  private foodMicroValues(food: MealFood): NutrientValue[] {
+    return (food.nutrients ?? []).filter((item: NutrientValue): boolean => MICRO_NUTRIENT_IDS.indexOf(item.id) >= 0);
+  }
+
+  private foodSourceLabel(food: MealFood): string {
+    const sources: string[] = [];
+    for (const item of food.nutrients ?? []) {
+      const label = NUTRIENT_SOURCE_LABELS[item.source];
+      if (sources.indexOf(label) < 0) sources.push(label);
+    }
+    return sources.length === 0 ? '营养未知' : sources.join('、');
+  }
+
   @Builder savedMeal(record: MealRecord) {
-    Text('用餐时间  ' + mealTimeLabel(record.eatenAt)).fontSize(14).fontColor(AppTheme.text('#11182F'))
+    Text('用餐时间  ' + localDateTimeLabel(record.eatenAt)).fontSize(14).fontColor(AppTheme.text('#11182F'))
     ForEach(record.foods, (food: MealFood) => {
       Column({ space: 6 }) {
-        Text(food.name + (food.portion.length > 0 ? ' · ' + food.portion : ''))
+        Text(food.name + (food.portion.length > 0 ? ' · ' + food.portion : '') + (food.amount === undefined ? '' :
+          ' · ' + formatAmount(food.amount.amount) + food.amount.unit))
           .fontSize(15).fontWeight(FontWeight.Medium).fontColor(AppTheme.text('#11182F'))
-        Text('热量 ' + mealMetric(food.calories, 'kcal') + '  ·  蛋白质 ' + mealMetric(food.protein, 'g'))
-          .fontSize(13).fontColor(AppTheme.text('#5B6472'))
-        Text('脂肪 ' + mealMetric(food.fat, 'g') + '  ·  碳水 ' + mealMetric(food.carbs, 'g'))
-          .fontSize(13).fontColor(AppTheme.text('#5B6472'))
+        this.nutrientLine(food)
         if (food.nutritionSource === 'estimate') {
           Text('含估算').fontSize(12).fontColor(AppTheme.text('#A76313'))
         }
+        Text('来源：' + this.foodSourceLabel(food)).fontSize(12).fontColor(AppTheme.text('#5B6472'))
       }
       .width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(14)
       .backgroundColor(AppTheme.background(Color.White))
@@ -486,19 +698,21 @@ export struct HealthMealPanel {
     Button('添加图片', { buttonStyle: ButtonStyleMode.NORMAL }).height(42).enabled(!this.busy)
       .onClick((): void => { this.pickImages(); })
     Row({ space: 8 }) {
-      Button('取消编辑', { buttonStyle: ButtonStyleMode.NORMAL }).layoutWeight(1)
-        .onClick((): void => { this.editing = false; this.errorText = ''; this.expandedImage = ''; })
-      Button(this.busy ? '处理中…' : '保存更新').layoutWeight(1)
+      Button('取消', { buttonStyle: ButtonStyleMode.NORMAL }).layoutWeight(1)
+        .onClick((): void => {
+          this.editing = false; this.creating = false; this.errorText = ''; this.expandedImage = ''; this.sheetVisible = false;
+        })
+      Button(this.busy ? '处理中…' : (this.creating ? '保存记录' : '保存更新')).layoutWeight(1)
         .onClick((): void => { this.saveMeal(); })
     }.width('100%').enabled(!this.busy)
   }
 
   @Builder mealDetail(record: MealRecord) {
-    Text((this.editing ? '编辑' : '') + mealCategoryLabel(record.category))
+    Text(mealCategoryLabel(record.category))
       .fontSize(22).fontWeight(FontWeight.Bold).fontColor(AppTheme.text('#11182F'))
-    Text('首次记录  ' + mealTimeLabel(record.createdAt)).fontSize(12).fontColor(AppTheme.text('#5B6472'))
+    Text('首次记录  ' + localDateTimeLabel(record.createdAt)).fontSize(12).fontColor(AppTheme.text('#5B6472'))
     if (record.updatedAt !== record.createdAt) {
-      Text('最近更新  ' + mealTimeLabel(record.updatedAt)).fontSize(12).fontColor(AppTheme.text('#5B6472'))
+      Text('最近更新  ' + localDateTimeLabel(record.updatedAt)).fontSize(12).fontColor(AppTheme.text('#5B6472'))
     }
     if (this.editing) {
       this.mealEditor()
@@ -513,7 +727,13 @@ export struct HealthMealPanel {
   @Builder detailSheet() {
     Scroll() {
       Column({ space: 10 }) {
-        if (this.currentMeal() !== undefined) {
+        if (this.creating) {
+          Text('补记一餐').fontSize(22).fontWeight(FontWeight.Bold).fontColor(AppTheme.text('#11182F'))
+          this.mealEditor()
+          if (this.errorText.length > 0) {
+            Text(this.errorText).fontSize(14).fontColor(AppTheme.text('#CC3948')).accessibilityDescription('操作未完成')
+          }
+        } else if (this.currentMeal() !== undefined) {
           this.mealDetail(this.currentMeal() as MealRecord)
         }
       }
@@ -522,17 +742,48 @@ export struct HealthMealPanel {
     }.width('100%').height('100%')
   }
 
-  build() {
+  @Builder dietTab() {
     Column({ space: 10 }) {
       this.dailySummary()
-      Text('用餐历史').fontSize(16).fontWeight(FontWeight.Medium).fontColor(AppTheme.text('#11182F'))
-        .margin({ top: 6 })
-      if (this.records.length === 0) {
-        Text('还没有用餐记录。').fontSize(13).fontColor(AppTheme.text('#5B6472'))
+      Text('当日用餐').fontSize(16).fontWeight(FontWeight.Medium).fontColor(AppTheme.text('#11182F'))
+      if (this.dayMeals().length === 0) {
+        Text('暂无数据').fontSize(13).fontColor(AppTheme.text('#5B6472'))
       }
-      ForEach(this.orderedMeals(), (record: MealRecord) => {
+      ForEach(this.dayMeals(), (record: MealRecord) => {
         this.historyCard(record)
       }, (record: MealRecord): string => record.id + '-' + record.updatedAt)
+      if (this.otherMeals().length > 0) {
+        Text('其他日期的记录 · ' + this.otherMeals().length.toString() + ' 餐').fontSize(16).fontWeight(FontWeight.Medium)
+          .fontColor(AppTheme.text('#11182F')).margin({ top: 6 })
+        ForEach(this.otherMeals(), (record: MealRecord) => {
+          this.historyCard(record)
+        }, (record: MealRecord): string => record.id + '-' + record.updatedAt)
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      Row({ space: 6 }) {
+        ForEach(HEALTH_TABS, (tab: HealthTab) => {
+          Button(tab.label, { buttonStyle: this.selectedTab === tab.index ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL })
+            .layoutWeight(1)
+            .height(38)
+            .onClick((): void => { this.onTabShown(tab.index); })
+        }, (tab: HealthTab): string => tab.label)
+      }.width('100%')
+      if (this.selectedTab === TAB_WEIGHT) {
+        HealthWeightPanel({ records: this.weights, loading: this.weightsLoading, loadError: this.weightsError,
+          onSave: (id: string, version: number, input: WeightSaveInput): Promise<WeightRecord | null> => this.saveWeight(id, version, input),
+          onDelete: (id: string): Promise<void> => this.deleteWeight(id),
+          onReload: (): void => { this.refreshWeights(); } })
+      } else if (this.selectedTab === TAB_REPORT) {
+        HealthReportPanel({ loadReport: this.loadReport, recordsRevision: this.reportRevision() })
+      } else {
+        this.dietTab()
+      }
     }
     .width('92%')
     .margin({ top: 16 })

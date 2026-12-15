@@ -12,6 +12,8 @@ import { createAgentModuleAdapter, AgentAdapterBundle } from '../../adapters/age
 import { RuntimeAgentTarget } from '../../adapters/agent/RuntimeAgentTarget';
 import { AgentTargetRegistry } from '../../adapters/agent/AgentTargetRegistry';
 import { AgentConcurrencyPort } from '../../agent-core/runtime/AgentRuntimeTypes';
+import { PhotoTimePort } from '../../ports/platform/PhotoTimePort';
+import { photoTakenAtIso } from '../../domain/health/PhotoTime';
 
 export interface AgentCompositionResult {
   directory: AgentDirectory;
@@ -49,10 +51,13 @@ export class AgentCompositionService {
     };
     let healthBundle = createAgentModuleAdapter(health, storage, filesDir, deps);
     let travelBundle = createAgentModuleAdapter(travel, storage, filesDir, deps);
+    const photoTime: PhotoTimePort = { takenAt: photoTakenAtIso };
     let healthTarget = new RuntimeAgentTarget(healthBundle.spec, healthBundle.runtimeSpec,
-      healthBundle.runtime, healthBundle.scopeFactory, undefined, (): Promise<void> => healthBundle.auditSubscriber.flush());
+      healthBundle.runtime, healthBundle.scopeFactory, undefined, (): Promise<void> => healthBundle.auditSubscriber.flush(),
+      (): void => healthBundle.refreshSystemPrompt(), photoTime);
     let travelTarget = new RuntimeAgentTarget(travelBundle.spec, travelBundle.runtimeSpec,
-      travelBundle.runtime, travelBundle.scopeFactory, undefined, (): Promise<void> => travelBundle.auditSubscriber.flush());
+      travelBundle.runtime, travelBundle.scopeFactory, undefined, (): Promise<void> => travelBundle.auditSubscriber.flush(),
+      (): void => travelBundle.refreshSystemPrompt(), photoTime);
     healthTarget.subscribe((event): void => { healthBundle.auditSubscriber.onEvent(event); });
     travelTarget.subscribe((event): void => { travelBundle.auditSubscriber.onEvent(event); });
     let targets = new AgentTargetRegistry();
@@ -62,3 +67,4 @@ export class AgentCompositionService {
       bundles: [healthBundle, travelBundle] };
   }
 }
+

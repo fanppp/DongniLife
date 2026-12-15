@@ -1,3 +1,11 @@
+import { ESTIMATABLE_NUTRIENT_IDS, NUTRIENT_SOURCE_KINDS, nutrientValue } from './NutritionModels';
+import type { NutrientId, NutrientSourceKind, NutrientValue } from './NutritionModels';
+
+export interface MealPortion {
+  amount: number;
+  unit: string;
+}
+
 export interface MealFood {
   name: string;
   portion: string;
@@ -6,6 +14,9 @@ export interface MealFood {
   fat?: number;
   carbs?: number;
   nutritionSource: string;
+  amount?: MealPortion;
+  dish?: string;
+  nutrients?: NutrientValue[];
 }
 
 export interface MealAttachment {
@@ -27,6 +38,15 @@ export interface MealRecord extends MealDraft {
   id: string;
   createdAt: string;
   updatedAt: string;
+  version: number;
+}
+
+export interface MealCompatValues {
+  calories: number | undefined;
+  protein: number | undefined;
+  fat: number | undefined;
+  carbs: number | undefined;
+  nutritionSource: string;
 }
 
 export interface MealDaySummary {
@@ -44,6 +64,13 @@ export interface MealDaySummary {
 }
 
 export const MEAL_CATEGORIES: string[] = ['breakfast', 'lunch', 'dinner', 'late', 'snack'];
+export const MEAL_NUTRITION_SOURCES: string[] = ['user', 'estimate', 'unknown', 'label'];
+export const MEAL_RECORD_VERSION_START: number = 1;
+
+const LEGACY_SOURCES: Record<string, NutrientSourceKind> = { user: 'user', estimate: 'estimate', label: 'label' };
+const SOURCE_PRIORITY: NutrientSourceKind[] = ['user', 'label', 'estimate'];
+/** 旧版本写入的来源若本版本已不认识，数值保留并按用户填写读取。 */
+const UNRECOGNISED_SOURCE_READS_AS: NutrientSourceKind = 'user';
 
 export function mealCategoryLabel(category: string): string {
   switch (category) {
@@ -63,6 +90,84 @@ export function localMealDate(value: string | Date): string {
     String(date.getMonth() + 1).padStart(2, '0'),
     String(date.getDate()).padStart(2, '0')
   ].join('-');
+}
+
+export function compatNutrient(food: MealFood, id: NutrientId): number | undefined {
+  switch (id) {
+    case 'calories': return food.calories;
+    case 'protein': return food.protein;
+    case 'fat': return food.fat;
+    case 'carbs': return food.carbs;
+    default: return undefined;
+  }
+}
+
+export function legacyFoodNutrients(food: MealFood): NutrientValue[] | undefined {
+  const source = LEGACY_SOURCES[food.nutritionSource];
+  if (source === undefined) return undefined;
+  const values: NutrientValue[] = [];
+  for (const id of ESTIMATABLE_NUTRIENT_IDS) {
+    const value = compatNutrient(food, id);
+    if (value !== undefined) values.push(nutrientValue(id, value, source));
+  }
+  return values;
+}
+
+export function foodNutrients(food: MealFood): NutrientValue[] {
+  if (food.nutrients !== undefined) return food.nutrients;
+  const legacy = legacyFoodNutrients(food);
+  return legacy ?? [];
+}
+
+export function findFoodNutrient(food: MealFood, id: NutrientId): number | undefined {
+  const item = food.nutrients === undefined ? undefined : food.nutrients.find((value: NutrientValue): boolean => value.id === id);
+  return item === undefined ? compatNutrient(food, id) : item.value;
+}
+
+export function dominantNutrientSource(values: NutrientValue[]): string {
+  for (const kind of SOURCE_PRIORITY) {
+    if (values.some((item: NutrientValue): boolean => item.source === kind)) return kind;
+  }
+  return 'unknown';
+}
+
+export function compatFromNutrients(values: NutrientValue[]): MealCompatValues {
+  const compat: MealCompatValues = { calories: undefined, protein: undefined, fat: undefined, carbs: undefined, nutritionSource: 'unknown' };
+  for (const item of values) {
+    if (item.id === 'calories') compat.calories = item.value;
+    else if (item.id === 'protein') compat.protein = item.value;
+    else if (item.id === 'fat') compat.fat = item.value;
+    else if (item.id === 'carbs') compat.carbs = item.value;
+  }
+  compat.nutritionSource = dominantNutrientSource(values);
+  return compat;
+}
+
+export function copyNutrientValues(values: NutrientValue[] | undefined): NutrientValue[] | undefined {
+  if (values === undefined) return undefined;
+  return values.map((item: NutrientValue): NutrientValue => {
+    const known = NUTRIENT_SOURCE_KINDS.indexOf(item.source) >= 0;
+    return { id: item.id, unit: item.unit, value: item.value, source: known ? item.source : UNRECOGNISED_SOURCE_READS_AS };
+  });
+}
+
+export function copyMealFood(food: MealFood): MealFood {
+  const copy: MealFood = {
+    name: food.name, portion: food.portion, calories: food.calories, protein: food.protein,
+    fat: food.fat, carbs: food.carbs, nutritionSource: food.nutritionSource
+  };
+  if (food.nutrients === undefined) {
+    const projected = legacyFoodNutrients(food);
+    if (projected !== undefined) copy.nutrients = projected;
+  } else {
+    copy.nutrients = copyNutrientValues(food.nutrients) ?? [];
+  }
+  if (MEAL_NUTRITION_SOURCES.indexOf(food.nutritionSource) < 0) {
+    copy.nutritionSource = dominantNutrientSource(copy.nutrients ?? []);
+  }
+  if (food.amount !== undefined) copy.amount = { amount: food.amount.amount, unit: food.amount.unit };
+  if (food.dish !== undefined) copy.dish = food.dish;
+  return copy;
 }
 
 export function summarizeMeals(records: MealRecord[], date: string): MealDaySummary {
@@ -127,10 +232,7 @@ export function copyMeal(record: MealRecord): MealRecord {
     id: record.id,
     category: record.category,
     eatenAt: record.eatenAt,
-    foods: record.foods.map<MealFood>((food: MealFood): MealFood => ({
-      name: food.name, portion: food.portion, calories: food.calories, protein: food.protein,
-      fat: food.fat, carbs: food.carbs, nutritionSource: food.nutritionSource
-    })),
+    foods: record.foods.map<MealFood>((food: MealFood): MealFood => copyMealFood(food)),
     attachments: record.attachments.map<MealAttachment>((item: MealAttachment): MealAttachment => ({
       path: item.path, hash: item.hash
     })),
@@ -138,6 +240,7 @@ export function copyMeal(record: MealRecord): MealRecord {
     sourceKey: record.sourceKey,
     notes: record.notes,
     createdAt: record.createdAt,
-    updatedAt: record.updatedAt
+    updatedAt: record.updatedAt,
+    version: record.version ?? MEAL_RECORD_VERSION_START
   };
 }

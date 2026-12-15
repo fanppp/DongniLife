@@ -3,6 +3,7 @@ import { DisposableResource } from '../ports/AgentPorts';
 export interface AgentScopeConfig {
   agentId: string;
   userId: string;
+  sessionId?: string;
   sessionNamespace: string;
   memoryNamespace: string;
   auditNamespace: string;
@@ -63,6 +64,7 @@ export class ResourceScope {
 export class AgentScope {
   readonly agentId: string;
   readonly userId: string;
+  readonly sessionId: string;
   readonly sessionNamespace: string;
   readonly memoryNamespace: string;
   readonly auditNamespace: string;
@@ -75,6 +77,7 @@ export class AgentScope {
   constructor(config: AgentScopeConfig, resources: ResourceScope = new ResourceScope()) {
     this.agentId = config.agentId;
     this.userId = config.userId;
+    this.sessionId = config.sessionId === undefined || config.sessionId.length === 0 ? config.sessionNamespace : config.sessionId;
     this.sessionNamespace = config.sessionNamespace;
     this.memoryNamespace = config.memoryNamespace;
     this.auditNamespace = config.auditNamespace;

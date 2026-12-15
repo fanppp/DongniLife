@@ -1,12 +1,15 @@
 import { ChatMessage, chatMessageImagePaths } from '../../domain/chat/ChatSessionTypes';
 import { CloudChatMessage } from '../../ports/model/CloudModelPort';
 import { ImageEncodingPort } from '../../ports/platform/ImageEncodingPort';
+import { PhotoTimePort } from '../../ports/platform/PhotoTimePort';
+import { chatPhotoTimeNote } from '../../domain/chat/ChatPhotoTimeNote';
 import { normalizeChatImageAttachments, chatCloudUserContentWithImages } from '../../domain/chat/ChatImagePolicy';
 import { ChatImageContextResult, ChatImagePreparationPort } from '../../ports/chat/ChatTurnPort';
 
 export class ChatImageContextUseCase implements ChatImagePreparationPort {
   private readonly encoder: ImageEncodingPort;
-  constructor(encoder: ImageEncodingPort) { this.encoder = encoder; }
+  private readonly photoTime: PhotoTimePort | undefined;
+  constructor(encoder: ImageEncodingPort, photoTime?: PhotoTimePort) { this.encoder = encoder; this.photoTime = photoTime; }
   async prepare(messages: CloudChatMessage[], current: ChatMessage,
     requireActive: () => void): Promise<ChatImageContextResult> {
     let paths = chatMessageImagePaths(current);
@@ -33,8 +36,19 @@ export class ChatImageContextUseCase implements ChatImagePreparationPort {
       if (messages[i].role === 'user') { target = i; break; }
     }
     if (target < 0) return { messages: messages, imageDataUrls: sentUrls, imagePaths: originalPaths };
+    // 分析图片之前先读取每张照片的拍摄时间，写进发给模型的本轮消息；聊天记录本身不变。
+    let note = '';
+    if (this.photoTime !== undefined) {
+      const times: (string | null)[] = [];
+      for (let i = 0; i < originalPaths.length; i++) {
+        times.push(await this.photoTime.takenAt(originalPaths[i]));
+        requireActive();
+      }
+      note = chatPhotoTimeNote(times);
+    }
+    let text = note.length > 0 ? note + '\n' + current.content : current.content;
     let next = messages.slice();
-    next[target] = { role: 'user', content: chatCloudUserContentWithImages(current.content, sentUrls) };
+    next[target] = { role: 'user', content: chatCloudUserContentWithImages(text, sentUrls) };
     return { messages: next, imageDataUrls: sentUrls, imagePaths: originalPaths };
   }
 }

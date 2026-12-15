@@ -6,8 +6,16 @@ import { AppLogger } from '../../utils/AppLogger';
 import { AgentSandbox } from '../../services/agent/AgentSandbox';
 import { AgentMemory } from '../../services/agent/AgentMemory';
 import { createMemoryTools } from '../../services/agent/AgentMemoryTools';
-import { createHealthMealTools, mealSessionReceipt } from '../../agents/health/HealthMealTools';
-import type { MealHistoryEntry } from '../../agents/health/HealthMealTools';
+import { createHealthMealTools, MEAL_RECEIPT_PREFIX } from '../../agents/health/HealthMealTools';
+import { HealthReportToolPort, HealthWeightToolPort, MealHistoryEntry } from '../../agents/health/HealthMealTools';
+import { mealSessionReceipt } from '../../agents/health/HealthMealReceipt';
+import { photoTakenAtIso } from '../../domain/health/PhotoTime';
+import type { WeightRecord } from '../../domain/health/WeightModels';
+import type { CancellationToken } from '../../agent-core/runtime/CancellationToken';
+import { WeightRecordService } from '../../services/health/WeightRecordService';
+import { HealthReportService } from '../../services/health/HealthReportService';
+import type { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
+import type { WeightSaveInput } from '../../domain/health/WeightModels';
 import { chatMessageImagePaths } from '../../domain/chat/ChatSessionTypes';
 import { HealthMealService } from '../../services/health/HealthMealService';
 import { SandboxSessionStore } from './AgentSessionStore';
@@ -57,6 +65,8 @@ export interface AgentAdapterBundle {
   spec: AgentTargetSpec;
   runtime: AgentRuntime;
   runtimeSpec: AgentRuntimeSpec;
+  /** Rebuilds the system prompt for the next run so the time block reflects the moment of the request. */
+  refreshSystemPrompt: () => void;
   scopeFactory: AgentScopeFactory;
   sandbox: AgentSandbox;
   memory: AgentMemory;
@@ -107,6 +117,9 @@ export function createAgentModuleAdapter(module: AgentModule, storage: DataManag
   passthrough.tools = moduleRuntimeTools;
   passthrough.toolTimeoutMs = AGENT_TOOL_TIMEOUT_MS;
   bundle.runtimeSpec = passthrough;
+  bundle.refreshSystemPrompt = (): void => {
+    passthrough.systemPrompt = buildAgentSystemPrompt(moduleDefinition.systemPrompt, bundle.memory, false);
+  };
   return bundle;
 }
 
@@ -141,12 +154,22 @@ function createModuleAdapter(subSpec: ModuleAdapterDefinition, moduleTools: Runt
     // Legacy health memory is global. The structured service alone decides
     // whether the verified original owner may migrate those records.
     // 历史回调：点确认卡片那轮没有新图时，save_meal 回溯会话里最近带图的用户消息做附件。
+    const weightPort: HealthWeightToolPort = {
+      list: (): Promise<WeightRecord[]> => WeightRecordService.forDirectory(filesDir).list(),
+      save: (input: WeightSaveInput, cancellation?: CancellationToken): Promise<WeightRecord | null> =>
+        WeightRecordService.forDirectory(filesDir).save(input, cancellation) };
+    const reportPort: HealthReportToolPort = {
+      report: (type: ReportPeriodType, anchor: string): Promise<HealthReport> => HealthReportService.report(filesDir, type, anchor) };
     memoryTools = createHealthMealTools((): HealthMealService => HealthMealService.forDirectory(filesDir),
       async (): Promise<MealHistoryEntry[]> => {
         const messages = await sessionStore.loadHistory();
         return messages.map<MealHistoryEntry>((message): MealHistoryEntry => ({
-          role: message.role, imagePaths: chatMessageImagePaths(message) }));
-      }, mealSessionReceipt(sessionStore));
+          role: message.role, imagePaths: chatMessageImagePaths(message), mealReceipt: message.content.startsWith(MEAL_RECEIPT_PREFIX) }));
+      }, mealSessionReceipt(sessionStore), {
+        photoTakenAt: photoTakenAtIso,
+        weight: (): HealthWeightToolPort => weightPort,
+        report: (): HealthReportToolPort => reportPort
+      });
   }
   for (let i = 0; i < memoryTools.length; i++) {
     runtimeTools.push(new ChatToolRuntimeAdapter(memoryTools[i], runtimeToolContext));
@@ -212,7 +235,8 @@ function createModuleAdapter(subSpec: ModuleAdapterDefinition, moduleTools: Runt
     sandbox: sandbox,
     memory: memory,
     sessionStore: sessionStore,
-    auditSubscriber: auditSubscriber
+    auditSubscriber: auditSubscriber,
+    refreshSystemPrompt: (): void => {}
   };
 }
 

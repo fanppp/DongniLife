@@ -125,14 +125,14 @@ export class AgentRuntime {
       token.throwIfCancelled();
       let input = await this.deps.pluginHost.beforeRun({ text: request.text, messages: [] }, context);
       token.throwIfCancelled();
-      let history = await this.deps.session.load();
+      let history = request.withoutHistory === true ? [] : await this.deps.session.load();
       token.throwIfCancelled();
       let userMessage: RuntimeMessage = { role: 'user', content: input.text,
         imageDataUrls: request.imageDataUrls === undefined ? [] : request.imageDataUrls.slice(),
         imagePaths: request.imagePaths === undefined ? [] : request.imagePaths.slice() };
       let toolContext: RuntimeToolContext = {
         filesDir: request.scope.sessionNamespace,
-        sessionId: request.scope.sessionNamespace,
+        sessionId: request.scope.sessionId ?? request.scope.sessionNamespace,
         userMessage: input.text, runId: request.scope.runId, traceId: request.scope.traceId, userId: request.scope.userId,
           imageDataUrls: request.imageDataUrls === undefined ? [] : request.imageDataUrls.slice(),
           imagePaths: request.imagePaths === undefined ? [] : request.imagePaths.slice()
@@ -194,7 +194,7 @@ export class AgentRuntime {
       token.throwIfCancelled();
       let toolContext: RuntimeToolContext = {
         filesDir: request.scope.sessionNamespace,
-        sessionId: request.scope.sessionNamespace,
+        sessionId: request.scope.sessionId ?? request.scope.sessionNamespace,
         userMessage: request.text, runId: request.scope.runId, traceId: request.scope.traceId, userId: request.scope.userId,
           imageDataUrls: request.imageDataUrls === undefined ? [] : request.imageDataUrls.slice(),
           imagePaths: request.imagePaths === undefined ? [] : request.imagePaths.slice()

@@ -8,6 +8,7 @@ import type { IntelligenceObservation } from './IntelligenceMemory';
 import { personalIntelligenceSession } from './IntelligenceSession';
 import { AppLogger } from '../utils/AppLogger';
 import { HealthMealService } from '../services/health/HealthMealService';
+import { findFeedbackCard } from './FeedbackCardLookup';
 import { RecSignals } from '../recommend/RecSignals';
 import { DataManagerStorage } from '../datamanager/DataManagerStorage';
 import { ExpressRecordService } from '../services/records/ExpressRecordService';
@@ -92,8 +93,9 @@ export class IntelligenceRecommendationAdapter implements RecommendationPort {
       }
       const meals = HealthMealService.forDirectory(this.context().filesDir);
       await meals.list();
-      // 身份漂移修复：旧身份分区的餐食并进当前分区（归属守卫通过才执行）。
-      if (HarmonyIntelligenceRuntime.hasForeignPartitions(this.context())) await meals.mergeOtherPartitions();
+      // 身份漂移修复：只合并归属检查明确列出的历史分区（归属未知的目录保留原状）。
+      const partitions = HarmonyIntelligenceRuntime.foreignMealPartitions(this.context());
+      if (partitions.length > 0) await meals.mergeOtherPartitions(partitions);
       if (ownsLegacy) await this.prepare();
       this.runtime = runtime;
       this.evidenceSources = undefined;
@@ -278,9 +280,8 @@ export class IntelligenceRecommendationAdapter implements RecommendationPort {
   recordFeedback(poolItemId: string, kind: string): Promise<void> {
     return this.serial(async (): Promise<void> => {
       const runtime = await HarmonyIntelligenceRuntime.open(this.context());
-      const before = runtime.recommendations.items().concat(runtime.recommendations.historyItems())
-        .find((card: IntelligenceCard): boolean => card.id === poolItemId);
-      await runtime.recommendations.feedback(poolItemId, kind);
+      const before = findFeedbackCard(runtime.recommendations.items().concat(runtime.recommendations.historyItems()), poolItemId);
+      await runtime.recommendations.feedback(before === undefined ? poolItemId : before.id, kind);
       if (before !== undefined && before.proposal.scenarioId === 'express') {
         try {
           const signalId = before.proposal.key.startsWith('express-') ? before.proposal.key.substring('express-'.length) : before.proposal.key;

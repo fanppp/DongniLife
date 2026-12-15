@@ -7,9 +7,20 @@ import { MealAttachment, MealDraft, MealRecord, localMealDate, summarizeMeals } 
 import { RecSignals } from '../recommend/RecSignals';
 import { HealthMealService } from '../services/health/HealthMealService';
 import { ExpressRecordService } from '../services/records/ExpressRecordService';
+import { WeightRecordService } from '../services/health/WeightRecordService';
+import { buildHealthReport, reportRange, weightDailyAverages, weightMovingAverage } from '../domain/health/HealthReport';
+import type { HealthReport, ReportPeriodType } from '../domain/health/HealthReport';
+import type { WeightRecord, WeightSaveInput } from '../domain/health/WeightModels';
 import { AppTheme } from '../utils/AppTheme';
 
 const HEALTH_CHECK_SCOPE = 'device-check-v2';
+const DAYS_PER_WEEK: number = 7;
+const MONDAY_INDEX: number = 1;
+const SEED_WEIGHTS: number[] = [70, 72, 69];
+const SEED_FRIDAY_OFFSET: number = 4;
+const EXPECTED_MOVING_AVERAGE: number = 70;
+const EXPECTED_COVERED_DAYS: number = 2;
+const WEIGHT_HOUR: number = 7;
 const HEALTH_CHECK_IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAwklEQVR4nO3YwQ2AIAwFULdyG88O4ESO4yJeXcDEq4lN+f0UsabJPwp9gYDAMC7zpzJ0FyQoQQkKBtrX6ZkOINHhIjODQArNMoAICsFCQZUa3ASB9DLnsd1TaSqDQMcznIkEFTWKqQpEU3TWX0AuGqvJAKI1oik+yHG+TLOGgio1+CAlKEFvgfqvss/tQwFA/f9lXiZcExAkmnCW2FYvF/BMrZhEmf5xsVbMe5mLCawS+W5PsIie//I+1C4JSlCCWucCCnS3OPaU9v4AAAAASUVORK5CYII=';
 
 @Entry
@@ -33,6 +44,62 @@ struct HealthDeviceCheckPage {
 
   private mealService(): HealthMealService {
     return new HealthMealService(this.dataDir, this.storage, HEALTH_CHECK_SCOPE, (): void => {});
+  }
+
+  private weightService(): WeightRecordService {
+    return new WeightRecordService(this.dataDir, this.storage, HEALTH_CHECK_SCOPE, (): void => {});
+  }
+
+  private async loadWeights(): Promise<WeightRecord[]> {
+    return this.weightService().list();
+  }
+
+  private async loadReport(type: ReportPeriodType, anchor: string): Promise<HealthReport> {
+    const now = new Date();
+    const anchorDate = new Date(anchor + 'T00:00:00');
+    return buildHealthReport(await this.mealService().list(), await this.loadWeights(), reportRange(type, anchorDate, now));
+  }
+
+  private async recordSeedWeights(): Promise<void> {
+    const service = this.weightService();
+    for (const record of await service.list()) { await service.remove(record.id); }
+    const now = new Date();
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + DAYS_PER_WEEK - MONDAY_INDEX) % DAYS_PER_WEEK, WEIGHT_HOUR);
+    const friday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + SEED_FRIDAY_OFFSET, WEIGHT_HOUR);
+    await service.save({ kg: SEED_WEIGHTS[0], measuredAt: monday.toISOString(), sourceKey: 'health-check-weight-1' });
+    await service.save({ kg: SEED_WEIGHTS[1], measuredAt: new Date(monday.getTime() + 1).toISOString(), sourceKey: 'health-check-weight-2' });
+    const later = await service.save({ kg: SEED_WEIGHTS[2], measuredAt: friday.toISOString(), sourceKey: 'health-check-weight-3' });
+    this.feedback = later === null ? '示例体重已取消' : '示例体重已保存（周一两次、周五一次）';
+  }
+
+  private async verifyReport(): Promise<void> {
+    const now = new Date();
+    const week = await this.loadReport('week', localMealDate(now));
+    const expectedValidDays = Math.min(DAYS_PER_WEEK, (now.getDay() + DAYS_PER_WEEK - MONDAY_INDEX) % DAYS_PER_WEEK + 1);
+    if (week.validDays !== expectedValidDays) throw new Error('周报有效天数不符：' + week.validDays.toString());
+    if (week.weight.measuredDays !== SEED_WEIGHTS.length || week.weight.change === undefined ||
+      Math.abs(week.weight.change - (SEED_WEIGHTS[2] - (SEED_WEIGHTS[0] + SEED_WEIGHTS[1]) / 2)) > 0.001) {
+      throw new Error('周报体重变化不符：' + week.weight.change?.toString());
+    }
+    const monday = new Date(week.startDate + 'T00:00:00');
+    const friday = localMealDate(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + SEED_FRIDAY_OFFSET));
+    const moving = weightMovingAverage(weightDailyAverages(await this.loadWeights()), friday);
+    if (moving === undefined || Math.abs(moving.value - EXPECTED_MOVING_AVERAGE) > 0.001 || moving.days !== EXPECTED_COVERED_DAYS) {
+      throw new Error('7 日移动均值不符');
+    }
+    const knownCalories = this.meals.filter((record: MealRecord): boolean => record.eatenAt >= week.startDate && record.eatenAt <= week.endDate)
+      .reduce((sum: number, record: MealRecord): number => sum + record.foods.reduce((foodSum: number, food): number => foodSum + (food.calories ?? 0), 0), 0);
+    const calories = week.nutrients.find((item): boolean => item.id === 'calories');
+    if (calories === undefined || calories.total !== knownCalories) throw new Error('周报热量合计与已记录用餐不符');
+    const calcium = week.nutrients.find((item): boolean => item.id === 'calcium');
+    if (calcium === undefined || calcium.total !== undefined) throw new Error('未记录的钙不应有合计');
+    this.feedback = 'PASS · 周报体重变化 ' + week.weight.change.toFixed(1) + ' kg，7 日均值 ' + EXPECTED_MOVING_AVERAGE.toString() + ' kg';
+  }
+
+  private async clearTestWeights(): Promise<void> {
+    const service = this.weightService();
+    for (const record of await service.list()) { await service.remove(record.id); }
+    this.feedback = '模拟器的示例体重已清理';
   }
 
   private async reload(): Promise<void> {
@@ -128,6 +195,14 @@ struct HealthDeviceCheckPage {
               Button('清理测试用餐').layoutWeight(1)
                 .onClick((): void => { this.run((): Promise<void> => this.clearTestMeals()); })
             }.width('100%')
+            Row({ space: 8 }) {
+              Button('生成示例体重').layoutWeight(1)
+                .onClick((): void => { this.run((): Promise<void> => this.recordSeedWeights()); })
+              Button('验证周报').layoutWeight(1)
+                .onClick((): void => { this.run((): Promise<void> => this.verifyReport()); })
+              Button('清理测试体重').layoutWeight(1)
+                .onClick((): void => { this.run((): Promise<void> => this.clearTestWeights()); })
+            }.width('100%')
           }.width('92%').enabled(!this.working)
           Text('用餐 ' + this.meals.length.toString() + ' 条 · 快递 ' + this.pickupCount.toString() + ' 条')
           if (this.feedback.length > 0) { Text(this.feedback).width('92%') }
@@ -143,7 +218,16 @@ struct HealthDeviceCheckPage {
               await this.mealService().remove(id);
               await this.reload();
             },
-            onPickImages: (): Promise<string[]> => Promise.resolve(['file://' + this.fixtureImage])
+            onPickImages: (): Promise<string[]> => Promise.resolve(['file://' + this.fixtureImage]),
+            loadWeights: (): Promise<WeightRecord[]> => this.loadWeights(),
+            saveWeight: async (id: string, version: number, input: WeightSaveInput): Promise<WeightRecord | null> => {
+              const service = this.weightService();
+              if (id.length === 0) return service.save(input);
+              await service.update(id, version, { kg: input.kg, measuredAt: input.measuredAt, note: input.note });
+              return (await service.list()).find((record: WeightRecord): boolean => record.id === id) ?? null;
+            },
+            deleteWeight: async (id: string): Promise<void> => { await this.weightService().remove(id); },
+            loadReport: (type: ReportPeriodType, anchor: string): Promise<HealthReport> => this.loadReport(type, anchor)
           })
         }.width('100%').padding({ top: 34, bottom: 24 })
       }.width('100%').height('100%')

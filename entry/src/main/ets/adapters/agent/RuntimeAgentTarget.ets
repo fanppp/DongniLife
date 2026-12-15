@@ -1,4 +1,4 @@
-import { AgentExecutionTarget, AgentImageAttachments, AgentParentRun, AgentRunResult, AgentTargetSpec } from './AgentAdapterTypes';
+import { AgentExecutionTarget, AgentImageAttachments, AgentParentRun, AgentPromptOptions, AgentRunResult, AgentTargetSpec } from './AgentAdapterTypes';
 import { AgentToolFact } from '../../domain/agent/AgentTypes';
 import { AgentRuntime } from '../../agent-core/runtime/AgentRuntime';
 import { AgentScopeFactory } from '../../agent-core/module/AgentScopeFactory';
@@ -9,6 +9,8 @@ import { makeMessageUpdate, makeAgentEnd, makeAgentError, makeAgentStart, makeTo
   makeTurnEnd, makeTurnStart } from './AgentEvents';
 import { RuntimeEvent } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { ClockPort } from '../../agent-core/ports/AgentPorts';
+import { PhotoTimePort } from '../../ports/platform/PhotoTimePort';
+import { chatPhotoTimeNote } from '../../domain/chat/ChatPhotoTimeNote';
 
 export class RuntimeAgentTarget implements AgentExecutionTarget {
   private static nextRunSequence: number = 0;
@@ -23,15 +25,20 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
   private listeners: AgentEventListener[] = [];
   private clock?: ClockPort;
   private readonly flushEvents: (() => Promise<void>) | undefined;
+  private readonly beforePrompt: (() => void) | undefined;
+  private readonly photoTime: PhotoTimePort | undefined;
 
   constructor(spec: AgentTargetSpec, runtimeSpec: AgentRuntimeSpec, runtime: AgentRuntime,
-    scopeFactory: AgentScopeFactory, clock?: ClockPort, flushEvents?: () => Promise<void>) {
+    scopeFactory: AgentScopeFactory, clock?: ClockPort, flushEvents?: () => Promise<void>, beforePrompt?: () => void,
+    photoTime?: PhotoTimePort) {
     this.spec = spec;
     this.runtimeSpec = runtimeSpec;
     this.runtime = runtime;
     this.scopeFactory = scopeFactory;
     this.clock = clock;
     this.flushEvents = flushEvents;
+    this.beforePrompt = beforePrompt;
+    this.photoTime = photoTime;
     this.runtime.setEventSink((event: RuntimeEvent): void => { this.emitRuntimeEvent(event); });
   }
 
@@ -54,7 +61,9 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
     return this.running;
   }
 
-  async prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string, parent?: AgentParentRun): Promise<AgentRunResult> {
+  async prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string, parent?: AgentParentRun,
+    options?: AgentPromptOptions): Promise<AgentRunResult> {
+    if (this.beforePrompt !== undefined) this.beforePrompt();
     let hasUris = images !== undefined && images.uris !== undefined && images.uris.length > 0;
     let hasDataUrls = images !== undefined && images.dataUrls !== undefined && images.dataUrls.length > 0;
     if (hasUris && hasDataUrls) {
@@ -113,8 +122,18 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
       }
       if (this.cancelRequested) throw new Error('Agent run cancelled.');
       imagesTransferred = true;
-      let result = await this.runtime.prompt({ text: text, scope: scope,
-        imageDataUrls: dataUrls, imagePaths: imagePaths }, this.runtimeSpec);
+      // 子智能体分析图片之前同样读取每张照片的拍摄时间，写进它本轮收到的消息。
+      let promptText = text;
+      if (this.photoTime !== undefined && imagePaths.length > 0) {
+        const times: (string | null)[] = [];
+        for (let i = 0; i < imagePaths.length; i++) times.push(await this.photoTime.takenAt(imagePaths[i]));
+        const note = chatPhotoTimeNote(times);
+        if (note.length > 0) promptText = note + '\n' + text;
+      }
+      if (this.cancelRequested) throw new Error('Agent run cancelled.');
+      let result = await this.runtime.prompt({ text: promptText, scope: scope,
+        imageDataUrls: dataUrls, imagePaths: imagePaths,
+        withoutHistory: options !== undefined && options.withoutHistory === true }, this.runtimeSpec);
       if (this.cancelRequested) throw new Error('Agent run cancelled.');
       this.emit(makeAgentEnd(this.spec.id, runId, new Date().getTime(), result.content,
         result.finishReason, result.iterations, result.toolCallCount, result.finishReason === 'limit'));

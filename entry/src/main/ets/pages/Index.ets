@@ -1,5 +1,7 @@
 import { AppTheme } from '../utils/AppTheme';
 import { MealDraft, MealRecord, localMealDate } from '../domain/health/MealModels';
+import { WeightSaveInput, WeightRecord } from '../domain/health/WeightModels';
+import { HealthReport, ReportPeriodType } from '../domain/health/HealthReport';
 import { DuplicateRecordHost } from '../components/DuplicateRecordHost';
 import { AgentOperationCancelledError } from '../domain/agent/AgentOperationCancelledError';
 import { ChatSessionActions } from '../services/chat/ChatSessionActions';
@@ -309,6 +311,7 @@ struct Index {
   @State momentRecommendations: RecPoolItem[] = [];
   @State momentFeedbackHistory: RecPoolItem[] = [];
   @StorageLink('healthMealRecordsRevision') @Watch('onHealthMealsChanged') private healthMealsRevision: number = 0;
+  @StorageLink('healthWeightRecordsRevision') private healthWeightRecordsRevision: number = 0;
   @StorageLink('galleryAmapWebKey') galleryAmapWebKeyForRec: string = DEFAULT_GALLERY_AMAP_WEB_KEY;
   private readonly homeStartup: HomeStartupViewModel = this.pageBundle.homeStartup;
   private readonly avatarForeground: AvatarForegroundViewModel = this.pageBundle.avatarForeground;
@@ -1645,6 +1648,29 @@ struct Index {
           await this.prepareHealthRecords();
           if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
           await this.agentPageActions.deleteMeal(id);
+        },
+        weightRecordsRevision: this.healthWeightRecordsRevision,
+        loadWeights: async (): Promise<WeightRecord[]> => {
+          await this.prepareHealthRecords();
+          return this.agentPageActions.weightRecords();
+        },
+        saveWeight: async (id: string, version: number, input: WeightSaveInput, canContinue?: () => boolean): Promise<WeightRecord | null> => {
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          await this.prepareHealthRecords();
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          return this.agentPageActions.saveWeight(id, version, input);
+        },
+        deleteWeight: async (id: string, canContinue?: () => boolean): Promise<void> => {
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          await this.prepareHealthRecords();
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          await this.agentPageActions.deleteWeight(id);
+        },
+        loadReport: async (type: ReportPeriodType, anchor: string, canContinue?: () => boolean): Promise<HealthReport> => {
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          await this.prepareHealthRecords();
+          if (canContinue !== undefined && !canContinue()) throw new AgentOperationCancelledError();
+          return this.agentPageActions.healthReport(type, anchor);
         },
         overviews: this.agentOverviews,
         isActive: this.pageLifecycleState.visible && this.currentTab === MainTabIndex.Agents,

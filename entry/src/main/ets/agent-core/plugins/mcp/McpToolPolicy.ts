@@ -5,7 +5,7 @@
 /**
  * 工具名是否允许。patterns 为空/undefined → 拒绝（默认关闭）。
  * 模式仅支持 glob 的 `*`（任意长度）与 `?`（单字符），大小写不敏感；其它字符按字面匹配。
- * 例：['*search*'] 匹配 web_search / tavily_search / search_food；['*'] 匹配全部。
+ * 例：['*search*'] 匹配 web_search / tavily_search；['*'] 匹配全部。
  */
 export function mcpToolAllowed(toolName: string, patterns: string[] | undefined): boolean {
   if (patterns === undefined || patterns.length === 0) return false;

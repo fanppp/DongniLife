@@ -1,12 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { announcedHandoffAgent } from '../entry/src/main/ets/domain/chat/ChatHandoffPolicy.ts';
+import { announcedHandoffAgent, unhandledMealRecordAgent } from '../entry/src/main/ets/domain/chat/ChatHandoffPolicy.ts';
 import { MainChatExecutionAdapter } from '../entry/src/main/ets/adapters/chat/MainChatExecutionAdapter.ets';
 
 // 主助手"口头转交"的补救：模型只在文字里说已转交健康助手、却没有调用 ask_sub_agent 时，
 // 由执行适配器按它宣布的目标真实转交，再让模型基于子助手的返回作答。
 const agents = [{ id: 'health', displayName: '健康助手' }, { id: 'travel', displayName: '旅游助手' }];
 const policy = (content, tools = []) => announcedHandoffAgent(content, tools, agents);
+const recordPolicy = (text, tools = []) => unhandledMealRecordAgent(text, tools, agents);
+
+test('an explicit meal record request that was not forwarded goes to the health agent; negations, how-to questions and real handoffs do not', () => {
+  assert.equal(recordPolicy('帮我记录这一餐'), 'health');
+  assert.equal(recordPolicy('记录用餐：中午吃了一碗牛肉面'), 'health');
+  assert.equal(recordPolicy('这一餐记一下'), 'health');
+  assert.equal(recordPolicy('不要记录这一餐'), '');
+  assert.equal(recordPolicy('记录这一餐要不要确认'), '');
+  assert.equal(recordPolicy('记录这一餐是怎么操作的'), '');
+  assert.equal(recordPolicy('包子多少热量'), '');
+  assert.equal(recordPolicy('帮我记录这一餐', ['ask_sub_agent']), '', 'a real handoff needs no remedy');
+  assert.equal(unhandledMealRecordAgent('帮我记录这一餐', [], [{ id: 'travel', displayName: '旅游助手' }]), '',
+    'only a registered health agent takes over');
+});
 
 test('an answer that only announces a handoff is detected, with the agent it names', () => {
   assert.equal(policy('**餐食记录任务已转交健康助手** ✅ 正在为您记录这餐饮食信息\n\n**等待健康助手返回结果...**'), 'health');
@@ -84,6 +98,7 @@ test('answers that already forwarded, asked a question or named no agent run onl
   assert.equal(already.executed.length, 0);
   assert.equal(kept.content, '已转交健康助手，结果如下');
   const question = harness({ content: '需要我把这餐转交给健康助手吗？', finishReason: 'stop', iterations: 1, toolCallCount: 0, toolFacts: [] }, '{}');
+  question.request.requestText = '这碗面看起来怎么样';
   await question.adapter.run(question.request);
   assert.equal(question.runs.length, 1);
   assert.equal(question.executed.length, 0);
@@ -100,5 +115,26 @@ test('cancelling the reply stops the handoff: before it starts the sub-agent, or
   during.state.cancelDuringTool = true;
   await assert.rejects(during.adapter.run(during.request), /已取消本次回复/);
   assert.equal(during.runs.length, 1, 'the second model run is skipped');
-  assert.equal(during.events.some(event => event.kind === 'message_reset'), false);
+  assert.deepEqual(during.events.map(event => event.kind), ['message_reset'], 'the misleading narration is removed before the handoff starts, and no tool result is reported');
+});
+
+test('a confirmation card for an explicit record request is replaced by a real handoff that carries the photo', async () => {
+  const h = harness({ content: '餐食图片分析完成\n\n```card\n{"label":"记录这餐","message":"确认记录这餐，食物：米饭"}\n```',
+    finishReason: 'stop', iterations: 1, toolCallCount: 0, toolFacts: [] },
+    JSON.stringify({ ok: true, agent_id: 'health', answer: '已记录这一餐', facts: [], meal_saved: true }));
+  await h.adapter.run(h.request);
+  assert.equal(h.executed.length, 1, 'the meal is recorded in the same turn instead of waiting for a card tap');
+  assert.deepEqual(JSON.parse(h.executed[0].call.function.arguments), { agent_id: 'health', task: '帮我记录这一餐' });
+  assert.deepEqual(h.executed[0].context.imagePaths, ['/tmp/meal.jpg'], 'the photo of the request travels with the handoff');
+  assert.deepEqual(h.events.map(event => event.kind), ['message_reset', 'tool_end'], 'the confirmation card is removed from the reply');
+  assert.equal(h.runs.length, 2, 'the final answer is rebuilt from the real save result');
+});
+
+test('a request that is not a meal record never triggers the record handoff, even when the answer contains a card', async () => {
+  const h = harness({ content: '```card\n{"label":"了解更多","message":"再讲讲"}\n```', finishReason: 'stop', iterations: 1, toolCallCount: 0, toolFacts: [] }, '{}');
+  h.request.requestText = '不要记录这一餐';
+  await h.adapter.run(h.request);
+  assert.equal(h.executed.length, 0);
+  assert.equal(h.runs.length, 1);
+  assert.deepEqual(h.events, []);
 });

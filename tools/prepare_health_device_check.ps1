@@ -5,7 +5,10 @@ New-Item -ItemType Directory -Path $healthHost -Force | Out-Null
 
 foreach ($healthConfig in @('build-profile.json5', 'hvigorfile.ts', 'local.properties', 'oh-package.json5',
     'oh-package-lock.json5', 'code-linter.json5')) {
-  Copy-Item -LiteralPath (Join-Path $healthRoot $healthConfig) -Destination $healthHost -Force
+  $healthConfigSource = Join-Path $healthRoot $healthConfig
+  if (Test-Path -LiteralPath $healthConfigSource) {
+    Copy-Item -LiteralPath $healthConfigSource -Destination $healthHost -Force
+  }
 }
 foreach ($healthDir in @('AppScope', 'hvigor', '.sign', 'entry/src', 'entry/libs')) {
   $healthSource = Join-Path $healthRoot $healthDir

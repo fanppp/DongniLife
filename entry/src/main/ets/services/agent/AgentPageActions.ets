@@ -1,6 +1,8 @@
 import { AgentDetail, AgentChatTurn, AgentOverview, AgentSendOutcome } from './AgentTypes';
 import { MainAgentViewModel } from './MainAgentViewModel';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
+import { WeightSaveInput, WeightRecord } from '../../domain/health/WeightModels';
+import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
 
 export class AgentPageActions {
   private readonly agent: MainAgentViewModel;
@@ -12,6 +14,12 @@ export class AgentPageActions {
   mealRecords(): Promise<MealRecord[]> { return this.agent.mealRecords(); }
   saveMeal(id: string, draft: MealDraft, images: string[]): Promise<void> { return this.agent.saveMeal(id, draft, images); }
   deleteMeal(id: string): Promise<void> { return this.agent.deleteMeal(id); }
+  weightRecords(): Promise<WeightRecord[]> { return this.agent.weightRecords(); }
+  saveWeight(id: string, version: number, input: WeightSaveInput): Promise<WeightRecord | null> {
+    return this.agent.saveWeight(id, version, input);
+  }
+  deleteWeight(id: string): Promise<void> { return this.agent.deleteWeight(id); }
+  healthReport(type: ReportPeriodType, anchor: string): Promise<HealthReport> { return this.agent.healthReport(type, anchor); }
   async history(agentId: string): Promise<AgentChatTurn[]> { return await this.agent.history(agentId); }
   async clearChat(agentId: string): Promise<void> { await this.agent.clear(agentId); }
   pickImages(maxCount: number): Promise<string[]> { return this.agent.pickImages(maxCount); }

@@ -69,6 +69,7 @@ test('real service retains independent images across restart and deletes only un
   try {
     const first = new HealthMealService(directory, storage, 'fixture', () => {});
     const a = await first.save(draft('a'), [], [dataUrl]);
+    assert.equal(a.attachments.length, 1, 'the photo of the message being recorded is attached to the meal');
     const updated = await first.save({ ...draft('a'), foods: [{ name: '米饭', portion: '一碗', calories: 250, nutritionSource: 'user' }], attachments: a.attachments }, [], [], a.id);
     assert.equal(updated.foods[0].calories, 250);
     assert.equal((await new HealthMealService(directory, storage, 'fixture', () => {}).list())[0].foods[0].calories, 250);

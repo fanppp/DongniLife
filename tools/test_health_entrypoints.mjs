@@ -69,11 +69,13 @@ test('a new account can prepare its isolated health records without importing th
   const end = root.indexOf('  readonly model:', start);
   assert.ok(start > 0 && end > start);
   let opened = 0;
-  const bindings = { HarmonyIntelligenceRuntime: { async open() { opened++; }, mayImportLocalData: () => false },
-    HealthMealService: { authorizeLegacyMigration: () => assert.fail('Foreign legacy data cannot be claimed') },
+  const bindings = { HarmonyIntelligenceRuntime: { async open() { opened++; }, mayImportLocalData: () => false,
+      foreignMealPartitions: () => { assert.equal(opened, 1); return []; } },
+    HealthMealService: { authorizeLegacyMigration: () => assert.fail('Foreign legacy data cannot be claimed'),
+      forDirectory: () => ({ mergeOtherPartitions: () => assert.fail('Unlisted partitions cannot be merged') }) },
     ExpressRecordService: { importLegacy: () => assert.fail('Foreign pickups cannot be imported') }, DataManagerStorage: class {}, personalIntelligenceSession: {} };
   globalThis.__prepareHealthFixture = bindings;
-  const { PrepareFixture } = await import(compile('const {' + Object.keys(bindings).join(',') + '}=globalThis.__prepareHealthFixture;\nexport class PrepareFixture { recommendationContext=()=>({});\n' + root.slice(start, end) + '}'));
+  const { PrepareFixture } = await import(compile('const {' + Object.keys(bindings).join(',') + '}=globalThis.__prepareHealthFixture;\nexport class PrepareFixture { recommendationContext=()=>({}); aiAccess={ensure(){return true;}};\n' + root.slice(start, end) + '}'));
   await new PrepareFixture().prepareHealthRecords('/app'); assert.equal(opened, 1);
 });
 

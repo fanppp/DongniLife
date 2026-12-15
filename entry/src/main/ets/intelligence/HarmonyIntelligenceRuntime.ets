@@ -37,6 +37,11 @@ const INTELLIGENCE_OPEN_TIMEOUT_MS: number = 15 * 1000;
 const INTELLIGENCE_OPEN_TIMEOUT_MESSAGE: string = '账号身份校验超时，请检查网络或稍后重试。';
 const INTELLIGENCE_LOG_DOMAIN: number = 0xD003D00;
 const INTELLIGENCE_LOG_TAG: string = 'DongniSync';
+const DATA_OWNER_PREFERENCES_NAME: string = 'personal-intelligence-data-owner';
+const DATA_OWNER_KEY: string = 'owner';
+const HEALTH_RECORDS_DIRECTORY: string = 'health-records';
+const MEAL_LEDGER_FILE: string = 'meals.json';
+const PARTITION_NAME_PATTERN: RegExp = /^[a-f0-9]{64}$/;
 
 export const INTELLIGENCE_STATUS_KEY: string = 'personalIntelligenceStatus';
 
@@ -53,40 +58,40 @@ export class HarmonyIntelligenceRuntime {
   static assertLocalDataOwner(context: common.Context): void {
     const identity = personalIntelligenceSession.require();
     const scope = intelligenceHash(JSON.stringify([identity.subjectGroupId, identity.subjectId]));
-    const store = preferences.getPreferencesSync(context, { name: 'personal-intelligence-data-owner' });
-    new IntelligenceDataOwnership((): string => store.getSync('owner', '') as string,
-      (owner: string): void => { store.putSync('owner', owner); store.flushSync(); }).claim(scope);
+    const store = preferences.getPreferencesSync(context, { name: DATA_OWNER_PREFERENCES_NAME });
+    new IntelligenceDataOwnership((): string => store.getSync(DATA_OWNER_KEY, '') as string,
+      (owner: string): void => { store.putSync(DATA_OWNER_KEY, owner); store.flushSync(); }).claim(scope);
   }
   static mayImportLocalData(context: common.Context): boolean {
     const identity = personalIntelligenceSession.require();
     const scope = intelligenceHash(JSON.stringify([identity.subjectGroupId, identity.subjectId]));
-    const store = preferences.getPreferencesSync(context, { name: 'personal-intelligence-data-owner' });
-    const previous = store.getSync('owner', '') as string;
+    const store = preferences.getPreferencesSync(context, { name: DATA_OWNER_PREFERENCES_NAME });
+    const previous = store.getSync(DATA_OWNER_KEY, '') as string;
     if (previous.length > 0 && previous !== scope) return false;
     HarmonyIntelligenceRuntime.assertLocalDataOwner(context);
     return true;
   }
   /**
-   * 本机是否存在其它身份分区（身份漂移修复用）。
-   * 免登录设备身份/账号切换/重装都会产生新 subject 分区，旧记录仍在旧目录。
-   * 只有「当前身份就是本机数据归属者」时才允许把旧分区并进当前分区。
+   * 本机其它身份的用餐分区目录名（身份漂移修复用），供餐食服务按名单合并。
+   * 只有「当前身份就是本机数据归属者」时才返回名单；归属检查不通过或目录名不是分区哈希时返回空。
    */
-  static hasForeignPartitions(context: common.Context): boolean {
+  static foreignMealPartitions(context: common.Context): string[] {
     const identity = personalIntelligenceSession.require();
     const scope = intelligenceHash(JSON.stringify([identity.subjectGroupId, identity.subjectId]));
-    const store = preferences.getPreferencesSync(context, { name: 'personal-intelligence-data-owner' });
-    const owner = store.getSync('owner', '') as string;
-    if (owner.length > 0 && owner !== scope) return false;
-    const root = context.filesDir + '/health-records';
+    const store = preferences.getPreferencesSync(context, { name: DATA_OWNER_PREFERENCES_NAME });
+    const owner = store.getSync(DATA_OWNER_KEY, '') as string;
+    if (owner.length > 0 && owner !== scope) return [];
+    const current = new DataManagerStorage().sha256Text(recordOwnerKey(identity));
+    const root = context.filesDir + '/' + HEALTH_RECORDS_DIRECTORY;
+    const names: string[] = [];
     try {
-      const names = fileIo.listFileSync(root);
-      for (const name of names) {
-        if (name === scope || !/^[a-f0-9]{64}$/.test(name)) continue;
+      for (const name of fileIo.listFileSync(root)) {
+        if (name === current || !PARTITION_NAME_PATTERN.test(name)) continue;
         // 只认确有餐食数据的分区，避免空目录触发无谓合并。
-        if (fileIo.accessSync(root + '/' + name + '/meals.json')) return true;
+        if (fileIo.accessSync(root + '/' + name + '/' + MEAL_LEDGER_FILE)) names.push(name);
       }
-    } catch (_) { return false; }
-    return false;
+    } catch (_) { return []; }
+    return names.sort();
   }
   private static verifier: IntelligenceIdentityVerifier | undefined;
   private static opening: Promise<HarmonyIntelligenceRuntime> | undefined;

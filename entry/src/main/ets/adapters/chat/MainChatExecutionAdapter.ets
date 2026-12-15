@@ -4,14 +4,15 @@ import type { MainChatRunPort, MainChatRunOptions } from '../../ports/chat/MainC
 import type { CloudChatMessage, CloudToolCall, CloudModelPort } from '../../ports/model/CloudModelPort';
 import type { CloudModelConfig } from '../../ports/model/CloudModelConfig';
 import type { ChatTool, ChatToolExecutionContext, ChatToolRegistry, ChatToolExecutionResult } from '../../utils/ChatToolRegistry';
-import { announcedHandoffAgent, CHAT_HANDOFF_TOOL_NAME } from '../../domain/chat/ChatHandoffPolicy';
+import { announcedHandoffAgent, unhandledMealRecordAgent, CHAT_HANDOFF_TOOL_NAME } from '../../domain/chat/ChatHandoffPolicy';
 import type { ChatHandoffAgent } from '../../domain/chat/ChatHandoffPolicy';
 import { RunCancellationToken } from '../../agent-core/runtime/CancellationToken';
 
 // 主助手有时只在文字里说"已转交健康助手"，却没有调用 ask_sub_agent，子助手从未启动。
 // 这里在每一轮结束后做确定性补救：发现这种"口头转交"时，按模型自己宣布的目标
 // 用同一条转发工具把任务真正交给子助手，再让模型基于真实返回组织回答。
-// 如果模型已经自己调用过转发工具，或没有提到具体子助手，则不做任何处理。
+// 用户明确要求记录用餐（如"帮我记录这一餐"+照片）而主助手只回了一张确认卡片时，同样直接转交健康助手记录：
+// 记餐不需要用户再确认一次。如果模型已经自己调用过转发工具，则不做任何处理。
 export class MainChatExecutionAdapter implements MainChatExecutionPort {
   private readonly runner: MainChatRunPort;
   private readonly client: CloudModelPort;
@@ -27,8 +28,10 @@ export class MainChatExecutionAdapter implements MainChatExecutionPort {
 
   async run(request: MainChatExecutionRequest): Promise<AgentRunResult> {
     let first = await this.runOnce(request, request.messages, request.requestText);
-    let target = announcedHandoffAgent(first.content, (first.toolFacts ?? []).map((fact: AgentToolFact): string => fact.toolName),
-      this.handoffAgents());
+    let toolNames: string[] = (first.toolFacts ?? []).map((fact: AgentToolFact): string => fact.toolName);
+    let agents: ChatHandoffAgent[] = this.handoffAgents();
+    let target: string = announcedHandoffAgent(first.content, toolNames, agents);
+    if (target.length === 0) target = unhandledMealRecordAgent(request.requestText, toolNames, agents);
     if (target.length === 0) return first;
     if (request.cancellation.cancelled) throw new Error('已取消本次回复。');
     return this.completeHandoff(request, first, target);
@@ -45,14 +48,14 @@ export class MainChatExecutionAdapter implements MainChatExecutionPort {
     let token = new RunCancellationToken();
     let unsubscribe = request.cancellation.subscribe((): void => token.cancel());
     if (request.cancellation.cancelled) token.cancel();
+    // 第一段只是"声称转交"的叙述，或者是一张多余的确认卡片：转交可能耗时较久，先把它从界面上撤掉，
+    // 不留一个转灰的按钮让用户去点；最终回答只依据子助手的真实返回生成。
+    request.onEvent({ kind: 'message_reset' });
     let handed: ChatToolExecutionResult;
     try {
       handed = await this.registry().executeToolCall(call, this.toolContext(request, token));
     } finally { unsubscribe(); }
     if (request.cancellation.cancelled) throw new Error('已取消本次回复。');
-    // 第一段只是"声称转交"的叙述，其中可能带有并不存在的"处理中"卡片；从界面和会话记录里移除，
-    // 只保留子助手的真实返回和基于它的最终回答。
-    request.onEvent({ kind: 'message_reset' });
     request.onEvent({ kind: 'tool_end', toolName: CHAT_HANDOFF_TOOL_NAME, argumentsText: argsText,
       content: handed.content });
     let fact: AgentToolFact = { toolName: CHAT_HANDOFF_TOOL_NAME, toolCallId: callId, success: handed.success,

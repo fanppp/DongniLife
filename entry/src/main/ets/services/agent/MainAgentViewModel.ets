@@ -3,6 +3,8 @@ import { AgentMemoryEntry } from '../../domain/agent/AgentMemoryEntry';
 import { AgentWorkspacePort } from '../../ports/agent/AgentWorkspacePort';
 import { AgentOperationCancelledError } from '../../domain/agent/AgentOperationCancelledError';
 import { MealDraft, MealRecord, copyMeal } from '../../domain/health/MealModels';
+import { WeightSaveInput, WeightRecord, copyWeight } from '../../domain/health/WeightModels';
+import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
 
 function copyMemory(value: AgentMemoryEntry): AgentMemoryEntry {
   return { id: value.id, text: value.text, createdAt: value.createdAt, source: value.source };
@@ -62,6 +64,28 @@ export class MainAgentViewModel {
   async deleteMeal(id: string): Promise<void> {
     if (this.disposed || this.workspace === null) throw new AgentOperationCancelledError();
     await this.workspace.deleteMeal(id);
+  }
+  async weightRecords(): Promise<WeightRecord[]> {
+    const workspace = this.workspace;
+    if (this.disposed || workspace === null) return [];
+    const records = await workspace.weightRecords();
+    if (this.disposed || this.workspace !== workspace) throw new AgentOperationCancelledError();
+    return records.map(copyWeight);
+  }
+  async saveWeight(id: string, version: number, input: WeightSaveInput): Promise<WeightRecord | null> {
+    if (this.disposed || this.workspace === null) throw new AgentOperationCancelledError();
+    return await this.workspace.saveWeight(id, version, input);
+  }
+  async deleteWeight(id: string): Promise<void> {
+    if (this.disposed || this.workspace === null) throw new AgentOperationCancelledError();
+    await this.workspace.deleteWeight(id);
+  }
+  async healthReport(type: ReportPeriodType, anchor: string): Promise<HealthReport> {
+    const workspace = this.workspace;
+    if (this.disposed || workspace === null) throw new AgentOperationCancelledError();
+    const report = await workspace.healthReport(type, anchor);
+    if (this.disposed || this.workspace !== workspace) throw new AgentOperationCancelledError();
+    return report;
   }
   targetCount(): number { return this.disposed || this.workspace === null ? 0 : this.workspace.targetCount(); }
   overviews(): AgentOverview[] {

@@ -144,11 +144,16 @@ export interface AgentTargetDescriptor {
 // Execution target abstraction shared by UI routing and the Runtime adapter.
 export interface AgentParentRun { runId: string; traceId: string; userId: string; }
 
+export interface AgentPromptOptions {
+  withoutHistory?: boolean;
+}
+
 export interface AgentExecutionTarget {
   getDescriptor(): AgentTargetDescriptor;
   getSessionStore(): AgentSessionStore;
   readonly isBusy: boolean;
-  prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string, parent?: AgentParentRun): Promise<AgentRunResult>;
+  prompt(text: string, images?: AgentImageAttachments, runIdPrefix?: string, parent?: AgentParentRun,
+    options?: AgentPromptOptions): Promise<AgentRunResult>;
   abort(): void;
   settleCleanup(): Promise<boolean>;
   subscribe?(listener: AgentEventListener): () => void;

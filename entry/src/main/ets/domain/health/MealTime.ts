@@ -2,14 +2,24 @@
 // "今天12:30"、"12:30"、EXIF "2026:11:27 12:30:00"），统一在这里归一化为 ISO。
 // 真正必填的只有食物；时间给不全时按"今天/现在"合理兜底，不再一律抛「时间无效」。
 
+
 function pad2(value: number): string {
   return value.toString().padStart(2, '0');
 }
 
+function daysInMonth(year: number, month: number): number {
+  return new Date(year, month, 0).getDate();
+}
+
+function calendarPartsValid(year: number, month: number, day: number, hour: number, minute: number, second: number): boolean {
+  return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month) &&
+    hour <= 23 && minute <= 59 && second <= 59;
+}
+
 function localIso(year: number, month: number, day: number, hour: number, minute: number, second: number): string | null {
   const date = new Date(year, month - 1, day, hour, minute, second, 0);
-  if (!Number.isFinite(date.getTime()) || date.getFullYear() !== year || date.getMonth() !== month - 1 ||
-    date.getDate() !== day || hour > 23 || minute > 59 || second > 59) {
+  if (!calendarPartsValid(year, month, day, hour, minute, second) ||
+    date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
     return null;
   }
   return date.toISOString();
@@ -47,12 +57,14 @@ export function parseFlexibleMealTime(value: string, now: Date = new Date()): st
     const normalized = text.replace(' ', 'T');
     const match = /^(\d{4})-(\d{1,2})-(\d{1,2})T(\d{1,2}):(\d{2})(?::(\d{2}))?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/.exec(normalized);
     if (match !== null) {
-      if (match[7] !== undefined) {
+      const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+      const hour = Number(match[4]), minute = Number(match[5]), second = match[6] === undefined ? 0 : Number(match[6]);
+      if (!calendarPartsValid(year, month, day, hour, minute, second)) return null;
+      if (match[8] !== undefined) {
         const date = new Date(normalized);
         return Number.isFinite(date.getTime()) ? date.toISOString() : null;
       }
-      return localIso(Number(match[1]), Number(match[2]), Number(match[3]),
-        Number(match[4]), Number(match[5]), match[6] === undefined ? 0 : Number(match[6]));
+      return localIso(year, month, day, hour, minute, second);
     }
     return null;
   }
@@ -83,3 +95,4 @@ export function inferMealCategory(iso: string): string {
   if (hour >= 17 && hour < 21) return 'dinner';
   return 'late';
 }
+

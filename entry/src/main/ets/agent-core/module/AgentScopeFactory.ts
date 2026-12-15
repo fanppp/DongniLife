@@ -16,6 +16,7 @@ export class AgentScopeFactory {
     let config: AgentScopeConfig = {
       agentId: input.agentId,
       userId: input.userId,
+      sessionId: input.sessionId,
       sessionNamespace: prefix + '/session',
       memoryNamespace: prefix + '/memory',
       auditNamespace: prefix + '/audit',

@@ -555,7 +555,9 @@ let msDepth = 0, msEnd = -1;
 for (let k = mealToolsSource.indexOf('{', msStart); k < mealToolsSource.length; k++) { if (mealToolsSource[k] === '{') msDepth++; else if (mealToolsSource[k] === '}') { msDepth--; if (msDepth === 0) { msEnd = k + 1; break; } } }
 const mealSavedInFactsCode = stripTypeScriptTypes(mealToolsSource.slice(msStart, msEnd).replace('export ', '') + '\nexport { mealSavedInFacts };', { mode: 'strip' });
 globalThis.__mealSavedInFacts = (await import(`data:text/javascript;base64,${Buffer.from(mealSavedInFactsCode).toString('base64')}`)).mealSavedInFacts;
-const askAgentCode = stripTypeScriptTypes(ACTION_CARD_PRELUDE + `const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\nconst mealSavedInFacts = globalThis.__mealSavedInFacts;\n` + askAgentSource, { mode: 'strip' });
+const mealNotePrefix = name => { const matched = new RegExp(`export const ${name}: string = '([^']+)';`).exec(mealToolsSource); assert.ok(matched !== null, `${name} is declared once in the meal tools`); return matched[1]; };
+const askAgentCode = stripTypeScriptTypes(ACTION_CARD_PRELUDE + `const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\nconst mealSavedInFacts = globalThis.__mealSavedInFacts;\n` +
+  `const MEAL_RECEIPT_PREFIX = ${JSON.stringify(mealNotePrefix('MEAL_RECEIPT_PREFIX'))}, MEAL_PENDING_PREFIX = ${JSON.stringify(mealNotePrefix('MEAL_PENDING_PREFIX'))};\n` + askAgentSource, { mode: 'strip' });
 const { createAskAgentTool, buildAgentRoutingPromptBlock } = await import(`data:text/javascript;base64,${Buffer.from(askAgentCode).toString('base64')}`);
 let agentTargetSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/RuntimeAgentTarget.ets', import.meta.url), 'utf8');
 let workspaceSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/AgentWorkspaceService.ets', import.meta.url), 'utf8');
@@ -565,7 +567,7 @@ const mainChatVmFakes = "const CHAT_MESSAGE_KIND_CHAT = 'chat', CHAT_MESSAGE_KIN
 const { MainChatViewModel: TestMainChatViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(mainChatVmFakes + mainChatVmSource, { mode: 'strip' })).toString('base64')}`);
 let chatExecutionSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/chat/MainChatExecutionAdapter.ets', import.meta.url), 'utf8');
 chatExecutionSource = chatExecutionSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-const chatExecutionFakes = "const CHAT_HANDOFF_TOOL_NAME = 'ask_sub_agent'; const announcedHandoffAgent = () => '';\nconst RunCancellationToken = class { constructor() { this.cancelled = false; } cancel() { this.cancelled = true; } throwIfCancelled() { if (this.cancelled) throw new Error('Agent run cancelled.'); } onCancel() { return () => {}; } };\n";
+const chatExecutionFakes = "const CHAT_HANDOFF_TOOL_NAME = 'ask_sub_agent'; const announcedHandoffAgent = () => ''; const unhandledMealRecordAgent = () => '';\nconst RunCancellationToken = class { constructor() { this.cancelled = false; } cancel() { this.cancelled = true; } throwIfCancelled() { if (this.cancelled) throw new Error('Agent run cancelled.'); } onCancel() { return () => {}; } };\n";
 const { MainChatExecutionAdapter: TestMainChatExecutionAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatExecutionFakes + chatExecutionSource, { mode: 'strip' })).toString('base64')}`);
 let chatPreparationSource = await fs.readFile(new URL('../entry/src/main/ets/usecases/chat/ChatRequestPreparationUseCase.ets', import.meta.url), 'utf8');
 chatPreparationSource = chatPreparationSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
@@ -5641,7 +5643,7 @@ const tests = [
     let adopted, request;
     globalThis.__agentTargetTest = { encode() { assert.fail('Forwarded model payload must not be recompressed'); } };
     const store = { async adoptImages(paths) { adopted = paths; return ['file:///health/assets/original.jpg']; } };
-    const runtime = { setEventSink() {}, async retryResourceCleanup() {}, async prompt(input) { request = input; return { content: 'ok' }; } };
+    const runtime = { setEventSink() {}, async retryResourceCleanup() {}, async prompt(input) { request ??= input; return { content: 'ok' }; } };
     const target = new TestRuntimeAgentTarget({ id: 'health', displayName: 'Health', description: '', sessionStore: store }, { model: 'm', tools: [] }, runtime, { create: input => input });
     const tool = createAskAgentTool({ list: () => [target], get: () => target });
     const adapter = new TestChatToolRuntimeAdapter(tool, { filesDir: '/files', sessionId: 's', userMessage: '记录用餐' });
@@ -5649,9 +5651,68 @@ const tests = [
     try {
       await adapter.execute('handoff', '{"agent_id":"health","task":"记录用餐"}', new LoopCancellationToken());
       assert.deepEqual(adopted, ['file:///main/original.jpg']);
-      assert.deepEqual(request.imagePaths, ['file:///health/assets/original.jpg']);
+      assert.deepEqual(request.imagePaths, ['file:///health/assets/original.jpg'], 'the first forwarded request carries the original images');
       assert.deepEqual(request.imageDataUrls, ['data:image/jpeg;base64,AA']);
     } finally { delete globalThis.__agentTargetTest; }
+  }],
+  ['AGENT-ATTACHMENT-05 a card confirmation forwards the photo of the preceding user message so the meal time and attachment come from it', async () => {
+    let requests = [];
+    const store = { async adoptImages(paths) { return paths.map(p => 'file:///health/assets/' + p.split('/').pop()); } };
+    const runtime = { setEventSink() {}, async retryResourceCleanup() {}, async prompt(input) {
+      requests.push(input);
+      return { content: 'ok', toolFacts: [{ toolName: 'save_meal', toolCallId: 'c1', success: true, content: '{"ok":true,"record":{"id":"m"}}' }] };
+    } };
+    const target = new TestRuntimeAgentTarget({ id: 'health', displayName: 'Health', description: '', sessionStore: store }, { model: 'm', tools: [] }, runtime, { create: input => input });
+    const recent = () => ['file://media/Photo/1.jpg'];
+    globalThis.__agentTargetTest = { encode: async () => 'data:image/jpeg;base64,AA' };
+    const send = async (task) => {
+      const adapter = new TestChatToolRuntimeAdapter(createAskAgentTool({ list: () => [target], get: () => target }, recent), { filesDir: '/files', sessionId: 's', userMessage: '' });
+      adapter.setContext({ filesDir: '/files', sessionId: 's', userMessage: task, imageDataUrls: [] });
+      return JSON.parse((await adapter.execute('handoff', JSON.stringify({ agent_id: 'health', task }), new LoopCancellationToken())).content);
+    };
+    try {
+      const confirmed = await send('确认记录这餐，食物：米饭');
+      assert.equal(requests.length, 1, 'a real save_meal fact needs no re-issue');
+      assert.deepEqual(requests[0].imagePaths, ['file:///health/assets/1.jpg'], 'the photo of the preceding message reaches the health agent with the card confirmation');
+      assert.equal(confirmed.meal_saved, true);
+      requests = [];
+      await send('查看本周健康报告');
+      assert.deepEqual(requests[0].imagePaths, [], 'requests that are not meal records do not pull in earlier photos');
+    } finally { delete globalThis.__agentTargetTest; }
+  }],
+  ['AGENT-ATTACHMENT-06 the routing tool looks the photo of the card message up in the chat session named by the tool context', async () => {
+    const asked = [];
+    const sessions = { 'chat-1': { messages: [
+      { role: 'user', content: '帮我记录这一餐', imagePath: 'file://media/Photo/1.jpg', imagePaths: ['file://media/Photo/1.jpg'] },
+      { role: 'assistant', content: 'card' },
+      { role: 'user', content: '确认记录这餐，食物：米饭', imagePath: '', imagePaths: [] }] } };
+    globalThis.ChatSessionStorage = { loadSession(dir, id) { asked.push(dir + ':' + id); return sessions[id] ?? null; } };
+    globalThis.chatMessageImagePaths = message => (message.imagePaths ?? []).filter(path => path.length > 0);
+    globalThis.CHAT_MESSAGE_ROLE_USER = 'user';
+    const requests = [];
+    const store = { async adoptImages(paths) { return paths.map(p => 'file:///health/assets/' + p.split('/').pop()); } };
+    const runtime = { setEventSink() {}, async retryResourceCleanup() {}, async prompt(input) {
+      requests.push(input);
+      return { content: 'ok', toolFacts: [{ toolName: 'save_meal', toolCallId: 'c1', success: true, content: '{"ok":true,"record":{"id":"m"}}' }] };
+    } };
+    const target = new TestRuntimeAgentTarget({ id: 'health', displayName: 'Health', description: '', sessionStore: store }, { model: 'm', tools: [] }, runtime, { create: input => input });
+    globalThis.__agentTargetTest = { encode: async () => 'data:image/jpeg;base64,AA' };
+    globalThis.createAskAgentTool = createAskAgentTool;
+    globalThis.buildAgentRoutingPromptBlock = buildAgentRoutingPromptBlock;
+    try {
+      let registered;
+      const workspace = new AgentWorkspaceService({}, { get: () => target, list: () => [target] }, { filesDir: '/data', cloudReady: () => true }, {});
+      workspace.registerRoutingTool({ registerTool(tool) { registered = tool; } });
+      const adapter = new TestChatToolRuntimeAdapter(registered, { filesDir: '/files', sessionId: 'chat-1', userMessage: '' });
+      adapter.setContext({ filesDir: '/files', sessionId: 'chat-1', userMessage: '确认记录这餐，食物：米饭', imageDataUrls: [] });
+      const outcome = JSON.parse((await adapter.execute('handoff', '{"agent_id":"health","task":"确认记录这餐，食物：米饭"}', new LoopCancellationToken())).content);
+      assert.deepEqual(asked, ['/data:chat-1'], 'the chat session is read with the session id of the chat, not with a storage namespace');
+      assert.deepEqual(requests[0].imagePaths, ['file:///health/assets/1.jpg'], 'the photo of the card message is forwarded with the confirmation');
+      assert.equal(outcome.meal_saved, true);
+    } finally {
+      delete globalThis.__agentTargetTest; delete globalThis.ChatSessionStorage; delete globalThis.chatMessageImagePaths; delete globalThis.CHAT_MESSAGE_ROLE_USER;
+      delete globalThis.createAskAgentTool; delete globalThis.buildAgentRoutingPromptBlock;
+    }
   }],
   ['AGENT-TOOL-ID-01 runtime passes the actual tool call identity to record tools', async () => {
     const received = [];
@@ -5901,6 +5962,47 @@ const tests = [
       release({ content: 'late' });
       await rejected;
       assert.deepEqual(writes.map(message => message.role), ['user']);
+    } finally { delete globalThis.__runtimeLoopRun; }
+  }],
+  ['RUNTIME-SESSION-03 tools receive the session id of the scope, not its storage namespace', async () => {
+    const contexts = [];
+    globalThis.__runtimeLoopRun = (deps, messages, spec, context, token, toolContext) => { contexts.push(toolContext); return { content: 'ok' }; };
+    const runtime = new LifecycleTestRuntime({ model: { cancel() {} }, emit() {},
+      session: { async load() { return []; }, async append() {} },
+      pluginHost: { async beforeRun(input) { return input; }, async beforeContext(items) { return items; },
+        async afterRun() {}, async onError() {}, async dispose() {} } });
+    runtime.contextComposer = { async compose(_prompt, history, messages) { return history.concat(messages); } };
+    const scope = { agentId: 'main', userId: 'u', sessionId: 'chat-1', sessionNamespace: 'main/u/chat-1/session', runId: 'run',
+      traceId: 'trace', parentRunId: '', resources: { async dispose() {} } };
+    try {
+      await runtime.prompt({ text: 'hello', scope }, { tools: [] });
+      await runtime.runPrepared([], { text: 'hello', scope }, { tools: [] });
+      assert.deepEqual(contexts.map(context => context.sessionId), ['chat-1', 'chat-1']);
+      assert.deepEqual(contexts.map(context => context.filesDir), [scope.sessionNamespace, scope.sessionNamespace], 'the storage namespace is untouched');
+      const namespaceOnly = { ...scope };
+      delete namespaceOnly.sessionId;
+      await runtime.runPrepared([], { text: 'hello', scope: namespaceOnly }, { tools: [] });
+      assert.equal(contexts[2].sessionId, scope.sessionNamespace, 'a scope without a session id keeps the namespace');
+    } finally { delete globalThis.__runtimeLoopRun; }
+  }],
+  ['RUNTIME-SESSION-04 a self-contained turn skips the conversation history but still writes its own messages', async () => {
+    let loads = 0; const writes = [], composed = [];
+    globalThis.__runtimeLoopRun = (deps, messages) => { composed.push(messages); return { content: 'ok' }; };
+    const runtime = new LifecycleTestRuntime({ model: { cancel() {} }, emit() {},
+      session: { async load() { loads++; return [{ role: 'user', content: 'old' }, { role: 'assistant', content: 'old answer' }]; },
+        async append(message) { writes.push(message.role); } },
+      pluginHost: { async beforeRun(input) { return input; }, async beforeContext(items) { return items; },
+        async afterRun() {}, async onError() {}, async dispose() {} } });
+    runtime.contextComposer = { async compose(_prompt, history, messages) { return history.concat(messages); } };
+    const scope = { agentId: 'health', userId: 'u', sessionNamespace: 'ns', runId: 'run', traceId: 'trace',
+      parentRunId: '', resources: { async dispose() {} } };
+    try {
+      await runtime.prompt({ text: 'new', scope, withoutHistory: true }, { tools: [] });
+      assert.equal(loads, 0, 'the history is not even read');
+      assert.deepEqual(composed[0].map(message => message.content), ['new']);
+      await runtime.prompt({ text: 'next', scope }, { tools: [] });
+      assert.deepEqual(composed[1].map(message => message.content), ['old', 'old answer', 'next'], 'turns without the flag keep the history');
+      assert.deepEqual(writes, ['user', 'assistant', 'user', 'assistant'], 'both turns are still written to the session');
     } finally { delete globalThis.__runtimeLoopRun; }
   }],
   ['RUNTIME-EVENT-01 gate rejects old and cancelled callbacks across runs', async () => {
@@ -10527,7 +10629,7 @@ const tests = [
     assert.equal(mcpToolAllowed('web_search', undefined), false, 'undeclared agent gets nothing');
     assert.equal(mcpToolAllowed('web_search', []), false, 'empty pattern list denies all');
     assert.equal(mcpToolAllowed('web_search', ['*search*']), true);
-    assert.equal(mcpToolAllowed('tavily_search_food', ['*search*']), true);
+    assert.equal(mcpToolAllowed('tavily_search_news', ['*search*']), true);
     assert.equal(mcpToolAllowed('SEARCH_x', ['*search*']), true, 'case-insensitive');
     assert.equal(mcpToolAllowed('save_meal', ['*search*']), false, 'non-matching tool denied');
     assert.equal(mcpToolAllowed('anything', ['*']), true, 'explicit wildcard allows all');
@@ -10550,13 +10652,13 @@ const tests = [
       `class T { constructor(deps) { this.deps = deps; } ${runtimeSource.slice(start, end)} }\nexport { T };`, { mode: 'strip' });
     globalThis.__copySpec = copyAgentRuntimeSpec;
     const { T } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
-    const catalog = { listTools: async () => ['web_search', 'tavily_search', 'save_note', 'search_food'].map(n => ({ definition: { name: n } })) };
+    const catalog = { listTools: async () => ['web_search', 'tavily_search', 'save_note', 'search_images'].map(n => ({ definition: { name: n } })) };
     const base = { systemPrompt: 'p', model: 'm', maxTokens: 1, temperature: 0, maxIterations: 3, stream: true, tools: [{ definition: { name: 'save_meal' } }], plugins: [], toolTimeoutMs: 30000 };
     const undeclared = await new T({ mcpCatalog: catalog }).prepareSpec(base, {});
     assert.deepEqual(undeclared.tools.map(t => t.definition.name), ['save_meal'], 'undeclared agent: no mcp tools');
     assert.equal(undeclared.toolTimeoutMs, 30000);
     const declared = await new T({ mcpCatalog: catalog }).prepareSpec({ ...base, mcpTools: ['*search*'] }, {});
-    assert.deepEqual(declared.tools.map(t => t.definition.name), ['save_meal', 'web_search', 'tavily_search', 'search_food'], 'only matching mcp tools appended');
+    assert.deepEqual(declared.tools.map(t => t.definition.name), ['save_meal', 'web_search', 'tavily_search', 'search_images'], 'only matching mcp tools appended');
     assert.equal(declared.toolTimeoutMs, 30000, 'other spec fields preserved');
     assert.deepEqual(declared.mcpTools, ['*search*'], 'mcpTools preserved');
     const noCatalog = await new T({}).prepareSpec({ ...base, mcpTools: ['*'] }, {});
@@ -10645,6 +10747,71 @@ const tests = [
     assert.equal(buildAgentRoutingPromptBlock({ list: () => [] }), '', 'no agents -> empty block (unchanged)');
   }],
 
+  ['AGENT-FACTS-02 a meal record request that the sub-agent answers without any tool call is re-issued once, and the result states plainly whether a meal was saved', async () => {
+    let prompts = [], answers = [];
+    const runtime = { setEventSink() {}, async retryResourceCleanup() {}, async prompt(request) { prompts.push(request.text); return answers.shift(); } };
+    const target = new TestRuntimeAgentTarget({ id: 'health', displayName: 'Health', description: '', sessionStore: {} },
+      { model: 'm', tools: [] }, runtime, { create: input => input }, { now: () => 123 });
+    const tool = createAskAgentTool({ list: () => [target], get: () => target });
+    const adapter = new TestChatToolRuntimeAdapter(tool, { filesDir: '/files', sessionId: 's', userMessage: 'q' });
+    adapter.setContext({ filesDir: '/files', sessionId: 's', userMessage: '确认记录这餐', imageDataUrls: [] });
+    const run = (task) => adapter.execute('call', JSON.stringify({ agent_id: 'health', task }), new LoopCancellationToken()).then(r => JSON.parse(r.content));
+    const verbal = { content: '[系统回执] 此前一次记录请求的保存结果：已保存 …\n✅ 记录成功！', finishReason: 'stop', iterations: 1, toolCallCount: 0, toolFacts: [] };
+    const saved = { content: '已保存', finishReason: 'stop', iterations: 2, toolCallCount: 1,
+      toolFacts: [{ toolName: 'save_meal', toolCallId: 'c9', success: true, content: JSON.stringify({ ok: true, record: { id: 'meal-9' } }) }] };
+    // 1) 记录请求一次工具都没调用 → 补发一轮明确指令，完成事实按补发那一轮的真实工具返回判定
+    answers = [verbal, saved];
+    const retried = await run('确认记录这餐，食物：米饭');
+    assert.equal(prompts.length, 2, 'the record request is re-issued once');
+    assert.match(prompts[1], /save_meal/);
+    assert.equal(retried.meal_saved, true); assert.equal(retried.facts[0].toolCallId, 'c9');
+    assert.equal(retried.answer.includes('[系统回执]'), false, 'bookkeeping receipts never reach the main conversation');
+    assert.match(retried.notice, /已真实返回保存成功/);
+    // 2) 补发后仍未保存 → notice 直接写明没有保存，answer 里的回执字样被移除
+    answers = [verbal, verbal];
+    const stillNotSaved = await run('记录这一餐');
+    assert.equal(stillNotSaved.meal_saved, false);
+    assert.match(stillNotSaved.notice, /没有任何用餐记录被保存/);
+    assert.equal(stillNotSaved.answer, '✅ 记录成功！');
+    // 3) 非记录类请求不补发
+    prompts = []; answers = [{ content: '报告如下', finishReason: 'stop', iterations: 1, toolCallCount: 0, toolFacts: [] }];
+    const report = await run('查看本周健康报告');
+    assert.equal(prompts.length, 1); assert.equal(report.notice, undefined);
+  }],
+
+  ['AGENT-FACTS-03 a fresh meal record request runs without conversation history, keeps its photo through the re-issue, and is not cut by the per-tool timeout', async () => {
+    const requests = [];
+    const verbal = { content: '✅ 记录成功！', finishReason: 'stop', iterations: 1, toolCallCount: 0, toolFacts: [] };
+    const saved = { content: '已保存', finishReason: 'stop', iterations: 2, toolCallCount: 1,
+      toolFacts: [{ toolName: 'save_meal', toolCallId: 'c3', success: true, content: JSON.stringify({ ok: true, record: { id: 'meal-3' } }) }] };
+    const make = history => {
+      const store = { async adoptImages(paths) { return paths.map(p => 'file:///health/assets/' + p.split('/').pop()); }, async loadHistory() { return history; } };
+      const runtime = { setEventSink() {}, async retryResourceCleanup() {}, async prompt(request) { requests.push(request); return answers.shift(); } };
+      const target = new TestRuntimeAgentTarget({ id: 'health', displayName: 'Health', description: '', sessionStore: store }, { model: 'm', tools: [] }, runtime, { create: input => input });
+      const adapter = new TestChatToolRuntimeAdapter(createAskAgentTool({ list: () => [target], get: () => target }), { filesDir: '/files', sessionId: 's', userMessage: '' });
+      adapter.setContext({ filesDir: '/files', sessionId: 's', userMessage: '帮我记录这一餐', imageDataUrls: ['data:image/jpeg;base64,AA'], imagePaths: ['file:///media/1.jpg'] });
+      return async task => JSON.parse((await adapter.execute('call', JSON.stringify({ agent_id: 'health', task }), new LoopCancellationToken())).content);
+    };
+    const settled = [{ role: 'user', content: '帮我记录这一餐' }, { role: 'assistant', content: '[系统回执] 此前一次记录请求的保存结果：已保存 午餐（米饭）' },
+      { role: 'assistant', content: '✅ 记录成功！' }];
+    let answers = [verbal, saved];
+    const outcome = await (await make(settled))('帮我记录这一餐');
+    assert.equal(requests.length, 2, 'the request that produced no tool call is re-issued once');
+    assert.deepEqual(requests.map(request => request.withoutHistory), [true, true], 'a self-contained record request never sees the old "saved" answers it would copy');
+    assert.deepEqual(requests[0].imagePaths, ['file:///health/assets/1.jpg'], 'the photo of the request reaches the health agent');
+    assert.deepEqual(requests[1].imagePaths, ['file:///health/assets/1.jpg'], 'the re-issued request carries the same photo');
+    assert.match(requests[1].text, /刚才那条记录用餐的请求：帮我记录这一餐/, 'without history the re-issue repeats the original request');
+    assert.equal(outcome.meal_saved, true);
+    assert.equal(createAskAgentTool({ list: () => [], get: () => undefined }).timeoutMs, 0, 'a sub-agent run is bounded by the turn deadline, not by the per-tool timeout');
+    const pending = [{ role: 'user', content: '记录用餐：中午吃了包子' },
+      { role: 'assistant', content: '[系统待办] 上一条用餐记录请求还没有保存：无法确定用餐时间，已请用户补充。' },
+      { role: 'assistant', content: '请问这餐是几点吃的？' }];
+    answers = [saved];
+    await (await make(pending))('记录用餐：用户答复这餐是中午 12:00 吃的，请记录');
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2].withoutHistory, false, 'an answer to a pending question continues that conversation');
+  }],
+
   ['CARD-FALLBACK-01 non-input card action must not leak the {input} template placeholder', async () => {
     // 模型漏写 input:true（或写了 {input} 却没标 input）→ 降级为普通按钮时必须剔除占位符
     const block = '```card\n' + JSON.stringify({ title: '记录午餐', text: 't', agent_id: 'health',
@@ -10723,7 +10890,7 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     const root = new URL('../entry/src/main/ets/', import.meta.url);
     const toolsSrc = await fs.readFile(new URL('agents/health/HealthMealTools.ets', root), 'utf8');
     assert.ok(/name: 'update_meal_nutrition'/.test(toolsSrc), 'tool exists');
-    assert.ok(/return \[save, query, updateNutrition\]/.test(toolsSrc), 'tool is registered alongside save/query');
+    assert.ok(/return \[save, query, update, saveWeight, report\]/.test(toolsSrc), 'save/query/update/weight/report tools are registered together');
     assert.ok(/gaps/.test(toolsSrc) && /const gaps: MealNutritionGap\[\]/.test(toolsSrc), 'query_meals reports which foods lack nutrition');
     // 补全走 save(updateId) 编辑路径：同 id 更新不做 sourceKey 重复检测、不触发疑似重复弹窗
     const store = await fs.readFile(new URL('services/health/MealRecordStore.ts', root), 'utf8');

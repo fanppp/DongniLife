@@ -8,6 +8,8 @@ import { AgentOperationCancelledError } from '../../domain/agent/AgentOperationC
 import { ChatPage } from '../chat/ChatPage';
 import { HealthMealPanel } from '../../components/health/HealthMealPanel';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
+import { WeightSaveInput, WeightRecord } from '../../domain/health/WeightModels';
+import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
 import { subAgentChatMessages } from './SubAgentChatMessages';
 import { CHAT_IMAGE_ATTACHMENT_MAX_COUNT } from '../../domain/chat/ChatImagePolicy';
 import {
@@ -31,9 +33,16 @@ export struct AgentsPage {
   loadMeals: () => Promise<MealRecord[]> = async (): Promise<MealRecord[]> => [];
   saveMeal: (id: string, draft: MealDraft, images: string[], canContinue?: () => boolean) => Promise<void> = async (): Promise<void> => {};
   deleteMeal: (id: string, canContinue?: () => boolean) => Promise<void> = async (): Promise<void> => {};
+  loadWeights: () => Promise<WeightRecord[]> = async (): Promise<WeightRecord[]> => [];
+  saveWeight: (id: string, version: number, input: WeightSaveInput, canContinue?: () => boolean) => Promise<WeightRecord | null> =
+    async (): Promise<WeightRecord | null> => null;
+  deleteWeight: (id: string, canContinue?: () => boolean) => Promise<void> = async (): Promise<void> => {};
+  loadReport: (type: ReportPeriodType, anchor: string, canContinue?: () => boolean) => Promise<HealthReport> =
+    async (): Promise<HealthReport> => { throw new Error('健康报告服务未就绪'); };
   @State private mealRecords: MealRecord[] = [];
   @State private mealLoadError: string = '';
   @Prop @Watch('onMealRevisionChanged') mealRecordsRevision: number = 0;
+  @Prop weightRecordsRevision: number = 0;
   onCancelPending: () => void = (): void => {};
   @Prop overviews: AgentOverview[] = [];
   @Prop navigationBottomInset: number = 0;
@@ -446,7 +455,21 @@ export struct AgentsPage {
             await this.deleteMeal(id, (): boolean => this.isActive && this.detailVisible && generation === this.chatGeneration);
             if (generation === this.chatGeneration) this.mealRecords = await this.loadMeals();
           },
-          onPickImages: (): Promise<string[]> => this.pickImages(1)
+          onPickImages: (): Promise<string[]> => this.pickImages(1),
+          weightRecordsRevision: this.weightRecordsRevision,
+          loadWeights: (): Promise<WeightRecord[]> => this.loadWeights(),
+          saveWeight: (id: string, version: number, input: WeightSaveInput): Promise<WeightRecord | null> => {
+            const generation = this.chatGeneration;
+            return this.saveWeight(id, version, input, (): boolean => this.isActive && this.detailVisible && generation === this.chatGeneration);
+          },
+          deleteWeight: (id: string): Promise<void> => {
+            const generation = this.chatGeneration;
+            return this.deleteWeight(id, (): boolean => this.isActive && this.detailVisible && generation === this.chatGeneration);
+          },
+          loadReport: (type: ReportPeriodType, anchor: string): Promise<HealthReport> => {
+            const generation = this.chatGeneration;
+            return this.loadReport(type, anchor, (): boolean => this.isActive && this.detailVisible && generation === this.chatGeneration);
+          }
         })
       }
     } else {

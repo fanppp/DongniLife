@@ -1,11 +1,19 @@
 import { AgentChatTurn, AgentDetail, AgentOverview, AgentSendOutcome } from '../../domain/agent/AgentTypes';
 import { AgentMemoryEntry } from '../../domain/agent/AgentMemoryEntry';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
+import { WeightSaveInput, WeightRecord } from '../../domain/health/WeightModels';
+import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
 
 export abstract class AgentWorkspacePort {
   mealRecords(): Promise<MealRecord[]> { return Promise.resolve([]); }
   saveMeal(_id: string, _draft: MealDraft, _imageUris: string[]): Promise<void> { return Promise.reject(new Error('用餐记录服务未就绪')); }
   deleteMeal(_id: string): Promise<void> { return Promise.reject(new Error('用餐记录服务未就绪')); }
+  weightRecords(): Promise<WeightRecord[]> { return Promise.resolve([]); }
+  saveWeight(_id: string, _version: number, _input: WeightSaveInput): Promise<WeightRecord | null> {
+    return Promise.reject(new Error('体重记录服务未就绪'));
+  }
+  deleteWeight(_id: string): Promise<void> { return Promise.reject(new Error('体重记录服务未就绪')); }
+  healthReport(_type: ReportPeriodType, _anchor: string): Promise<HealthReport> { return Promise.reject(new Error('健康报告服务未就绪')); }
   abstract overviews(): AgentOverview[];
   abstract memoryEntries(agentId: string): AgentMemoryEntry[];
   abstract routingPromptBlock(): string;

@@ -6,11 +6,17 @@ import { AgentEvent, MessageUpdateEvent, AgentExecutionTarget, AgentImageAttachm
 import { ChatToolRegistry } from '../../utils/ChatToolRegistry';
 import { buildAgentRoutingPromptBlock, createAskAgentTool } from '../../agents/AgentHostTool';
 import { CHAT_MESSAGE_KIND_CHAT } from '../../domain/chat/ChatSessionTypes';
+import { ChatMessage, chatMessageImagePaths } from '../../domain/chat/ChatSessionTypes';
+import { ChatSessionStorage } from '../../utils/ChatSessionStorage';
 import { PhotoPickerPort } from '../../ports/platform/PhotoPickerPort';
 import { AppLogger } from '../../utils/AppLogger';
 import { AgentWorkspacePort } from '../../ports/agent/AgentWorkspacePort';
 import { MealDraft, MealRecord } from '../../domain/health/MealModels';
+import { WeightSaveInput, WeightRecord } from '../../domain/health/WeightModels';
+import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport';
 import { HealthMealService } from '../health/HealthMealService';
+import { WeightRecordService } from '../health/WeightRecordService';
+import { HealthReportService } from '../health/HealthReportService';
 import { RunCancellationToken } from '../../agent-core/runtime/CancellationToken';
 import { AgentSendOutcome, AgentToolFact } from '../../domain/agent/AgentTypes';
 import { DataManagerStorage } from '../../datamanager/DataManagerStorage';
@@ -18,6 +24,10 @@ import { stringifyJsonCompat } from '../../utils/JsonCompat';
 
 interface AgentToolFactLedgerEntry { runId: string; toolName: string; toolCallId: string; success: boolean; content: string; }
 interface AgentToolFactLedger { runId: string; error: string; facts: AgentToolFactLedgerEntry[]; }
+
+const CHAT_MESSAGE_ROLE_USER: string = 'user';
+const USER_MESSAGE_OFFSET: number = 1;
+const PREVIOUS_USER_MESSAGE_OFFSET: number = 2;
 
 export interface AgentWorkspaceConfig {
   filesDir: string;
@@ -59,6 +69,22 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
     this.recordCancellation = new RunCancellationToken();
     return HealthMealService.forDirectory(this.config.filesDir).remove(id, this.recordCancellation);
   }
+  weightRecords(): Promise<WeightRecord[]> { return WeightRecordService.forDirectory(this.config.filesDir).list(); }
+  saveWeight(id: string, version: number, input: WeightSaveInput): Promise<WeightRecord | null> {
+    if (this.disposed) return Promise.reject(new Error('页面已关闭'));
+    this.recordCancellation = new RunCancellationToken();
+    const service = WeightRecordService.forDirectory(this.config.filesDir);
+    return id.length === 0 ? service.save(input, this.recordCancellation) :
+      service.update(id, version, { kg: input.kg, measuredAt: input.measuredAt, note: input.note }, this.recordCancellation);
+  }
+  deleteWeight(id: string): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error('页面已关闭'));
+    this.recordCancellation = new RunCancellationToken();
+    return WeightRecordService.forDirectory(this.config.filesDir).remove(id, this.recordCancellation);
+  }
+  healthReport(type: ReportPeriodType, anchor: string): Promise<HealthReport> {
+    return HealthReportService.report(this.config.filesDir, type, anchor);
+  }
 
   memoryEntries(agentId: string): AgentMemoryEntry[] {
     return this.directory.readMemory(agentId, this.config.filesDir);
@@ -68,7 +94,24 @@ export class AgentWorkspaceService extends AgentWorkspacePort {
   targetCount(): number { return this.targets.list().length; }
 
   registerRoutingTool(registry: ChatToolRegistry): void {
-    registry.registerTool(createAskAgentTool(this.targets));
+    registry.registerTool(createAskAgentTool(this.targets, (sessionId: string): string[] => this.precedingChatImages(sessionId)));
+  }
+
+  /** 主会话里最近的用户照片：本轮消息已带图时就是它，否则是它上一条用户消息里的图。 */
+  private precedingChatImages(sessionId: string): string[] {
+    if (sessionId.length === 0) return [];
+    try {
+      const record = ChatSessionStorage.loadSession(this.config.filesDir, sessionId);
+      if (record === null) return [];
+      const users = record.messages.filter((message: ChatMessage): boolean => message.role === CHAT_MESSAGE_ROLE_USER);
+      const latest = users[users.length - USER_MESSAGE_OFFSET];
+      if (latest !== undefined && chatMessageImagePaths(latest).length > 0) return chatMessageImagePaths(latest);
+      const previous = users[users.length - PREVIOUS_USER_MESSAGE_OFFSET];
+      return previous === undefined ? [] : chatMessageImagePaths(previous);
+    } catch (error) {
+      AppLogger.warnCause('Agent.Workspace', 'chat images for handoff unavailable', error as Error);
+      return [];
+    }
   }
 
   detail(agentId: string): AgentDetail {

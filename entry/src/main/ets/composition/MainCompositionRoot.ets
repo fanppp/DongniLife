@@ -231,6 +231,8 @@ import { SyncMetrics } from '../datamanager/SyncMetrics';
 import { StartupSourceActionsUseCase } from '../usecases/data/StartupSourceActionsUseCase';
 import { StartupSourcePreparationUseCase } from '../usecases/data/StartupSourcePreparationUseCase';
 import { SingleSourceSyncUseCase } from '../usecases/data/SingleSourceSyncUseCase';
+import { PhotoTimePort } from '../ports/platform/PhotoTimePort';
+import { photoTakenAtIso } from '../domain/health/PhotoTime';
 
 class MainSyncMetricsFactory extends SyncMetricsFactoryPort {
   create(): SyncMetricsPort { return new SyncMetrics(); }
@@ -476,8 +478,9 @@ export class MainPageBundle {
       HealthMealService.authorizeLegacyMigration(filesDir);
       ExpressRecordService.importLegacy(filesDir, new DataManagerStorage(), recordOwnerKey(personalIntelligenceSession.require()));
     }
-    if (HarmonyIntelligenceRuntime.hasForeignPartitions(context)) {
-      await HealthMealService.forDirectory(filesDir).mergeOtherPartitions();
+    const partitions = HarmonyIntelligenceRuntime.foreignMealPartitions(context);
+    if (partitions.length > 0) {
+      await HealthMealService.forDirectory(filesDir).mergeOtherPartitions(partitions);
     }
   }
   readonly model: MainModelBundle;
@@ -842,7 +845,8 @@ export class MainCompositionRoot {
   }
 
   static createChatImageContextUseCase(encoder: ImageEncodingPort): ChatImageContextUseCase {
-    return new ChatImageContextUseCase(encoder);
+    const photoTime: PhotoTimePort = { takenAt: photoTakenAtIso };
+    return new ChatImageContextUseCase(encoder, photoTime);
   }
 
   static createHomeStartupViewModel(): HomeStartupViewModel {
