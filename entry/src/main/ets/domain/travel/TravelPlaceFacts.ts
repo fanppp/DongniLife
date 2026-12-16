@@ -4,6 +4,17 @@
 const MONEY_PATTERN: RegExp = /(\d+(?:\.\d+)?)\s*元/;
 const FREE_KEYWORD: string = '免费';
 
+export type BookingState = 'unknown' | 'required' | 'confirmed' | 'unavailable';
+
+export function matchesTravelDistrict(city: string, district: string): boolean {
+  const target = city.trim().replace(/市$/, '');
+  return target.length > 0 && district.includes(target);
+}
+
+export function isScenicFacility(name: string): boolean {
+  return /(?:售票处|售票点|检票口|入口|出口|停车场|游客中心|游客服务中心|公共厕所|卫生间|索道站|[东南西北]门|[A-Z0-9]+号门)[）)]?$/.test(name);
+}
+
 /** 从“人均:58元”“门票:50元”“免费”这类文字里取出金额（元）；没有金额时返回 undefined。 */
 export function parseCostCny(text: string): number | undefined {
   const trimmed = text.trim();

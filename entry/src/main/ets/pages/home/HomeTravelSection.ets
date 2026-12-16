@@ -39,6 +39,7 @@ export struct HomeTravelSection {
   onOpenPlan: (planId: string) => void = (): void => {};
   onCancel: (taskId: string) => void = (): void => {};
   onRetry: (taskId: string) => void = (): void => {};
+  onDismissFailed: (taskId: string) => void = (): void => {};
   onChat: (journey: TravelJourneyView, action: TravelJourneyChatAction) => void = (): void => {};
 
   private isActive(journey: TravelJourneyView): boolean {
@@ -112,6 +113,12 @@ export struct HomeTravelSection {
         .fontSize(12)
         .fontColor(AppTheme.text(TEXT_SECONDARY))
         .width('100%')
+      if (journey.notes) {
+        Text(journey.notes)
+          .fontSize(12)
+          .fontColor(AppTheme.text(TEXT_SECONDARY))
+          .width('100%')
+      }
       if (journey.detail.length > 0) {
         Text(journey.detail)
           .fontSize(12)
@@ -138,6 +145,13 @@ export struct HomeTravelSection {
             this.Control('重试', true, false, (): void => {
               this.onRetry(journey.taskId);
             })
+            if (journey.planRevision === undefined) {
+              this.Control('删除记录', false, true, (): void => {
+                this.getUIContext().showAlertDialog({ title: '删除失败记录', message: '从首页移除「' + journey.title + '」？',
+                  primaryButton: { value: '返回', action: (): void => {} },
+                  secondaryButton: { value: '删除', action: (): void => { this.onDismissFailed(journey.taskId); } } });
+              })
+            }
           }
           this.Control(journey.state === STATE_WAITING ? '去补充' : '继续补充', false, false, (): void => {
             this.onChat(journey, 'continue');

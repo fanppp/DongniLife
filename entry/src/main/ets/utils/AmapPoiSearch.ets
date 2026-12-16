@@ -60,7 +60,9 @@ export interface AmapRouteEstimate {
 }
 
 export interface AmapTransitOption extends AmapRouteEstimate {
+  walkingMeters?: number;
   mode: string;
+  instructions?: string[];
 }
 
 /** 某一天的天气预报。 */
@@ -214,10 +216,10 @@ export class AmapPoiSearch {
 
   /** 高德综合换乘可同时返回含地铁和全公交方案；补查纯公交时使用不坐地铁策略。 */
   static async transitOptions(origin: string, destination: string, city: string, apiKey: string,
-    cancellation?: ManagedCancellationToken, busOnly = false): Promise<AmapTransitOption[]> {
+    cancellation?: ManagedCancellationToken, strategy = 0): Promise<AmapTransitOption[]> {
     const url = AMAP_TRANSIT_ROUTE_URL + '?origin=' + encodeURIComponent(origin) + '&destination=' +
       encodeURIComponent(destination) + '&city=' + encodeURIComponent(city) + '&extensions=all' +
-      (busOnly ? '&strategy=5' : '') + '&key=' + encodeURIComponent(apiKey.trim());
+      '&strategy=' + strategy.toString() + '&key=' + encodeURIComponent(apiKey.trim());
     const result = await AmapPoiSearch.requestJson(url, cancellation, undefined);
     const route = result['route'] as AmapJson | undefined;
     const transits = route?.['transits'];
@@ -228,6 +230,7 @@ export class AmapPoiSearch {
       const segments = transit['segments'];
       if (!Number.isFinite(duration) || duration <= 0 || !Array.isArray(segments)) continue;
       let mode = '';
+      const instructions: string[] = [];
       for (const segment of segments as AmapJson[]) {
         const bus = segment['bus'] as AmapJson | undefined;
         const lines = bus?.['buslines'];
@@ -236,11 +239,19 @@ export class AmapPoiSearch {
         const type = AmapPoiSearch.getString(line, 'type') + AmapPoiSearch.getString(line, 'name');
         if (/地铁|轨道交通/.test(type)) mode = 'metro';
         else if (!mode.length) mode = 'bus';
+        const name = AmapPoiSearch.getString(line, 'name');
+        const departure = line['departure_stop'] as AmapJson | undefined;
+        const arrival = line['arrival_stop'] as AmapJson | undefined;
+        const from = departure ? AmapPoiSearch.getString(departure, 'name') : '';
+        const to = arrival ? AmapPoiSearch.getString(arrival, 'name') : '';
+        if (name.length > 0) instructions.push(name + (from && to ? ' · ' + from + ' → ' + to : ''));
       }
-      if (!mode.length || (busOnly && mode !== 'bus')) continue;
+      if (!mode.length || (strategy === 5 && mode !== 'bus')) continue;
       const option: AmapTransitOption = { mode: mode, distanceMeters: AmapPoiSearch.transitDistance(transit),
-        durationSeconds: duration };
+        durationSeconds: duration, instructions: instructions };
       const fare = AmapPoiSearch.getString(transit, 'cost');
+      const walking = AmapPoiSearch.getString(transit, 'walking_distance');
+      if (walking.length > 0 && Number.isFinite(Number(walking)) && Number(walking) >= 0) option.walkingMeters = Number(walking);
       if (fare.length > 0 && Number.isFinite(Number(fare))) option.costCny = Number(fare);
       options.push(option);
     }

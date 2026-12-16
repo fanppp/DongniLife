@@ -35,6 +35,7 @@ export interface AgentRuntimeSpec {
    */
   mcpTools?: string[];
   presentResult?: (content: string, facts: AgentToolFact[]) => string;
+  missingToolPrompt?: (message: string) => string;
   handleDirectRequest?: (context: RuntimeToolContext) => Promise<string | null>;
 }
 
@@ -48,6 +49,7 @@ export function copyAgentRuntimeSpec(spec: AgentRuntimeSpec): AgentRuntimeSpec {
     systemPrompt: spec.systemPrompt, model: spec.model, maxTokens: spec.maxTokens, temperature: spec.temperature,
     maxIterations: spec.maxIterations, stream: spec.stream, tools: spec.tools.slice(), plugins: spec.plugins.slice(),
     presentResult: spec.presentResult, handleDirectRequest: spec.handleDirectRequest,
+    missingToolPrompt: spec.missingToolPrompt,
     toolTimeoutMs: spec.toolTimeoutMs, mcpTools: spec.mcpTools === undefined ? undefined : spec.mcpTools.slice()
   };
 }

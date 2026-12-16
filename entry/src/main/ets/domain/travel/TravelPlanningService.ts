@@ -6,6 +6,8 @@ import type { PlanningBrief, BriefChanges, BriefCitySegment, BriefFixedItem, Tra
 import { applyBriefChanges, applyBriefPreferences, briefDateOfDay, briefDayCount, createBrief, nextMissingField } from './PlanningBrief';
 import type { TripPlan, TripPlanDay, TripStepInput, TripTransferDetail } from './TripPlan';
 import { cloneTripPlan, isEmptyPlannerDraft, prepareTripPlan, tripLocalTime, updateTripStep } from './TripPlan';
+import { adjustTrip, protectTripProgress } from './TravelAdjustment';
+import type { TravelAdjustment } from './TravelAdjustment';
 import type { TravelTaskRecord, TravelTaskEvent, TravelTaskEventType, TravelTaskMode, TravelTaskPhase,
   TravelWaitingInput } from './TravelTask';
 import { applyTravelTaskEvent, applyTravelTaskEvents, canCancelTravelTask, canRetryTravelTask, createTravelTask,
@@ -13,6 +15,8 @@ import { applyTravelTaskEvent, applyTravelTaskEvents, canCancelTravelTask, canRe
   travelWaitingInputJson, travelWaitingSignature } from './TravelTask';
 import type { TravelTargetCandidate, TravelTargetResolution, TravelTargetWant } from './TravelTargeting';
 import { resolveTravelTarget } from './TravelTargeting';
+import type { TravelWeatherState } from './TravelWeatherReview';
+import { collectTravelWeather, updateTravelWeather, withTravelWeather } from './TravelWeatherReview';
 import type { TravelGuidePort, TravelMapPort, TravelTaskSignal, TravelCheckpoint, TravelWeatherDay } from './TravelPlanningPipeline';
 import { emptyTravelCheckpoint, runTravelPlanning } from './TravelPlanningPipeline';
 import type { TravelPlace } from './TripScheduler';
@@ -47,6 +51,8 @@ export interface TravelSessionBinding {
 }
 
 export interface TravelStorePort {
+  loadWeatherReview?(): TravelWeatherState;
+  saveWeatherReview?(state: TravelWeatherState): void;
   loadBriefs(): PlanningBrief[];
   saveBrief(brief: PlanningBrief): void;
   loadPlans(): TripPlan[];
@@ -62,6 +68,7 @@ export interface TravelStorePort {
   saveAttemptState(taskId: string, state: TravelAttemptState): void;
   loadSessionBinding(sessionId: string): TravelSessionBinding | null;
   saveSessionBinding(binding: TravelSessionBinding): void;
+  removeBriefBindings(briefId: string): void;
   listSessionBindings(): TravelSessionBinding[];
 }
 
@@ -155,10 +162,13 @@ export type TravelAction = 'create' | 'update' | 'confirm' | 'open' | 'progress'
 
 /** 模型给出的意图：做什么、针对哪个对象、改哪些字段。引用只作为定位线索。 */
 export interface TravelIntent {
+  adjustment?: TravelAdjustment;
   action: TravelAction;
   targetId?: string;
   referenced?: boolean;
   mention?: string;
+  travelDate?: string;
+  companion?: string;
   changes?: BriefChanges;
   expectedVersion?: number;
   startWhenReady?: boolean;
@@ -228,8 +238,11 @@ function taskCommand(verb: string, task: TravelTaskRecord): string {
   return verb + '攻略规划 ' + task.taskId;
 }
 
-function selectCommand(target: TravelTargetCandidate): string {
-  return '选择 ' + target.kind + ' ' + target.id;
+interface PendingTravelSelection {
+  token: string;
+  account: string;
+  intent: TravelIntent;
+  candidates: TravelTargetCandidate[];
 }
 
 function errorView(message: string): TravelView {
@@ -284,6 +297,24 @@ export function affectedDatesOf(changes: BriefChanges, brief: PlanningBrief): st
 }
 
 export class TravelPlanningService {
+  private selections: Map<string, PendingTravelSelection> = new Map();
+
+  async selectTravelTarget(token: string, index: number, session: TravelSession): Promise<TravelView> {
+    return this.guard(async (): Promise<TravelView> => {
+      const pending = this.selections.get(session.sessionId);
+      const choice = pending?.candidates[index];
+      if (!pending || !choice || pending.account !== this.deps.accountKey() || pending.token !== token) {
+        return errorView('选择已失效，请重新说明要操作的旅行');
+      }
+      this.selections.delete(session.sessionId);
+      const current = this.candidates(choice.kind, pending.intent.action === 'publish')
+        .find((item: TravelTargetCandidate): boolean => item.id === choice.id);
+      if (!current || current.version !== choice.version || current.updatedAt !== choice.updatedAt ||
+        current.status !== choice.status) return errorView('这份旅行已变更，请重新选择');
+      return this.resolveTravelIntent({ ...pending.intent, targetId: choice.id,
+        expectedVersion: pending.intent.expectedVersion ?? choice.version }, session);
+    });
+  }
   private readonly deps: TravelPlanningDeps;
   /** 等待规划席位的任务，按提交顺序执行。 */
   private queue: string[] = [];
@@ -297,6 +328,7 @@ export class TravelPlanningService {
 
   async resolveTravelIntent(intent: TravelIntent, session: TravelSession): Promise<TravelView> {
     return this.guard(async (): Promise<TravelView> => {
+      this.selections.delete(session.sessionId);
       switch (intent.action) {
         case 'create': return this.createBrief(intent.changes, session, intent.startWhenReady);
         case 'update': return this.updateBriefIntent(intent, session);
@@ -358,6 +390,19 @@ export class TravelPlanningService {
     });
   }
 
+  async dismissFailedJourney(taskId: string): Promise<TravelView> {
+    return this.guard(async (): Promise<TravelView> => {
+      const record = this.task(taskId);
+      if (record === null || record.state !== 'failed' || this.plan(record.planId) !== null) {
+        return errorView('旅程状态已变更，请刷新后重试');
+      }
+      record.dismissed = true;
+      this.deps.store.saveTask(record);
+      this.changed();
+      return { ok: true, action: 'result', message: '失败记录已删除' };
+    });
+  }
+
   async cancelTripPlan(planId: string, revision: number, remove = false): Promise<TravelView> {
     return this.guard(async (): Promise<TravelView> => {
       const plan = this.plan(planId);
@@ -365,23 +410,31 @@ export class TravelPlanningService {
       const draft = this.pendingDraftOf(planId);
       if (plan.status === 'deleted') return errorView('攻略已删除');
       if (plan.status !== 'cancelled' || remove) {
-        if ((draft ?? plan).revision !== revision) return errorView('攻略已更新，请刷新后取消');
+        if ((draft ?? plan).revision !== revision) return errorView('攻略已更新，请刷新后重试');
         const cancelled = cloneTripPlan(plan);
         cancelled.status = remove ? 'deleted' : 'cancelled';
         if (remove) {
           cancelled.steps = [];
           cancelled.days = [];
           cancelled.notes = [];
+          cancelled.previousPlan = undefined;
         }
         cancelled.revision = Math.max(plan.revision, draft?.revision ?? 0) + 1;
         this.deps.store.savePlan(cancelled);
       }
       if (draft !== null) this.deps.store.removePlanDraft(planId);
+      if (plan.briefId) this.deps.store.removeBriefBindings(plan.briefId);
       for (const task of this.deps.store.loadTasks()) {
         if (task.planId === planId && canCancelTravelTask(task.state)) await this.cancelTask(task);
       }
       this.changed();
-      if (this.deps.onPlanCancelled !== undefined) await this.deps.onPlanCancelled(plan);
+      if (plan.status === 'confirmed' && this.deps.onPlanCancelled !== undefined) {
+        try {
+          await this.deps.onPlanCancelled(plan);
+        } catch (error) {
+          if (this.deps.onError !== undefined) this.deps.onError(error as Error);
+        }
+      }
       return { ok: true, action: 'result', message: remove ? '攻略已删除' : '行程已取消' };
     });
   }
@@ -434,7 +487,7 @@ export class TravelPlanningService {
   // —— 首页旅程区与攻略页读取 ——
 
   /** 首页“我的旅程”：当前账号的需求、规划进度和攻略步骤；账号不可用时返回空列表。 */
-  async listJourneys(): Promise<TravelJourneyView[]> {
+  async listJourneys(includeCancelled = false): Promise<TravelJourneyView[]> {
     try {
       this.deps.accountKey();
     } catch (error) {
@@ -442,15 +495,16 @@ export class TravelPlanningService {
     }
     const drafts = this.deps.store.loadPlanDrafts();
     return travelJourneyViews(this.deps.store.loadBriefs(), this.deps.store.loadTasks(), this.deps.store.loadPlans(),
-      (planId: string): TripPlan | null => drafts.find((item: TravelPlanDraft): boolean => item.planId === planId)?.plan ?? null);
+      (planId: string): TripPlan | null => drafts.find((item: TravelPlanDraft): boolean => item.planId === planId)?.plan ?? null,
+      includeCancelled);
   }
 
   /** 攻略页内容：有待确认的修订时展示修订草稿，否则展示当前版本。攻略不存在或账号不可用时返回 null。 */
-  readPlan(planId: string): TravelView | null {
+  readPlan(planId: string, includePending = true): TravelView | null {
     const view = this.sync((): TravelView => {
       const plan = this.plan(planId);
       if (plan === null || plan.status === 'deleted') return errorView('没有找到这份攻略');
-      const draft = plan.status === 'cancelled' ? null : this.pendingDraftOf(planId);
+      const draft = !includePending || plan.status === 'cancelled' ? null : this.pendingDraftOf(planId);
       const shown = this.planView(draft ?? plan, null);
       shown.pendingRevision = draft !== null;
       return shown;
@@ -459,6 +513,23 @@ export class TravelPlanningService {
   }
 
   /** 已生效攻略里的步骤可以标记完成或撤销；版本不一致时提示按最新版本操作。 */
+  setStepFlag(planId: string, revision: number, stepId: string, flag: string, value: boolean): TravelView {
+    return this.sync((): TravelView => {
+      const current = this.plan(planId);
+      if (!current || current.status !== 'confirmed' || current.revision !== revision) return errorView('攻略已更新，请刷新');
+      const plan = cloneTripPlan(current);
+      const step = plan.steps.find((item: TripStepInput): boolean => item.id === stepId);
+      if (!step || step.kind !== 'visit' || step.completed || step.bookingState === 'confirmed') return errorView('此步骤不可更改');
+      if (flag === 'skip' && !step.locked) step.skipped = value;
+      else if (flag === 'lock' && !step.skipped) step.locked = value;
+      else return errorView('请先解除当前状态');
+      plan.revision++;
+      this.deps.store.savePlan(plan);
+      this.changed();
+      return this.planView(plan, null);
+    });
+  }
+
   setStepCompleted(planId: string, revision: number, stepId: string, completed: boolean): TravelView {
     return this.sync((): TravelView => {
       const plan = this.plan(planId);
@@ -541,6 +612,31 @@ export class TravelPlanningService {
     });
   }
 
+  private weatherState(): TravelWeatherState {
+    return this.deps.store.loadWeatherReview?.() ?? { forecasts: [], alerted: [] };
+  }
+
+  async reviewWeather(planId = '', force = false): Promise<string[]> {
+    try {
+      const account = this.deps.accountKey();
+      const active = (): TripPlan[] => this.deps.store.loadPlans().filter(plan =>
+        plan.status === 'confirmed' && (!planId || plan.id === planId));
+      const plans = active();
+      if (!plans.length) return [];
+      const records = await collectTravelWeather(plans, this.weatherState(), Date.parse(this.deps.now()), this.deps.map, force);
+      if (this.deps.accountKey() !== account) return [];
+      const current = active().filter(p => plans.some(old => p.id === old.id && p.revision === old.revision));
+      if (!current.length) return [];
+      const state = this.weatherState();
+      const before = JSON.stringify(state);
+      const alerts = updateTravelWeather(state, records, current, Date.parse(this.deps.now()));
+      if (JSON.stringify(state) !== before) this.deps.store.saveWeatherReview?.(state);
+      return alerts;
+    } catch {
+      return [];
+    }
+  }
+
   async lookupWeather(city: string): Promise<TravelView> {
     return this.guard(async (): Promise<TravelView> => {
       let weather: TravelWeatherDay[] = [];
@@ -568,10 +664,10 @@ export class TravelPlanningService {
 
   private async updateBriefIntent(intent: TravelIntent, session: TravelSession): Promise<TravelView> {
     const located = this.locate(intent, session, 'brief');
-    if (located.kind === 'selection') return this.selectionView(located.candidates);
-    const brief = located.kind === 'found' ? this.brief(located.target.briefId) : this.boundBrief(session);
+    if (located.kind === 'selection') return this.selectionView(located.candidates, intent, session);
+    const brief = located.kind === 'found' ? this.brief(located.target.briefId) : null;
     // 没有可定位的需求时，用户补充的内容直接成为一份新需求。
-    if (located.kind === 'none' && intent.targetId) return errorView(located.message);
+    if (located.kind === 'none' && (intent.targetId || intent.mention || intent.travelDate || intent.companion || intent.referenced)) return errorView(located.message);
     const cities = intent.changes?.cities;
     const differentTrip = !intent.targetId && brief !== null && cities !== undefined && cities !== null &&
       brief.cityInputs.length > 0 && cities.length > 0 &&
@@ -627,7 +723,7 @@ export class TravelPlanningService {
 
   private async open(intent: TravelIntent, session: TravelSession): Promise<TravelView> {
     const located = this.locate(intent, session, 'any');
-    if (located.kind === 'selection') return this.selectionView(located.candidates);
+    if (located.kind === 'selection') return this.selectionView(located.candidates, intent, session);
     if (located.kind === 'none') return errorView(located.message);
     if (located.target.kind === 'task') {
       const record = this.task(located.target.taskId);
@@ -644,7 +740,7 @@ export class TravelPlanningService {
 
   private async progress(intent: TravelIntent, session: TravelSession): Promise<TravelView> {
     const located = this.locate(intent, session, 'task');
-    if (located.kind === 'selection') return this.selectionView(located.candidates);
+    if (located.kind === 'selection') return this.selectionView(located.candidates, intent, session);
     if (located.kind === 'none') {
       const brief = this.boundBrief(session);
       return brief === null ? errorView(located.message) : this.presentBrief(brief, session);
@@ -655,7 +751,7 @@ export class TravelPlanningService {
 
   private async cancel(intent: TravelIntent, session: TravelSession): Promise<TravelView> {
     const located = this.locate(intent, session, 'task');
-    if (located.kind === 'selection') return this.selectionView(located.candidates);
+    if (located.kind === 'selection') return this.selectionView(located.candidates, intent, session);
     if (located.kind === 'none') return errorView('没有正在进行的攻略规划');
     const record = this.task(located.target.taskId);
     return record === null ? errorView('没有找到这个规划任务') : this.cancelTask(record);
@@ -663,7 +759,7 @@ export class TravelPlanningService {
 
   private async retry(intent: TravelIntent, session: TravelSession): Promise<TravelView> {
     const located = this.locate(intent, session, 'task');
-    if (located.kind === 'selection') return this.selectionView(located.candidates);
+    if (located.kind === 'selection') return this.selectionView(located.candidates, intent, session);
     if (located.kind === 'none') return errorView('没有可以重试的攻略规划');
     const record = this.task(located.target.taskId);
     return record === null ? errorView('没有找到这个规划任务') : this.retryTask(record);
@@ -679,6 +775,7 @@ export class TravelPlanningService {
   }
 
   private async retryTask(record: TravelTaskRecord): Promise<TravelView> {
+    if (record.dismissed === true) return errorView('失败记录已删除');
     const status = this.plan(record.planId)?.status;
     if (status === 'cancelled' || status === 'deleted') return errorView('行程已取消或删除');
     if (!canRetryTravelTask(record.state)) return this.taskView(record);
@@ -690,15 +787,32 @@ export class TravelPlanningService {
 
   private async revise(intent: TravelIntent, session: TravelSession): Promise<TravelView> {
     const located = this.locate(intent, session, 'plan');
-    if (located.kind === 'selection') return this.selectionView(located.candidates);
-    let plan = located.kind === 'found' ? this.plan(located.target.planId) : null;
-    if (plan === null) {
-      const brief = this.boundBrief(session);
-      plan = brief === null ? null : this.plan(brief.planId);
-    }
+    if (located.kind === 'selection') return this.selectionView(located.candidates, intent, session);
+    if (located.kind === 'none') return errorView(located.message);
+    let plan = this.plan(located.target.planId);
     if (plan === null || plan.status === 'deleted') return errorView('没有找到要调整的攻略');
+    if (plan.status === 'cancelled') return errorView('行程已取消，请新建行程');
     if (intent.expectedVersion !== undefined && intent.expectedVersion !== plan.revision) {
       return this.planView(plan, session, '攻略已更新，请按最新版本操作');
+    }
+    if (intent.adjustment !== undefined) {
+      if (plan.status !== 'confirmed') return errorView('仅可调整生效行程');
+      const account = this.deps.accountKey();
+      const baseRevision = plan.revision;
+      let draft: TripPlan;
+      try {
+        draft = await adjustTrip(plan, intent.adjustment, this.deps.now(), this.deps.map);
+      } catch (error) {
+        return { ok: true, action: 'ask', message: (error as Error).message };
+      }
+      if (account !== this.deps.accountKey() || this.plan(plan.id)?.revision !== baseRevision) {
+        return errorView('攻略已更新，请重新调整');
+      }
+      const pending = this.pendingDraftOf(plan.id);
+      if (pending) draft.revision = Math.max(draft.revision, pending.revision + 1);
+      this.deps.store.savePlanDraft({ planId: plan.id, baseRevision, plan: draft, createdAt: this.deps.now() });
+      this.changed();
+      return this.planView(draft, session);
     }
     let brief = plan.briefId === undefined ? null : this.brief(plan.briefId);
     if (brief === null) {
@@ -729,21 +843,27 @@ export class TravelPlanningService {
 
   private async publish(intent: TravelIntent, session: TravelSession): Promise<TravelView> {
     const located = this.locate(intent, session, 'plan');
-    if (located.kind === 'selection') return this.selectionView(located.candidates);
+    if (located.kind === 'selection') return this.selectionView(located.candidates, intent, session);
     if (located.kind === 'none') return errorView('没有找到要确认的攻略');
     const plan = this.plan(located.target.planId);
     return plan === null ? errorView('没有找到这份攻略') :
-      this.publishPlan(plan.id, intent.expectedVersion ?? plan.revision, session);
+      this.publishPlan(plan.id, intent.expectedVersion ?? this.pendingDraftOf(plan.id)?.revision ?? plan.revision, session);
   }
 
   private async publishPlan(planId: string, expectedRevision: number, session: TravelSession): Promise<TravelView> {
     const current = this.plan(planId);
     if (current === null) return errorView('没有找到这份攻略');
     if (current.status === 'cancelled' || current.status === 'deleted') return errorView('行程已取消或删除');
-    if (current.revision !== expectedRevision) return this.planView(current, session, '攻略已更新，请按最新版本确认');
     const draft = this.deps.store.loadPlanDrafts().find((item: TravelPlanDraft): boolean => item.planId === planId) ?? null;
+    if ((draft?.plan.revision ?? current.revision) !== expectedRevision ||
+      (draft !== null && draft.baseRevision !== current.revision)) {
+      const latest = this.planView(draft?.baseRevision === current.revision ? draft.plan : current, session);
+      latest.ok = false;
+      latest.message = '攻略已更新，请按最新版本确认';
+      return latest;
+    }
     if (isEmptyPlannerDraft(draft?.plan ?? current)) return errorView('这份草稿没有排入游览活动，请重新规划');
-    if (draft === null && current.status !== 'draft') return this.planView(current, session, '这份攻略已经是生效版本');
+    if (draft === null && current.status !== 'draft') return errorView('这份攻略已经是生效版本');
     let published: TripPlan;
     if (draft === null) {
       // 首次草稿直接生效：内容不变，版本加一，让此前的卡片引用自然失效。
@@ -751,8 +871,10 @@ export class TravelPlanningService {
       published.status = 'confirmed';
       published.revision = current.revision + 1;
     } else {
-      if (draft.baseRevision !== current.revision) return this.planView(current, session, '攻略已更新，请按最新版本确认');
       published = cloneTripPlan(draft.plan);
+      const snapshot = cloneTripPlan(current);
+      snapshot.previousPlan = undefined;
+      published.previousPlan = snapshot;
       published.status = 'confirmed';
     }
     this.deps.store.savePlan(published);
@@ -775,10 +897,11 @@ export class TravelPlanningService {
         if (step.startsAt !== undefined) item.startTime = travelClockText(step.startsAt);
         return item;
       });
-    const applied = applyBriefChanges(createBrief(this.deps.nextId('brief'), plan.id, this.deps.now()), 0, {
+    const legacy = createBrief('plan:' + plan.id, plan.id, this.deps.now());
+    const applied = applyBriefChanges(legacy, 0, {
       title: plan.title, cities: stays, startDate: tripStart, endDate: stays.length > 0 ? stays[stays.length - 1].endDate : '',
       mustVisit: mustVisit }, this.deps.now());
-    return applied.status === 'updated' ? applied.brief : createBrief(this.deps.nextId('brief'), plan.id, this.deps.now());
+    return applied.status === 'updated' ? applied.brief : legacy;
   }
 
   // —— 任务：提交、排队、执行 ——
@@ -794,7 +917,8 @@ export class TravelPlanningService {
     const sameKind = this.deps.store.loadTasks().filter((item: TravelTaskRecord): boolean =>
       item.briefId === brief.id && item.mode === mode);
     const existing = sameKind.find((item: TravelTaskRecord): boolean => item.submissionKey === submissionKey);
-    if (existing !== undefined) return this.taskView(existing);
+    if (existing !== undefined) return existing.dismissed === true ? errorView('失败记录已删除，请重新修改需求或新建行程') :
+      this.taskView(existing);
     // 等待补充的是同一个逻辑任务：新版需求确认后重新排队，保留历史与检查点。
     const waiting = sameKind.find((item: TravelTaskRecord): boolean => item.state === 'waiting_input');
     if (waiting !== undefined) return this.requeue(waiting, version);
@@ -922,6 +1046,7 @@ export class TravelPlanningService {
   /** 只有检查通过的结果才保存为草稿；已有生效版本时保存为修订草稿，不覆盖正在使用的攻略。 */
   private saveResult(record: TravelTaskRecord, brief: PlanningBrief, outcome: PlanDraftOutcome, signal: TravelTaskSignal): void {
     const base = this.plan(record.planId);
+    if (record.mode === 'revision' && base?.revision !== record.baseRevision) throw new Error('攻略已更新，请重新调整');
     const scoped = record.onlyDates.length > 0;
     const keepBase = base !== null && scoped;
     // 修订时沿用未受影响日期的步骤；语义、地点和时间未变的步骤保留 ID 与完成状态。
@@ -944,6 +1069,9 @@ export class TravelPlanningService {
     const current = this.task(record.taskId);
     if (current === null || current.state !== 'running' || current.attempt !== record.attempt) return;
     if (base !== null && base.status === 'confirmed') {
+      protectTripProgress(base, plan);
+      const pending = this.pendingDraftOf(plan.id);
+      if (pending) plan.revision = Math.max(plan.revision, pending.revision + 1);
       this.deps.store.savePlanDraft({ planId: plan.id, baseRevision: base.revision, plan: plan, createdAt: this.deps.now() });
     } else {
       this.deps.store.savePlan(plan);
@@ -1027,11 +1155,21 @@ export class TravelPlanningService {
 
   private taskView(record: TravelTaskRecord | null, bindResult: boolean = true): TravelView {
     if (record === null) return errorView('没有找到这个规划任务');
+    if (record.dismissed === true) return errorView('失败记录已删除');
     const events = this.taskEvents(record.taskId);
     const view: TravelView = { ok: true, action: 'progress', message: travelTaskProgressLabel(record), task: record, events: events };
     if (record.state === 'succeeded') {
       const result = this.resultOf(record);
-      if (result === null) return errorView('攻略草稿没有保存成功，请重试');
+      if (result === null) {
+        const current = this.plan(record.planId);
+        if (current?.status === 'deleted') return errorView('攻略已删除');
+        if (current?.status === 'cancelled') return errorView('行程已取消');
+        if (current && current.briefId === record.briefId &&
+          (current.briefVersion ?? 0) > record.confirmedVersion) {
+          return errorView('攻略已更新，请从旅游记录打开最新安排');
+        }
+        return errorView('未找到这次规划的草稿，请从旅游记录核对最新状态');
+      }
       const view = this.planView(result, bindResult ? { sessionId: record.sessionId } : null);
       view.task = record;
       view.events = events;
@@ -1065,13 +1203,14 @@ export class TravelPlanningService {
   }
 
   private planView(plan: TripPlan, session: TravelSession | null, note?: string): TravelView {
+    plan = withTravelWeather(plan, this.weatherState(), Date.parse(this.deps.now()));
     const brief = plan.briefId === undefined ? null : this.brief(plan.briefId);
     // 从页面读取攻略时没有会话，不改动任何会话的需求绑定。
     if (brief !== null && session !== null) {
       this.deps.store.saveSessionBinding({ sessionId: session.sessionId, briefId: brief.id, version: brief.version,
         shownAt: this.deps.now() });
     }
-    const lines = travelPlanLines(plan).concat([travelPlanCostLine(plan)], plan.notes ?? []);
+    const lines = (plan.revisionNotes ?? []).concat(travelPlanLines(plan), [travelPlanCostLine(plan)], plan.notes ?? []);
     const title = plan.title.length > 0 ? plan.title : brief === null ? '攻略' : travelBriefTitle(brief);
     const prefix = note === undefined ? '' : note + '。';
     const isDraft = plan.status === 'draft';
@@ -1091,23 +1230,37 @@ export class TravelPlanningService {
     return view;
   }
 
-  private selectionView(candidates: TravelTargetCandidate[]): TravelView {
+  private selectionView(candidates: TravelTargetCandidate[], intent: TravelIntent, session: TravelSession): TravelView {
     const shown = candidates.slice(0, MAX_SELECT_OPTIONS);
-    const actions: TravelCardActionView[] = shown.map((item: TravelTargetCandidate): TravelCardActionView => ({
-      label: item.title.slice(0, CARD_LABEL_MAX_LENGTH), message: selectCommand(item) }));
+    const token = this.deps.nextId('choice');
+    this.selections.set(session.sessionId, { token, account: this.deps.accountKey(), intent, candidates: shown });
+    const actions: TravelCardActionView[] = shown.map((item: TravelTargetCandidate, index: number): TravelCardActionView => ({
+      label: ((index + 1).toString() + '. ' + item.title).slice(0, CARD_LABEL_MAX_LENGTH),
+      message: '选择旅行 ' + token + ' ' + index.toString() }));
     return { ok: true, action: 'select', message: '有多份对象符合，请选择要操作的一份', options: shown,
       card: card('请选择', shown.map((item: TravelTargetCandidate): string =>
-        item.title + '，' + item.cities.join('、') + '，' + item.status), actions) };
+        item.title + '，' + item.cities.join('、') + '，' + (item.startDate || '日期待定') +
+        (item.endDate ? ' 至 ' + item.endDate : '') + '，' + (item.companions ?? '') + ' ' + item.status), actions) };
   }
 
   // —— 定位与存取 ——
 
   private locate(intent: TravelIntent, session: TravelSession, want: TravelTargetWant): TravelTargetResolution {
+    let candidates = this.candidates(want, intent.action === 'publish');
+    if (want === 'any' && !intent.targetId) {
+      // 一次旅行只展示一次，优先打开已生成的攻略。
+      candidates = candidates.filter((item: TravelTargetCandidate): boolean =>
+        item.kind === 'plan' || (item.kind === 'brief' && !candidates.some((other: TravelTargetCandidate): boolean =>
+          other.kind === 'plan' && other.briefId === item.briefId)) ||
+        (item.kind === 'task' && !candidates.some((other: TravelTargetCandidate): boolean =>
+          other.kind !== 'task' && other.briefId === item.briefId)));
+    }
     return resolveTravelTarget({ sessionId: session.sessionId, now: this.deps.now(), explicitId: intent.targetId,
-      referenced: intent.referenced, mention: intent.mention, want: want }, this.candidates(want));
+      referenced: intent.referenced, mention: intent.mention, travelDate: intent.travelDate,
+      companion: intent.companion, want: want }, candidates);
   }
 
-  private candidates(want: TravelTargetWant): TravelTargetCandidate[] {
+  private candidates(want: TravelTargetWant, publishing = false): TravelTargetCandidate[] {
     const bindings = this.deps.store.listSessionBindings();
     const sessionOf = (briefId: string): string => {
       const bound = bindings.filter((item: TravelSessionBinding): boolean => item.briefId === briefId)
@@ -1126,18 +1279,19 @@ export class TravelPlanningService {
         if (plans.some((item: TripPlan): boolean => item.id === brief.planId && item.status === 'deleted')) continue;
         const task = tasks.find((item: TravelTaskRecord): boolean => item.briefId === brief.id);
         result.push({ kind: 'brief', id: brief.id, briefId: brief.id, planId: plan?.id ?? brief.planId,
-          taskId: task?.taskId ?? '', title: travelBriefTitle(brief),
-          cities: brief.cities.map((segment: BriefCitySegment): string => segment.city), startDate: brief.startDate,
+          taskId: task?.taskId ?? '', title: travelBriefTitle(brief), companions: brief.companions, version: brief.version,
+          cities: brief.cityInputs.map((segment): string => segment.city), startDate: brief.startDate,
           endDate: brief.endDate, status: brief.status, updatedAt: brief.updatedAt, sessionId: sessionOf(brief.id) });
       }
     }
     if (want === 'any' || want === 'plan') {
       for (let i = 0; i < plans.length; i++) {
-        const plan = plans[i];
-        if (plan.status === 'deleted') continue;
+        const saved = plans[i];
+        if (saved.status === 'deleted') continue;
+        const plan = publishing ? this.pendingDraftOf(saved.id) ?? saved : saved;
         const brief = plan.briefId === undefined ? null : this.brief(plan.briefId);
         result.push({ kind: 'plan', id: plan.id, briefId: plan.briefId ?? '', planId: plan.id, taskId: '', title: plan.title,
-          cities: plan.stays.map((stay): string => stay.city),
+          cities: plan.stays.map((stay): string => stay.city), companions: brief?.companions, version: plan.revision,
           startDate: plan.stays.length > 0 ? plan.stays[0].startDate : '',
           endDate: plan.stays.length > 0 ? plan.stays[plan.stays.length - 1].endDate : '',
           status: plan.status, updatedAt: brief?.updatedAt ?? '', sessionId: plan.briefId === undefined ? '' : sessionOf(plan.briefId) });
@@ -1146,10 +1300,11 @@ export class TravelPlanningService {
     if (want === 'any' || want === 'task') {
       for (let i = 0; i < tasks.length; i++) {
         const task = tasks[i];
+        if (task.dismissed === true) continue;
         if (plans.some((item: TripPlan): boolean => item.id === task.planId && item.status === 'deleted')) continue;
         const brief = this.brief(task.briefId);
         result.push({ kind: 'task', id: task.taskId, briefId: task.briefId, planId: task.planId, taskId: task.taskId,
-          title: brief === null ? '攻略规划' : travelBriefTitle(brief),
+          title: brief === null ? '攻略规划' : travelBriefTitle(brief), companions: brief?.companions,
           cities: brief === null ? [] : brief.cities.map((segment: BriefCitySegment): string => segment.city),
           startDate: brief?.startDate ?? '', endDate: brief?.endDate ?? '', status: task.state, updatedAt: task.updatedAt,
           sessionId: task.sessionId });

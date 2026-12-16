@@ -604,6 +604,7 @@ struct Index {
     }
     this.agentPageActions.initialize(this.filesDir);
     this.refreshAgentOverviews();
+    void this.refreshTravelJourneys();
     dataManagerInfo('initAgents done: agents=' + this.agentPageActions.overviews().length);
   }
 
@@ -999,8 +1000,8 @@ struct Index {
     void this.refreshTravelJourneys();
   }
 
-  private openTravelPlan(planId: string): void {
-    let params: TravelPlanRouteParams = { planId: planId };
+  private openTravelPlan(planId: string, stepId?: string): void {
+    let params: TravelPlanRouteParams = { planId: planId, stepId: stepId };
     this.getUIContext().getRouter().pushUrl({ url: 'pages/travel/TravelPlanPage', params: params })
       .catch((error: Error): void => { showToastSafely('打开攻略失败：' + error.message, TRAVEL_TOAST_DURATION_MS); });
   }
@@ -1598,14 +1599,17 @@ struct Index {
         onNewTravelPlan: (): void => {
           TravelChatEntry.newPlan();
         },
-        onOpenTravelPlan: (planId: string): void => {
-          this.openTravelPlan(planId);
+        onOpenTravelPlan: (planId: string, stepId?: string): void => {
+          this.openTravelPlan(planId, stepId);
         },
         onCancelTravelPlanning: (taskId: string): void => {
           this.cancelTravelPlanning(taskId);
         },
         onRetryTravelPlanning: (taskId: string): void => {
           this.retryTravelPlanning(taskId);
+        },
+        onDismissFailedTravel: (taskId: string): void => {
+          void this.settleTravelAction(this.pageBundle.travelJourney.dismissFailed(taskId));
         },
         onTravelJourneyChat: (journey: TravelJourneyView, action: TravelJourneyChatAction): void => {
           this.openTravelJourneyChat(journey, action);

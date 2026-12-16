@@ -30,7 +30,8 @@ const TRAVEL_GUIDE_SYSTEM_PROMPT: string =
   'representativeness（该地点对本次旅行的代表性，0 到 1）、' +
   'preferredPeriod（最适合到访的时段：any 不限、morning 上午、afternoon 下午、evening 傍晚和夜间；' +
   '看夜景、夜市、灯光秀这类填 evening）、indoor（是否主要在室内：true 或 false）、' +
-  'reason（不超过三十字的推荐理由）。';
+  'reason（不超过三十字的推荐理由，结合所在区域、出行季节、兴趣和同行人需求）。' +
+  '按住宿区域附近成组推荐。少走路时减少爬坡和跨区。每个景点只给整体游览时长，勿列内部设施或游玩顺序。';
 const TRAVEL_GUIDE_USER_PROMPT: string = '请为下面这次行程列出值得安排的地点，停留天数少时取较少的地点，只输出 JSON 数组：\n';
 /**
  * 从地图候选中推荐符合偏好的餐厅，实际选择还要接受排程核查。

@@ -60,6 +60,7 @@ export interface TravelTaskRecord {
   fingerprint: string;
   waitingFor: TravelWaitingInput[];
   error: string;
+  dismissed?: boolean;
   resultRevision: number;
   createdAt: string;
   updatedAt: string;

@@ -5,7 +5,7 @@ import type { TravelMapPort, TravelWeatherDay } from '../../domain/travel/Travel
 import type { TravelPlace, TravelRouteEstimate } from '../../domain/travel/TripScheduler';
 import type { TripRouteOption } from '../../domain/travel/TripPlan';
 import type { AmapTransitOption } from '../../utils/AmapPoiSearch';
-import { parseCostCny } from '../../domain/travel/TravelPlaceFacts';
+import { matchesTravelDistrict, parseCostCny } from '../../domain/travel/TravelPlaceFacts';
 
 // 高德地图与路线适配器（设计 §5）：地点、天气与路线都来自地图服务，攻略推荐和用户兴趣只作为查询线索。
 // 请求跟随当前规划任务的取消信号；单条路线查询失败时由规划管线按保守时间粗估。
@@ -45,6 +45,7 @@ export class AmapTravelMapAdapter implements TravelMapPort {
     const places: TravelPlace[] = [];
     for (let i = 0; i < items.length && places.length < MAX_SEARCH_RESULTS; i++) {
       const item = items[i];
+      if (!matchesTravelDistrict(city, item.district)) continue;
       if (!Number.isFinite(item.latitude) || !Number.isFinite(item.longitude)) continue;
       const poiId = item.id.trim().length > 0 ? item.id : PLACE_KEY_FALLBACK_PREFIX + city + ':' + item.name;
       const place: TravelPlace = { key: PLACE_KEY_PREFIX + poiId, name: item.name, city: city, poiId: poiId,
@@ -55,6 +56,7 @@ export class AmapTravelMapAdapter implements TravelMapPort {
       const costCny = parseCostCny(item.cost);
       if (costCny !== undefined) place.costCny = costCny;
       if (item.openTime.length > 0) place.openTimeText = item.openTime;
+      if (/需(?:提前)?预约|预约入园|预约入馆/.test(item.openTime)) place.bookingState = 'required';
       places.push(place);
     }
     return places;
@@ -120,17 +122,24 @@ export class AmapTravelMapAdapter implements TravelMapPort {
   private async compareRoutes(origin: string, destination: string, city: string, mode: string,
     token: ManagedCancellationToken | undefined): Promise<TravelRouteEstimate | null> {
     const key = this.amapKey();
-    const [walk, drive, first] = await Promise.all([
-      AmapPoiSearch.walkingEstimate(origin, destination, key, token ?? undefined).catch((): null => null),
-      AmapPoiSearch.drivingEstimate(origin, destination, key, token ?? undefined).catch((): null => null),
-      AmapPoiSearch.transitOptions(origin, destination, city, key, token ?? undefined).catch((): AmapTransitOption[] => [])
-    ]);
-    const transit = first.some((option: AmapTransitOption): boolean => option.mode === 'bus') ? first :
-      first.concat(await AmapPoiSearch.transitOptions(origin, destination, city, key, token ?? undefined, true)
-        .catch((): AmapTransitOption[] => []));
-    const candidates = transit.slice();
-    if (walk !== null) candidates.push({ ...walk, mode: 'walk', costCny: 0 });
-    if (drive !== null) candidates.push({ ...drive, mode: 'taxi' });
+    const walking = AmapPoiSearch.walkingEstimate(origin, destination, key, token ?? undefined).catch((): null => null);
+    const driving = AmapPoiSearch.drivingEstimate(origin, destination, key, token ?? undefined).catch((): null => null);
+    const first = await AmapPoiSearch.transitOptions(origin, destination, city, key, token ?? undefined)
+      .catch((): AmapTransitOption[] => []);
+    const missingStrategies: number[] = [];
+    if (!first.some((option: AmapTransitOption): boolean => option.mode === 'bus')) missingStrategies.push(5);
+    if (!first.some((option: AmapTransitOption): boolean => option.mode === 'metro')) missingStrategies.push(8);
+    const additional = await Promise.all(missingStrategies.map((strategy: number): Promise<AmapTransitOption[]> =>
+      AmapPoiSearch.transitOptions(origin, destination, city, key, token ?? undefined, strategy)
+        .catch((): AmapTransitOption[] => [])));
+    const candidates = first.slice();
+    for (const options of additional) candidates.push(...options);
+    const walk = await walking;
+    const drive = await driving;
+    if (walk !== null) candidates.push({ durationSeconds: walk.durationSeconds, distanceMeters: walk.distanceMeters,
+      mode: 'walk', costCny: 0 });
+    if (drive !== null) candidates.push({ durationSeconds: drive.durationSeconds, distanceMeters: drive.distanceMeters,
+      mode: 'taxi', costCny: drive.costCny });
     candidates.sort((a: AmapTransitOption, b: AmapTransitOption): number =>
       AmapTravelMapAdapter.routeScore(a) - AmapTravelMapAdapter.routeScore(b));
     const used = new Set<string>();
@@ -144,17 +153,20 @@ export class AmapTravelMapAdapter implements TravelMapPort {
     if (best === undefined) return null;
     const route = AmapTravelMapAdapter.toRoute(best);
     route.mode = best.mode;
+    route.walkingMeters = best.walkingMeters;
     route.options = [best].concat(ranked.filter((option: AmapTransitOption): boolean => option !== best))
       .map((option: AmapTransitOption): TripRouteOption => ({ mode: option.mode,
-        minutes: Math.ceil(option.durationSeconds / SECONDS_PER_MINUTE), costCny: option.costCny }));
+        minutes: Math.ceil(option.durationSeconds / SECONDS_PER_MINUTE), costCny: option.costCny,
+        instructions: option.instructions }));
     return route;
   }
 
   private static routeScore(option: AmapTransitOption): number {
     // 每元按半分钟折算，缺失的车费按未知处理。
     const waitingMinutes = option.mode === 'walk' ? 0 : 5;
+    const transfers = Math.max(0, (option.instructions?.length ?? 0) - 1);
     const unknownFarePenalty = option.mode === 'taxi' ? 30 : 5;
-    return option.durationSeconds + waitingMinutes * SECONDS_PER_MINUTE +
+    return option.durationSeconds + (waitingMinutes + 5 * transfers) * SECONDS_PER_MINUTE +
       (option.costCny ?? unknownFarePenalty) * 30;
   }
 

@@ -34,7 +34,9 @@ import { HomeComfortSection } from './HomeComfortSection';
 import { HomeComfortChatStore } from './HomeComfortChatStore';
 import { HomeTravelSection } from './HomeTravelSection';
 import type { TravelJourneyChatAction } from './HomeTravelSection';
-import type { TravelJourneyView } from '../../domain/travel/TravelJourneyView';
+import { upcomingJourneyVisit } from '../../domain/travel/TravelJourneyView';
+import type { TravelJourneyStepView, TravelJourneyView } from '../../domain/travel/TravelJourneyView';
+import { currentLocalDateKey } from '../../utils/DateUtils';
 import { HomeCategoryIcon } from '../../components/HomeCategoryIcon';
 import { HomeEmptyHint } from '../../components/HomeEmptyHint';
 import { showCalendarWeekDialog } from '../../components/CalendarWeekDialog';
@@ -70,9 +72,10 @@ export struct HomePage {
   @Prop travelJourneysLoading: boolean = false;
   @Prop travelJourneyError: string = '';
   onNewTravelPlan: () => void = (): void => {};
-  onOpenTravelPlan: (planId: string) => void = (): void => {};
+  onOpenTravelPlan: (planId: string, stepId?: string) => void = (): void => {};
   onCancelTravelPlanning: (taskId: string) => void = (): void => {};
   onRetryTravelPlanning: (taskId: string) => void = (): void => {};
+  onDismissFailedTravel: (taskId: string) => void = (): void => {};
   onTravelJourneyChat: (journey: TravelJourneyView, action: TravelJourneyChatAction) => void = (): void => {};
   onSetRecommendationCompleted: (id: string, completed: boolean) => void = (id: string, completed: boolean) => {};
   onExecuteAgentTask: (taskDescription: string, keepTargetAppAfterFinish: boolean) => Promise<void> =
@@ -1988,6 +1991,21 @@ export struct HomePage {
   // 「此刻推荐」section（设计稿 §9 P1）：空池时整块隐藏（§7.1 空池契约）。
   // 「此刻推荐」：有推荐卡片时卡片在上，下面跟着几条猜你喜欢的内容；
   // 没有卡片时直接显示猜你喜欢，区块不会消失。
+  @Builder TravelRecommendationCard(journey: TravelJourneyView, step: TravelJourneyStepView | undefined) {
+    if (step !== undefined) {
+      Row({ space: 12 }) {
+        Column({ space: 5 }) {
+          Text('今日行程 · ' + step.clock).fontSize(12).fontColor(AppTheme.text('#4F68FF'))
+          Text(step.title).fontSize(17).fontWeight(FontWeight.Bold).fontColor(AppTheme.text('#11182F'))
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Button('看安排').height(34).fontSize(12).onClick((): void => {
+          this.onOpenTravelPlan(journey.planId, step.id);
+        })
+      }.width('100%').padding(14).margin({ top: 10 }).borderRadius(16)
+        .backgroundColor(AppTheme.background('#EEF0FF'))
+    }
+  }
+
   @Builder MomentRecommendationSection() {
     Column() {
       Row() {
@@ -2025,6 +2043,10 @@ export struct HomePage {
       }
       .width('100%')
 
+      ForEach(this.travelJourneys, (journey: TravelJourneyView) => {
+        this.TravelRecommendationCard(journey, upcomingJourneyVisit(journey, currentLocalDateKey(), Date.now()))
+      }, (journey: TravelJourneyView): string => journey.id + ':' +
+        (upcomingJourneyVisit(journey, currentLocalDateKey(), Date.now())?.id ?? '') + ':' + journey.updatedAt)
       ForEach(this.momentRecommendations, (item: RecPoolItem) => {
         this.MomentRecommendationCard(item)
       }, (item: RecPoolItem): string => item.candidate.id + '-' + item.state + '-' + item.createdAt)
@@ -2378,6 +2400,9 @@ export struct HomePage {
           },
           onRetry: (taskId: string): void => {
             this.onRetryTravelPlanning(taskId);
+          },
+          onDismissFailed: (taskId: string): void => {
+            this.onDismissFailedTravel(taskId);
           },
           onChat: (journey: TravelJourneyView, action: TravelJourneyChatAction): void => {
             this.onTravelJourneyChat(journey, action);

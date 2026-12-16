@@ -1,6 +1,7 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want, wantAgent } from '@kit.AbilityKit';
 import { AppTheme } from '../utils/AppTheme';
 import { clearPageStatusBarContext, refreshPageStatusBarAppearance } from '../utils/PageStatusBar';
+import { TravelJourneyAdapter } from '../adapters/home/TravelJourneyAdapter';
 import { AppLogger } from '../utils/AppLogger';
 import { DebugSettings } from '../utils/DebugSettings';
 import { HuaweiAccountSession } from '../utils/HuaweiAccountSession';
@@ -203,6 +204,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    void TravelJourneyAdapter.reviewWeather();
     this.reminderAbilityForeground = true;
     AppTheme.syncSystemMode(this.context);
     refreshPageStatusBarAppearance();

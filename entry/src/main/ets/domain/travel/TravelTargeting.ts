@@ -1,5 +1,5 @@
 // 旅游目标定位（docs/superpowers/specs/2026-12-14-travel-planning-design.md §2「定位」）。
-// 依次采用用户明确提到的攻略、宿主卡片引用、会话已绑定对象、明确指代下唯一匹配的近期对象；
+// 先按明确线索过滤并核对引用。只有连续补充时才沿用当前会话绑定。
 // 多份匹配时列出城市、日期和状态等待用户选择。模型给出的引用只能作为定位线索。
 
 export type TravelTargetKind = 'brief' | 'task' | 'plan';
@@ -11,6 +11,8 @@ export interface TravelTargetCandidate {
   briefId: string;
   planId: string;
   taskId: string;
+  companions?: string;
+  version?: number;
   title: string;
   cities: string[];
   startDate: string;
@@ -29,6 +31,8 @@ export interface TravelTargetHint {
   referenced?: boolean;
   /** 指代中提到的城市或名称片段。 */
   mention?: string;
+  travelDate?: string;
+  companion?: string;
   want?: TravelTargetWant;
 }
 
@@ -57,34 +61,37 @@ function describe(candidate: TravelTargetCandidate): string {
 
 export function resolveTravelTarget(hint: TravelTargetHint, candidates: TravelTargetCandidate[]): TravelTargetResolution {
   const want = hint.want ?? 'any';
-  const scoped = candidates.filter((candidate: TravelTargetCandidate): boolean => wanted(candidate, want));
   const explicit = (hint.explicitId ?? '').trim();
+  const date = (hint.travelDate ?? '').trim();
+  const companion = (hint.companion ?? '').trim();
+  const mention = (hint.mention ?? '').trim();
+  const words = mention.split(/[\s,，、/]+/).filter((word: string): boolean => word.length > 0);
+  const named = date.length > 0 || companion.length > 0 || words.length > 0;
+  const scoped = candidates.filter((item: TravelTargetCandidate): boolean => {
+    if (!wanted(item, want)) return false;
+    if (date && !(item.startDate && item.startDate <= date && date <= item.endDate)) return false;
+    if (companion && !item.companions?.includes(companion)) return false;
+    return words.every((word: string): boolean => item.title.includes(word) ||
+      item.cities.some((city: string): boolean => city.length > 0 && (city.includes(word) || word === city + '市')));
+  }).sort(byNewest);
   if (explicit.length > 0) {
-    const matched = scoped.filter((candidate: TravelTargetCandidate): boolean => explicit === candidate.id ||
-      explicit === candidate.briefId || explicit === candidate.planId || explicit === candidate.taskId);
+    const direct = scoped.filter((item: TravelTargetCandidate): boolean => item.id === explicit);
+    const matched = direct.length > 0 ? direct : scoped.filter((item: TravelTargetCandidate): boolean =>
+      explicit === item.briefId || explicit === item.planId || explicit === item.taskId);
     if (matched.length === 1) return { kind: 'found', target: matched[0], via: 'explicit' };
-    if (matched.length > 1) {
-      return { kind: 'selection', candidates: matched.slice().sort(byNewest), message: '有多份对象符合这个引用，请选择要打开的一份' };
-    }
-    return { kind: 'none', message: '这份旅行计划已无法定位，请打开要继续的行程' };
+    if (matched.length > 1) return { kind: 'selection', candidates: matched, message: '请确认要操作的旅行' };
+    return { kind: 'none', message: '引用与现有旅行不匹配，请重新选择' };
   }
-  const bound = scoped.filter((candidate: TravelTargetCandidate): boolean => candidate.sessionId === hint.sessionId)
-    .sort(byNewest);
-  if (bound.length > 0) return { kind: 'found', target: bound[0], via: 'session' };
-  if (hint.referenced !== true) {
-    return { kind: 'none', message: explicit.length > 0 ? '没有找到引用的攻略或规划任务' : '还没有可继续的攻略，请说明想去哪里' };
+  const bound = scoped.filter((item: TravelTargetCandidate): boolean =>
+    hint.sessionId.length > 0 && item.sessionId === hint.sessionId);
+  if (!named && hint.referenced !== true) {
+    if (bound.length === 1) return { kind: 'found', target: bound[0], via: 'session' };
+    if (bound.length > 1) return { kind: 'selection', candidates: bound, message: '请确认要继续的旅行' };
+    return { kind: 'none', message: '还没有可继续的攻略，请说明想去哪里' };
   }
   const since = Date.parse(hint.now) - RECENT_WINDOW_DAYS * DAY_MS;
-  let recent = scoped.filter((candidate: TravelTargetCandidate): boolean => Date.parse(candidate.updatedAt) >= since)
-    .sort(byNewest);
-  const mention = (hint.mention ?? '').trim();
-  if (mention.length > 0) {
-    const words = mention.split(/[\s,，、/]+/).filter((word: string): boolean => word.length > 0);
-    // 提到的城市或名称在近期对象里没有匹配时，不拿其它对象来凑数。
-    recent = recent.filter((candidate: TravelTargetCandidate): boolean => words.some((word: string): boolean =>
-      candidate.title.indexOf(word) >= 0 || candidate.cities.some((city: string): boolean =>
-        city.indexOf(word) >= 0 || word.indexOf(city) >= 0)));
-  }
+  const recent = named ? scoped : scoped.filter((item: TravelTargetCandidate): boolean =>
+    Date.parse(item.updatedAt) >= since || item.endDate >= hint.now.slice(0, 10) || bound.includes(item));
   if (recent.length === 1) return { kind: 'found', target: recent[0], via: 'recent' };
   if (recent.length > 1) {
     return { kind: 'selection', candidates: recent,

@@ -22,12 +22,18 @@ import { MUST_VISIT_SCORE,
 
 import { isBriefClock, isBriefDate } from './PlanningBrief';
 import type { TripEstimateState, TripRouteOption } from './TripPlan';
-import { closeMinutesOf, isClosedOn, openMinutesOf } from './TravelOpenHours';
+import { closeMinutesOf, isClosedOn, openMinutesOf, parseOpenHours } from './TravelOpenHours';
 import type { TravelOpenHours } from './TravelOpenHours';
+import type { BookingState } from './TravelPlaceFacts';
+import type { BriefActivityWindow } from './PlanningBrief';
 
 export type TravelPlacePriority = 'must' | 'optional';
 
 export interface TravelPlace {
+  bookingState?: BookingState;
+  bookingFromUser?: boolean;
+  dwellFromUser?: boolean;
+  indoorFromGuide?: boolean;
   /** 稳定标识：优先使用地图地点编号，其次为城市加名称。 */
   key: string;
   name: string;
@@ -70,6 +76,7 @@ export interface TravelPlace {
 export type TravelPeriod = 'morning' | 'afternoon' | 'evening';
 
 export interface TravelRouteEstimate {
+  walkingMeters?: number;
   mode?: string;
   options?: TripRouteOption[];
   minutes: number;
@@ -101,6 +108,9 @@ export interface TravelTransferBlock {
 }
 
 export interface ScheduleInput {
+  dailyWalkLimitMeters?: number;
+  restWindow?: BriefActivityWindow;
+  preferLessWalking?: boolean;
   days: TravelDayWindow[];
   places: TravelPlace[];
   transfers: TravelTransferBlock[];
@@ -294,6 +304,7 @@ export function travelMinutes(lookup: TravelRouteLookup, from: TravelPlace | und
   const travel: TravelRouteEstimate = { minutes: buffered, meters: estimate.meters, exact: estimate.exact };
   travel.mode = actualMode;
   travel.options = estimate.options;
+  travel.walkingMeters = estimate.walkingMeters;
   if (estimate.costCny !== undefined) travel.costCny = estimate.costCny;
   return travel;
 }
@@ -364,6 +375,14 @@ interface DayContext {
   optionalTarget: number;
 }
 
+function legDistanceKm(from: TravelPlace | undefined, to: TravelPlace | undefined): number {
+  if (from === undefined || to === undefined) return 0;
+  const meters = travelStraightMeters(from.latitude, from.longitude, to.latitude, to.longitude);
+  return Number.isFinite(meters) ? meters / METERS_PER_KILOMETER : 0;
+}
+
+const DETOUR_KILOMETER_PENALTY: number = 2;
+
 /** 在路径的某个空档末尾追加一个地点。 */
 function expandPath(path: PathState, place: TravelPlace, gapIndex: number, day: DayContext, earliestStart = 0): PathState | null {
   const optionalCount = path.steps.filter((step: ScheduledStep): boolean => !step.required).length;
@@ -373,8 +392,16 @@ function expandPath(path: PathState, place: TravelPlace, gapIndex: number, day: 
   const route = travelMinutes(day.lookup, tail, place, day.mode);
   const arrival = path.gapEnd[gapIndex] + route.minutes;
   const arrive = Math.max(arrival, earliestStart, place.openHours === undefined ? arrival : openMinutesOf(place.openHours));
+  if (place.openHours?.lastEntry && arrive > clockMinutes(place.openHours.lastEntry)) return null;
   const head = day.gapHeads[gapIndex];
   const returnMinutes = head === undefined ? 0 : travelMinutes(day.lookup, place, head, day.mode).minutes;
+  const previousReturn = head === undefined || tail === undefined ? 0 : travelMinutes(day.lookup, tail, head, day.mode).minutes;
+  // 插入地点时同时计入变更后的后续路段。距离分避免短途车程估算掩盖跨区往返。
+  const addedMinutes = Math.max(0, route.minutes + returnMinutes - previousReturn);
+  const changes = Math.max(0, (route.options?.[0]?.instructions?.length ?? 0) - 1);
+  const activeMinutes = arrive - day.gapStarts[gapIndex];
+  const fatigue = Math.max(0, activeMinutes + place.dwellMinutes - 240);
+  const addedKm = Math.max(0, legDistanceKm(tail, place) + legDistanceKm(place, head) - legDistanceKm(tail, head));
   let latestEnd = day.gapEnds[gapIndex] - returnMinutes;
   if (place.openHours !== undefined) latestEnd = Math.min(latestEnd, closeMinutesOf(place.openHours));
   const duration = Math.min(place.dwellMinutes, latestEnd - arrive);
@@ -387,7 +414,8 @@ function expandPath(path: PathState, place: TravelPlace, gapIndex: number, day: 
   gapEnd[gapIndex] = arrive + duration;
   gapTail[gapIndex] = place;
   return { steps: steps, placed: placed, gapEnd: gapEnd, gapTail: gapTail,
-    score: path.score + placementScore(place, route.minutes, arrive, day) - pacePenalty -
+    score: path.score + placementScore(place, addedMinutes + changes * 5, arrive, day) - pacePenalty -
+      DETOUR_KILOMETER_PENALTY * addedKm - fatigue * 0.002 -
       TRAVEL_MINUTE_PENALTY * (arrive - arrival + place.dwellMinutes - duration),
     finish: path.finish + arrive - path.gapEnd[gapIndex] + duration, order: path.order + '|' + place.key };
 }
@@ -426,6 +454,7 @@ function mealsAlongRoute(day: TravelDayWindow, steps: ScheduledStep[], transfers
     const preferred = clockMinutes(slot.clock);
     if (latest - earliest < MIN_MEAL_MINUTES) continue;
     const covered = steps.find((step: ScheduledStep): boolean => {
+      if (step.kind === 'meal' && clockMinutes(step.startTime) < latest && clockMinutes(step.endTime) > earliest) return true;
       const place = input.places.find((item: TravelPlace): boolean => item.key === step.placeKey);
       return place !== undefined && /美食街|小吃街|夜市/.test(place.name + ' ' + place.topic) &&
         Math.min(latest, clockMinutes(step.endTime)) - Math.max(earliest, clockMinutes(step.startTime)) >= 45;
@@ -462,6 +491,32 @@ function mealsAlongRoute(day: TravelDayWindow, steps: ScheduledStep[], transfers
   return result;
 }
 
+interface WalkingSummary {
+  meters: number;
+  partial: boolean;
+}
+
+// 只累加有地图证据的景点间步行，公交总里程不能充当步行里程。
+export function dailyWalking(steps: ScheduledStep[], input: ScheduleInput): WalkingSummary {
+  let meters = 0;
+  let partial = false;
+  let previous: TravelPlace | undefined;
+  const ordered = steps.slice().sort((a: ScheduledStep, b: ScheduledStep): number => a.startTime.localeCompare(b.startTime));
+  for (const step of ordered) {
+    const place = input.places.find((item: TravelPlace): boolean => item.key === step.placeKey);
+    if (place === undefined) continue;
+    if (previous !== undefined) {
+      const route = input.route(previous, place, input.transport);
+      const mode = route.mode ?? input.transport;
+      if (route.exact && mode === 'walk' && Number.isFinite(route.meters)) meters += route.meters;
+      else if (route.exact && route.walkingMeters !== undefined) meters += route.walkingMeters;
+      else if (!route.exact || !['drive', 'taxi'].includes(mode)) partial = true;
+    }
+    previous = place;
+  }
+  return { meters: meters, partial: partial };
+}
+
 interface DayOutcome {
   steps: ScheduledStep[];
   placedKeys: string[];
@@ -469,12 +524,28 @@ interface DayOutcome {
   score?: number;
 }
 
-function scheduleDay(day: TravelDayWindow, input: ScheduleInput,
+function onDate(place: TravelPlace, date: string): TravelPlace {
+  if (!place.openTimeText) return place;
+  const hours = parseOpenHours(place.openTimeText, date);
+  if (hours) return { ...place, openHours: hours };
+  if (place.openHours && place.openTimeText.includes('月')) {
+    return { ...place, openHours: { ...place.openHours, closedWeekdays: [0,1,2,3,4,5,6] } };
+  }
+  return place;
+}
+
+function scheduleDay(day: TravelDayWindow, source: ScheduleInput,
   alreadyPlaced: Set<string>): DayOutcome {
+  const input: ScheduleInput = { ...source, places: source.places.map((place: TravelPlace): TravelPlace => onDate(place, day.date)) };
   const issues: ScheduleIssue[] = [];
   const blocks: FixedBlock[] = [];
   const windowStart = clockMinutes(day.startTime);
   const windowEnd = clockMinutes(day.endTime);
+  if (input.restWindow !== undefined) {
+    const start = Math.max(windowStart, clockMinutes(input.restWindow.startTime));
+    const end = Math.min(windowEnd, clockMinutes(input.restWindow.endTime));
+    if (end > start) blocks.push({ title: '休息', kind: 'rest', startTime: start, endTime: end });
+  }
   let pendingTransfer = false;
   for (let i = 0; i < input.transfers.length; i++) {
     const transfer = input.transfers[i];
@@ -493,7 +564,8 @@ function scheduleDay(day: TravelDayWindow, input: ScheduleInput,
   }
   for (let i = 0; i < input.places.length; i++) {
     const place = input.places[i];
-    if (place.fixedDate !== day.date || place.city !== day.city || place.fixedStart === undefined) continue;
+    if (place.fixedDate !== day.date || place.city !== day.city || place.fixedStart === undefined ||
+      place.bookingState === 'unavailable') continue;
     const start = clockMinutes(place.fixedStart);
     blocks.push({ title: place.name, kind: place.fixedKind ?? 'visit', startTime: start, endTime: start + place.dwellMinutes, place: place });
     if (pendingTransfer) {
@@ -517,7 +589,8 @@ function scheduleDay(day: TravelDayWindow, input: ScheduleInput,
     }
     const fixedPlace = blocks[i].place;
     if (fixedPlace !== undefined && fixedPlace.openHours !== undefined &&
-      (blocks[i].startTime < openMinutesOf(fixedPlace.openHours) || blocks[i].endTime > closeMinutesOf(fixedPlace.openHours))) {
+      (blocks[i].startTime < openMinutesOf(fixedPlace.openHours) || blocks[i].endTime > closeMinutesOf(fixedPlace.openHours) ||
+        (fixedPlace.openHours.lastEntry && blocks[i].startTime > clockMinutes(fixedPlace.openHours.lastEntry)))) {
       issues.push({ severity: 'hard', code: 'outside_opening_hours', date: day.date, items: [fixedPlace.name],
         message: '「' + fixedPlace.name + '」的开放时间是 ' + fixedPlace.openHours.open + '-' + fixedPlace.openHours.close +
           '，指定的时间 ' + minutesClock(blocks[i].startTime) + ' 不在开放时段内',
@@ -558,6 +631,7 @@ function scheduleDay(day: TravelDayWindow, input: ScheduleInput,
   const badWeather = (input.badWeatherDates ?? []).indexOf(day.date) >= 0;
   // 当天闭馆的地点不参与这一天的排程；必去点在所有能排的日期都闭馆时，由整次排程报告出来。
   const candidates = input.places.filter((place: TravelPlace): boolean => place.city === day.city && !alreadyPlaced.has(place.key) &&
+    place.bookingState !== 'unavailable' &&
     !(place.fixedDate === day.date && place.fixedStart !== undefined) && !isClosedOn(place.openHours, day.date) &&
     (place.fixedDate === undefined || place.fixedDate === day.date) && !isPlaceAvoided(place, input.avoid) &&
     (place.priority === 'must' || input.excludedOptionalKeysByDate?.[day.date]?.includes(place.key) !== true))
@@ -572,7 +646,13 @@ function scheduleDay(day: TravelDayWindow, input: ScheduleInput,
   let beam: PathState[] = [{ steps: [], placed: [], gapEnd: gapStarts.slice(), gapTail: gapTails,
     score: 0, finish: 0, order: '' }];
   let best = beam[0];
-  let bestScore = 0;
+  const mealScore = (meals: ScheduledStep[]): number => meals.reduce((score: number, meal: ScheduledStep): number => {
+    const slot = MEAL_SLOTS.find((item: ScheduleMealSlot): boolean => item.title === meal.title);
+    const spansMeal = slot && day.startTime <= slot.clock && slot.clock < day.endTime;
+    return score + OPTIONAL_VISIT_SCORE * (spansMeal ? 4 : 1);
+  }, 0);
+  let bestScore = mealsAlongRoute(day, fixedSteps, blocks.filter((block: FixedBlock): boolean => block.kind === 'transfer'), input)
+    .length * OPTIONAL_VISIT_SCORE;
   const transferBlocks = blocks.filter((block: FixedBlock): boolean => block.kind === 'transfer');
   for (let depth = 0; depth < pool.length && beam.length > 0; depth++) {
     const expanded: PathState[] = [];
@@ -605,7 +685,12 @@ function scheduleDay(day: TravelDayWindow, input: ScheduleInput,
     }).slice(0, SCHEDULE_BEAM_WIDTH);
     for (const path of beam) {
       const meals = mealsAlongRoute(day, fixedSteps.concat(path.steps), transferBlocks, input);
-      const score = path.score + meals.length * OPTIONAL_VISIT_SCORE + afternoonVisitScore(fixedSteps.concat(path.steps), day);
+      const visits = fixedSteps.concat(path.steps);
+      const walking = dailyWalking(visits, input);
+      if (input.dailyWalkLimitMeters !== undefined && walking.meters > input.dailyWalkLimitMeters &&
+        path.steps.some((step: ScheduledStep): boolean => !step.required)) continue;
+      const score = path.score + mealScore(meals) + afternoonVisitScore(visits, day) -
+        (input.preferLessWalking ? walking.meters / 100 : 0);
       if (score > bestScore) {
         best = path;
         bestScore = score;
@@ -692,7 +777,8 @@ export function scheduleTrip(input: ScheduleInput): ScheduleResult {
     }
     if (place.priority === 'must') {
       // 指定了具体时间的必去点按固定事项处理，其冲突已在当天报告。
-      if (place.fixedStart !== undefined) continue;
+      if (place.fixedStart !== undefined && issues.some((issue: ScheduleIssue): boolean =>
+        issue.severity === 'hard' && issue.items.includes(place.name))) continue;
       if (closedOnEveryPossibleDay(input, place)) {
         issues.push({ severity: 'hard', code: 'closed_on_day', date: place.fixedDate ?? '', items: [place.name],
           message: '「' + place.name + '」在这次行程能安排的日期都闭馆，开放时间是 ' + (place.openHours?.open ?? '') + '-' +
@@ -762,10 +848,19 @@ export function checkSchedule(result: ScheduleResult, input: ScheduleInput): Sch
   for (let i = 0; i < input.places.length; i++) placeOf.set(input.places[i].key, input.places[i]);
   const counts = new Map<string, number>();
   let knownCost = 0;
+  let estimatedCost = 0;
   let pendingCosts = 0;
   for (const entry of Array.from(byDate.entries())) {
     const date = entry[0];
     const steps = entry[1].slice().sort((a: ScheduledStep, b: ScheduledStep): number => a.startTime.localeCompare(b.startTime));
+    const walking = dailyWalking(steps, input);
+    if (input.dailyWalkLimitMeters !== undefined && walking.meters > input.dailyWalkLimitMeters) {
+      issues.push({ severity: 'hard', code: 'walk_limit_exceeded', date: date, items: steps.map((s: ScheduledStep): string => s.title),
+        message: date + ' 景点间步行已达 ' + walking.meters + ' 米，超过每日上限', neededInput: '调整交通方式或减少景点' });
+    }
+    if (walking.partial && input.dailyWalkLimitMeters !== undefined) {
+      issues.push({ severity: 'soft', code: 'walk_unverified', date: date, items: [], message: date + ' 部分步行距离无法核实' });
+    }
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
       if (!days.has(date) || !isBriefDate(date)) {
@@ -785,7 +880,8 @@ export function checkSchedule(result: ScheduleResult, input: ScheduleInput): Sch
       }
       if (step.placeKey.length > 0) {
         counts.set(step.placeKey, (counts.get(step.placeKey) ?? 0) + 1);
-        const place = placeOf.get(step.placeKey);
+        const rawPlace = placeOf.get(step.placeKey);
+        const place = rawPlace ? onDate(rawPlace, date) : undefined;
         if (place !== undefined) {
           if (step.dwellMinutes < SCHEDULE_MIN_VISIT_MINUTES) {
             issues.push({ severity: 'hard', code: 'dwell_too_short', date: date, items: [step.title], message: '「' + step.title + '」的停留时间不足' });
@@ -799,7 +895,8 @@ export function checkSchedule(result: ScheduleResult, input: ScheduleInput): Sch
               issues.push({ severity: 'hard', code: 'closed_on_day', date: date, items: [step.title],
                 message: '「' + step.title + '」在 ' + date + ' 闭馆' });
             } else if (clockMinutes(step.startTime) < openMinutesOf(place.openHours) ||
-              clockMinutes(step.endTime) > closeMinutesOf(place.openHours)) {
+              clockMinutes(step.endTime) > closeMinutesOf(place.openHours) ||
+              (place.openHours.lastEntry && step.startTime > place.openHours.lastEntry)) {
               issues.push({ severity: 'hard', code: 'outside_opening_hours', date: date, items: [step.title],
                 message: '「' + step.title + '」的开放时间是 ' + place.openHours.open + '-' + place.openHours.close +
                   '，安排的 ' + step.startTime + '-' + step.endTime + ' 不在开放时段内' });
@@ -822,11 +919,16 @@ export function checkSchedule(result: ScheduleResult, input: ScheduleInput): Sch
           }
         }
       }
-      if (step.kind === 'transfer') continue;
-      if (step.costState === 'map' || step.costState === 'rough') knownCost += step.estimatedCny;
+      if (step.kind === 'transfer' || step.kind === 'rest') continue;
+      if (step.costState === 'map') knownCost += step.estimatedCny;
+      else if (step.costState === 'rough') estimatedCost += step.estimatedCny;
+      else if (placeOf.get(step.placeKey)?.costCny !== undefined) estimatedCost += placeOf.get(step.placeKey)?.costCny ?? 0;
       else pendingCosts++;
-      // 路上的票价或打车费用是地图给出的已知费用，计入已知小计。
-      knownCost += step.routeCostCny ?? 0;
+      if (step.routeCostCny !== undefined) {
+        if (!step.routeExact || (step.routeMode ?? input.transport) === 'taxi') estimatedCost += step.routeCostCny;
+        else knownCost += step.routeCostCny;
+      }
+      else if (step.routeMinutes > 0 && (step.routeMode ?? input.transport) !== 'walk') pendingCosts++;
     }
   }
   for (let i = 0; i < input.places.length; i++) {
@@ -843,6 +945,11 @@ export function checkSchedule(result: ScheduleResult, input: ScheduleInput): Sch
   if (input.budgetCny > 0 && knownCost > input.budgetCny) {
     issues.push({ severity: 'hard', code: 'budget_exceeded', date: '', items: [], message: '已知费用 ' + knownCost.toString() +
       ' 元超过预算 ' + input.budgetCny.toString() + ' 元', neededInput: '提高预算或去掉部分收费项目' });
+  }
+  if (estimatedCost > 0) {
+    const over = input.budgetCny > 0 && knownCost + estimatedCost > input.budgetCny;
+    issues.push({ severity: 'soft', code: over ? 'estimated_over_budget' : 'cost_estimated', date: '', items: [],
+      message: '已知费用 ' + knownCost + ' 元，另有估算费用 ' + estimatedCost + ' 元' + (over ? '，可能超出预算' : '') });
   }
   if (pendingCosts > 0) {
     issues.push({ severity: 'soft', code: 'cost_unverified', date: '', items: [],

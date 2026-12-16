@@ -59,7 +59,10 @@ export interface BriefDayWindow {
   endTime: string;
 }
 
+import type { BookingState } from './TravelPlaceFacts';
+
 export interface BriefFixedItem {
+  bookingState?: BookingState;
   id: string;
   kind: string;
   name: string;
@@ -80,6 +83,9 @@ export interface BriefPlaceSuggestion {
 }
 
 export interface BriefJourneyTime {
+  direct?: boolean;
+  luggageMinutes?: number;
+  bufferMinutes?: number;
   clock: string;
   station?: string;
   mode?: string;
@@ -140,6 +146,10 @@ export interface PlanningBrief {
   pace: BriefPace;
   transport: BriefTransport;
   budgetCny: number;
+  dailyWalkLimitMeters?: number;
+  restWindow?: BriefActivityWindow;
+  decisions?: string[];
+  pending?: string[];
   interests: string[];
   mustVisit: BriefFixedItem[];
   avoid: string[];
@@ -169,6 +179,10 @@ export interface BriefChanges {
   pace?: string | null;
   transport?: string | null;
   budgetCny?: number | null;
+  dailyWalkLimitMeters?: number | null;
+  restWindow?: BriefActivityWindow | null;
+  decisions?: string[] | null;
+  pending?: string[] | null;
   interests?: string[] | null;
   mustVisit?: BriefFixedItem[] | null;
   removeMustVisit?: string[] | null;
@@ -280,6 +294,7 @@ export function cloneBrief(brief: PlanningBrief): PlanningBrief {
     const copy: BriefFixedItem = { id: item.id, kind: item.kind, name: item.name, city: item.city };
     if (item.dayIndex !== undefined) copy.dayIndex = item.dayIndex;
     if (item.startTime !== undefined) copy.startTime = item.startTime;
+    if (item.bookingState !== undefined) copy.bookingState = item.bookingState;
     if (item.durationMinutes !== undefined) copy.durationMinutes = item.durationMinutes;
     if (item.unmatched === true) copy.unmatched = true;
     return copy;
@@ -315,7 +330,9 @@ export function cloneBrief(brief: PlanningBrief): PlanningBrief {
   return { id: brief.id, planId: brief.planId, version: brief.version, title: brief.title, status: brief.status,
     cities: cities, cityInputs: cityInputs, startDate: brief.startDate, endDate: brief.endDate, companions: brief.companions,
     window: { startTime: brief.window.startTime, endTime: brief.window.endTime }, dayWindows: dayWindows,
+    decisions: brief.decisions?.slice(), pending: brief.pending?.slice(),
     pace: brief.pace, transport: brief.transport, budgetCny: brief.budgetCny, interests: brief.interests.slice(),
+    dailyWalkLimitMeters: brief.dailyWalkLimitMeters, restWindow: brief.restWindow ? { ...brief.restWindow } : undefined,
     mustVisit: mustVisit, avoid: brief.avoid.slice(), suggestions: suggestions, transfers: transfers,
     arrival: brief.arrival === undefined ? undefined : { ...brief.arrival },
     departure: brief.departure === undefined ? undefined : { ...brief.departure },
@@ -688,6 +705,10 @@ function applyMustVisit(next: PlanningBrief, changes: BriefChanges): void {
     updated.dayIndex = dayIndex ?? sameName?.dayIndex;
     updated.startTime = startTime ?? sameName?.startTime;
     updated.durationMinutes = durationMinutes ?? sameName?.durationMinutes;
+    if (item.bookingState !== undefined && !['unknown', 'confirmed', 'required', 'unavailable'].includes(item.bookingState)) {
+      throw new BriefChangeError('mustVisit', '请说明预约状态');
+    }
+    updated.bookingState = item.bookingState ?? (target.name === name && target.city === city ? target.bookingState : undefined);
     if (replaced === undefined) next.mustVisit.push(updated);
     else next.mustVisit[next.mustVisit.indexOf(replaced)] = updated;
   }
@@ -756,7 +777,16 @@ function applyTransfers(next: PlanningBrief, changes: BriefChanges): void {
 function cleanJourneyTime(value: BriefJourneyTime | null, field: string): BriefJourneyTime | undefined {
   if (value === null) return undefined;
   if (!isBriefClock(value.clock)) throw new BriefChangeError(field, '请提供 HH:mm 格式的当地时刻');
-  return { clock: value.clock, station: cleanText(value.station, field), mode: cleanText(value.mode, field) };
+  for (const duration of [value.luggageMinutes, value.bufferMinutes]) {
+    if (duration !== undefined && (!Number.isInteger(duration) || duration < 0 || duration >= 1440)) {
+      throw new BriefChangeError(field, '请用一天内的整分钟说明行李或候乘耗时');
+    }
+  }
+  if ((value.direct !== undefined && typeof value.direct !== 'boolean') || (value.direct && value.luggageMinutes)) {
+    throw new BriefChangeError(field, '请确认是否需要经酒店寄取行李');
+  }
+  return { clock: value.clock, station: cleanText(value.station, field), mode: cleanText(value.mode, field),
+    direct: value.direct, luggageMinutes: value.luggageMinutes, bufferMinutes: value.bufferMinutes };
 }
 
 export function applyBriefChanges(brief: PlanningBrief, expectedVersion: number, changes: BriefChanges,
@@ -802,13 +832,19 @@ export function applyBriefChanges(brief: PlanningBrief, expectedVersion: number,
       next.hotels = (changes.hotels ?? []).map((hotel: BriefHotel): BriefHotel => {
         const city = cleanText(hotel.city, 'hotels');
         const name = cleanText(hotel.name, 'hotels');
-        if (!city || !name || !isBriefDate(hotel.checkIn) || !isBriefDate(hotel.checkOut) || hotel.checkIn >= hotel.checkOut) {
-          throw new BriefChangeError('hotels', '请提供已订酒店的城市、名称和正确的入住退房日期');
+        const address = cleanText(hotel.address, 'hotels');
+        const checkIn = cleanText(hotel.checkIn, 'hotels');
+        const checkOut = cleanText(hotel.checkOut, 'hotels');
+        if ((!name && !address) || (checkIn && !isBriefDate(checkIn)) || (checkOut && !isBriefDate(checkOut)) ||
+          (checkIn && checkOut && checkIn >= checkOut)) {
+          throw new BriefChangeError('hotels', '请提供住宿名称或地址，并检查已填写的入住退房日期');
         }
-        return { city, name, address: cleanText(hotel.address, 'hotels'), checkIn: hotel.checkIn, checkOut: hotel.checkOut };
+        return { city, name: name || address, address, checkIn, checkOut };
       });
     }
     if (changes.title !== undefined) next.title = changes.title === null ? '' : cleanText(changes.title, 'title');
+    if (changes.decisions !== undefined) next.decisions = cleanList(changes.decisions ?? [], 'decisions');
+    if (changes.pending !== undefined) next.pending = cleanList(changes.pending ?? [], 'pending');
     if (changes.interests !== undefined) {
       next.interests = cleanList(changes.interests === null ? [] : changes.interests, 'interests');
       next.provenance['interests'] = origin(changes.interests === null ? 'default' : 'user', 'soft');
@@ -838,6 +874,22 @@ export function applyBriefChanges(brief: PlanningBrief, expectedVersion: number,
         next.transport = changes.transport as BriefTransport;
         next.provenance['transport'] = origin('user', 'soft');
       }
+    }
+    if (changes.dailyWalkLimitMeters !== undefined) {
+      const limit = changes.dailyWalkLimitMeters;
+      if (limit !== null && (!Number.isInteger(limit) || limit < 0)) {
+        throw new BriefChangeError('dailyWalkLimitMeters', '每日步行上限请填写非负整数米数');
+      }
+      next.dailyWalkLimitMeters = limit ?? undefined;
+      next.provenance['dailyWalkLimitMeters'] = origin(limit === null ? 'default' : 'user', 'hard');
+    }
+    if (changes.restWindow !== undefined) {
+      const rest = changes.restWindow;
+      if (rest !== null && (!isBriefClock(rest.startTime) || !isBriefClock(rest.endTime) || rest.startTime >= rest.endTime)) {
+        throw new BriefChangeError('restWindow', '请说明每天休息的起止时间，结束需晚于开始');
+      }
+      next.restWindow = rest === null ? undefined : { ...rest };
+      next.provenance['restWindow'] = origin(rest === null ? 'default' : 'user', 'hard');
     }
     if (changes.budgetCny !== undefined) {
       if (changes.budgetCny === null) {

@@ -17,6 +17,9 @@ import type { TravelPlanningService } from '../../domain/travel/TravelPlanningSe
 
 const TRAVEL_SYSTEM_PROMPT: string =
   '你是「懂你 Life」的旅游助手，负责把用户的旅行想法整理成可执行的逐日攻略。\n' +
+  '首版只规划国内游。每次游览一个景点只安排一个连续时段，保留整体时长，不拆解景区内项目、游览顺序或分项时长。境外行程说明范围后停止提交。\n' +
+  '用户提到旧行程时传 referenced=true，用 mention、travel_date、companion 分别传原城市或标题、原旅行日期和原同行人。即使聊天穿插其他话题也不要猜编号。action=select 时原样输出 card_block 并等待用户选择，禁止自行选择第一份。\n' +
+  '筹备期间用 companions、decisions、pending 保存用户明确说过的同行人、决定和待办，保留已有未变更事项。行中迟到、减量和撤回用 revise_trip_plan 的 adjustment 参数。展示调整前后区别，用户确认后再生效。\n' +
   '边界：只做规划与建议，禁止预订、下单、支付，不得索要银行卡信息。\n\n' +
   '# 工作流程\n' +
   '1. 用户要求制定攻略时，调用 save_travel_brief 并设置 start_when_ready=true。用户要求另一份、新攻略或独立旅行时传 create_new=true，即使目的地和日期与旧攻略相同。换目的地且用户没有要求修改旧攻略时，也新建需求。不要从历史回复复用其他行程的编号或版本。\n' +
@@ -28,6 +31,7 @@ const TRAVEL_SYSTEM_PROMPT: string =
   '7. 用户提到“我的攻略”“刚才那份”“到哪了”时，用 open_travel_target 或 read_travel_task；返回 options 时请用户选择，不要自行猜测。\n\n' +
   '# 规则\n' +
   '- 开始规划前收齐 arrival、departure，分别填写首日当地抵达时刻、末日当地返程出发时刻，以及各自的方式 train、flight 或 drive。已有时刻或方式就复用；以工具返回的缺项提问，严禁猜测。已知车站机场、自驾地点或酒店时传入。\n' +
+  '- 用户说住在某酒店、民宿或具体地址，就在这次工具调用里传 hotels。只有名称或地址也要保存。单城同一住处可省略入住退房日期，由行程日期确定。已生成攻略时，补充或换住宿用 revise_trip_plan 重排。转述时带上首末日接驳和返程缓冲。\n' +
   '- 城市、日期和来返程信息齐全就直接规划。用户要求修改现有攻略，必须调用 revise_trip_plan 并展示工具结果，不能只回复会帮忙修改。未指定具体景点时自行搜索。回复不要展示内部需求、任务或攻略编号和版本。\n' +
   '- 以工具返回为准：没有调用工具并拿到成功结果，不能说需求已保存、规划已开始或攻略已生成。工具返回 ok=false 时如实说明原因和下一步。\n' +
   '- 纯咨询（例如某个城市适合玩几天、有什么好玩的）直接回答，不调用规划工具；用户提出要规划时再新建需求。\n' +
@@ -109,7 +113,10 @@ export class TravelAgentModule implements AgentModule {
       maxTokens: 4096,
       temperature: 0,
       maxIterations: 12,
-      stream: true,
+      stream: false,
+      missingToolPrompt: (message: string): string =>
+        /新建.{0,10}(攻略|行程|旅行计划)/.test(message) && !/不要|不用|不必|别|如何|怎么|吗|[?？]/.test(message) ?
+          '请为上一条请求调用 save_travel_brief，create_new=true。缺失字段留空。请使用工具调用，不要输出模拟卡片或分析过程。' : '',
       presentResult: travelReply,
       handleDirectRequest: (context: RuntimeToolContext): Promise<string | null> =>
         this.handleTravelRequest(context),
@@ -124,7 +131,12 @@ export class TravelAgentModule implements AgentModule {
     const text = context.userMessage.trim();
     const adjustment = /^我想调整攻略\s+(plan-[\w-]+)，请先给我看当前的安排。$/.exec(text);
     let view: TravelView;
-    if (adjustment !== null) {
+    const choice = /^选择旅行\s+(\S+)\s+(\d+)$/.exec(text);
+    if (choice !== null) {
+      view = await service.selectTravelTarget(choice[1], Number(choice[2]), { sessionId: context.sessionId });
+    } else if (/^第?[一二三四五六七八九十\d]+[个份]$/.test(text)) {
+      return '请点击对应的旅行选项，或告诉我目的地、日期或同行人。';
+    } else if (adjustment !== null) {
       view = await service.openTripForAdjustment(adjustment[1], { sessionId: context.sessionId });
     } else {
       const modeChange = /^(?:请|帮我|把|请帮我|帮我把)?\s*(?:(?:这次|这趟|来回|往返|出行|交通)(?:方式)?\s*)?(?:从自驾)?\s*(?:改成|改为|换成|换乘)\s*(?:坐|乘)?\s*(火车|高铁|动车|飞机|自驾)[。！!\s]*$/.exec(text);
@@ -139,10 +151,6 @@ export class TravelAgentModule implements AgentModule {
         const question = '改成' + mode + '后，首日几点抵达、末日几点返程出发？已知车站、机场或自驾地点也可以一起告诉我。';
         view.message = question;
         if (view.card !== undefined) view.card.text = question;
-      } else if (view.action === 'select' && view.card !== undefined && view.options !== undefined) {
-        for (let i = 0; i < view.card.actions.length && i < view.options.length; i++) {
-          view.card.actions[i].message = '调整攻略 ' + view.options[i].id + '：出行改成' + mode;
-        }
       }
     }
     return view.message + (view.card === undefined ? '' : '\n\n' + cardBlockOf(view.card));

@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentExecutionTarget, AgentImageAttachments, AgentParentRun, AgentRunResult, AgentTargetSpec } from './AgentAdapterTypes';
 import { AgentToolFact } from '../../domain/agent/AgentTypes';
 import { AgentRuntime } from '../../agent-core/runtime/AgentRuntime';
@@ -21,6 +22,7 @@ interface TravelReplyPayload {
 }
 
 export function travelReply(modelText: string, facts: AgentToolFact[]): string {
+  hilog.info(0xD003D00, 'TravelReply', 'modelLength=%{public}d tools=%{public}d', modelText.length, facts.length);
   for (let i = facts.length - 1; i >= 0; i--) {
     const fact = facts[i];
     if (fact.toolName === 'save_trip') continue;
@@ -36,7 +38,10 @@ export function travelReply(modelText: string, facts: AgentToolFact[]): string {
       continue;
     }
   }
-  return stripChatActionCardBlocks(modelText);
+  const visible = stripChatActionCardBlocks(modelText.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '')).trim();
+  if (visible.trim()) return visible;
+  return facts.length === 0 ? '本次没有收到有效回复，也没有执行旅行操作，请重试。' :
+    '没有收到可展示的结果，请先在旅游记录中核对行程状态。';
 }
 
 export class RuntimeAgentTarget implements AgentExecutionTarget {

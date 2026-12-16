@@ -166,6 +166,9 @@ export function fakeStore() {
     saveAttemptState: (taskId, state) => { data.attempts[taskId] = clone(state); },
     loadSessionBinding: sessionId => clone(data.bindings[sessionId] ?? null),
     saveSessionBinding: binding => { data.bindings[binding.sessionId] = clone(binding); },
+    removeBriefBindings: id => {
+      for (const key of Object.keys(data.bindings)) if (data.bindings[key].briefId === id) delete data.bindings[key];
+    },
     listSessionBindings: () => Object.values(data.bindings).map(binding => clone(binding))
   };
 }

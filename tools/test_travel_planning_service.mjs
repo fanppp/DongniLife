@@ -1,12 +1,176 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyBriefChanges } from '../entry/src/main/ets/domain/travel/PlanningBrief.ts';
+import { TravelPlanningService } from '../entry/src/main/ets/domain/travel/TravelPlanningService.ts';
+import { upcomingJourneyVisit } from '../entry/src/main/ets/domain/travel/TravelJourneyView.ts';
 import { TravelPlanViewModel } from '../entry/src/main/ets/services/travel/TravelPlanViewModel.ets';
 import { applyTravelTaskEvents, createTravelTask, travelSubmissionKey } from '../entry/src/main/ets/domain/travel/TravelTask.ts';
 import { ACCOUNT, CITY, JOURNEY, KUANZHAI, MAP_PLACES, NO_WAIT_MS, NOW, SESSION, SPOT, TRIP, WUHOU, fakeMap, mustId, plannedBrief, readyBrief,
   settled, tick, travelEnvironment as environment, visitId } from './fixtures/travel-planning-fixtures.mjs';
 
 const intent = (action, extra = {}) => ({ action, ...extra });
+
+test('transport-only days survive the service draft, chat summary and publish paths', async () => {
+  const env = environment();
+  const view = await env.service.resolveTravelIntent(intent('create', { startWhenReady: true, changes: {
+    cities: [{ city: CITY.chengdu }], startDate: TRIP.start, durationDays: 1,
+    arrival: { clock: '12:15', mode: 'train' }, departure: { clock: '14:30', mode: 'flight' }
+  } }), SESSION);
+  assert.equal(view.action, 'draft', view.message);
+  assert.match(view.planText.join(' '), /纯交通日/);
+  assert.equal((await env.service.publishTripPlan(view.plan.id, view.plan.revision, SESSION)).plan.status, 'confirmed');
+});
+
+test('weather reviews respect date, city, expiry, cancellation and persistent per-step deduplication', async () => {
+  let now = '2027-02-04T08:00:00+08:00';
+  let count = 0;
+  let text = '雨';
+  const date = TRIP.start;
+  const city = CITY.chengdu;
+  const env = environment({ now: () => now, map: fakeMap({ async forecast(request) {
+    count++;
+    if (!text) throw new Error('timeout');
+    return [{ city: request, date, text, dayWeather: text }];
+  } }) });
+  let state;
+  env.store.loadWeatherReview = () => state;
+  env.store.saveWeatherReview = next => { state = structuredClone(next); };
+  const plan = { id: 'rain', status: 'confirmed', title: city, revision: 4, stays: [{ city, startDate: date, endDate: date }],
+    days: [{ city, date, weather: '', transport: '', costCny: 0, pendingCosts: 0 }],
+    steps: [{ city, date, id: 'garden', title: '花园', kind: 'visit', indoor: false }] };
+  env.store.savePlan(plan);
+  const review = (force = false) => env.service.reviewWeather(plan.id, force);
+  assert.deepEqual(await review(), []);
+  assert.equal(count, 0);
+  now = date + 'T00:01:00+08:00';
+  assert.match((await review())[0], /花园/);
+  env.service = new TravelPlanningService(env.deps);
+  assert.deepEqual(await review(), []);
+  assert.equal(count, 1);
+  assert.deepEqual(await review(true), []);
+  assert.equal(count, 2);
+  assert.equal(env.store.loadPlans()[0].revision, 4);
+  now = date + 'T07:01:00+08:00';
+  text = '';
+  assert.deepEqual(await review(), []);
+  assert.match(env.service.readPlan(plan.id).plan.days[0].weather, /待更新/);
+  text = '晴';
+  await review(true);
+  text = '雨';
+  assert.equal((await review(true)).length, 1);
+  plan.days[0].city = plan.steps[0].city = CITY.chongqing;
+  env.store.savePlan(plan);
+  assert.match((await review())[0], /重庆/);
+  const before = count;
+  env.store.savePlan({ ...plan, status: 'cancelled' });
+  assert.deepEqual(await review(true), []);
+  assert.equal(count, before);
+});
+
+test('companion and travel date recover an older trip across sessions after 90 days', async () => {
+  const env = environment();
+  for (const who of ['父母','朋友']) {
+    await env.service.resolveTravelIntent(intent('create', { changes: { cities: [{ city: CITY.chengdu }],
+      companions: who, decisions: ['下午抵达'], pending: ['订酒店'], startDate: TRIP.start, durationDays: 2 } }), SESSION);
+  }
+  const service = new TravelPlanningService({ ...env.deps, now: () => new Date(Date.parse(NOW)+90*86400000).toISOString() });
+  const open = travelDate => service.resolveTravelIntent(intent('open', { mention: CITY.chengdu, companion: '父母', travelDate }), {sessionId:'fresh'});
+  const found = await open(TRIP.start);
+  assert.deepEqual(found.brief?.pending, ['订酒店']);
+  assert.deepEqual(found.brief.decisions, ['下午抵达']);
+  assert.equal((await open('2030-01-01')).action, 'error');
+});
+
+test('delay uses the reported location, asks before a train, and rejects drafts after a progress update', async () => {
+  const date = TRIP.dateList[0];
+  const at = hour => date + 'T' + hour + ':00+08:00';
+  const env = environment({ now: () => at('11:00'), map: {
+    async searchPlaces(city, name) { assert.equal(name, '酒店'); return [{ name, city }]; },
+    async route(from, to, mode) {
+      assert.equal(to.name, '公园');
+      assert.equal(mode, 'mixed');
+      return { mode: 'taxi', minutes: 20, meters: 2200, exact: true };
+    }
+  } });
+  const visit = { id: 'park', title: '公园', date, city: CITY.chengdu, completed: false, kind: 'visit',
+    latitude: 30, longitude: 104, startsAt: at('10:00'), endsAt: at('11:00') };
+  const train = { ...visit, id: 'train', title: '火车', kind: 'transfer', startsAt: at('15:00'), endsAt: at('16:00') };
+  const plan = { id: 'delay', title: '成都', status: 'confirmed', revision: 4,
+    stays: [{ city: CITY.chengdu, startDate: date, endDate: date }], steps: [visit, train] };
+  env.store.savePlan(plan);
+  const request = (location, time = '11:05') => env.service.resolveTravelIntent(intent('revise', {
+    targetId: plan.id, expectedVersion: 4, adjustment: { action: 'delay', date, time, location } }), SESSION);
+  assert.match((await request()).message, /在哪里/);
+  assert.match((await request('酒店', '14:10')).message, /赶不上/);
+  assert.equal(env.store.loadPlanDrafts().length, 0);
+  const draft = await request('酒店');
+  assert.equal(draft.action, 'draft', draft.message);
+  assert.equal(draft.plan.steps[0].route.minutes, 35, '20 minutes by taxi plus 15 minutes of transfer time');
+  assert.equal(draft.plan.steps[0].startsAt, at('11:40'));
+  assert.equal(draft.plan.steps[0].endsAt, at('12:40'));
+  assert.equal(draft.plan.steps[1].startsAt, train.startsAt);
+  assert.equal(env.service.setStepFlag(plan.id, 4, 'park', 'lock', true).ok, true);
+  assert.equal((await env.service.publishTripPlan(plan.id, 5, SESSION)).ok, false);
+  assert.equal(env.store.data.plans[0].steps[0].locked, true);
+});
+
+test('day three adjustment preserves bookings and progress, publishes once and previews undo after restart', async () => {
+  const [one, two, today, four] = TRIP.dateList;
+  const env = environment({ now: () => today + 'T11:00:00+08:00' });
+  const visit = (date, hour, flags = {}) => ({ date, city: CITY.chengdu, id: date + hour, kind: 'visit',
+    title: date + hour, startsAt: date + 'T' + hour + ':00:00+08:00', durationMinutes: 45, completed: false, ...flags });
+  const steps = [visit(one, '09'), visit(two, '09'), visit(today, '08', { completed: true }),
+    visit(today, '10', { skipped: true }), visit(today, '12'), visit(today, '15', { bookingState: 'confirmed' }),
+    visit(today, '17', { locked: true }), visit(four, '09')];
+  const plan = { id: 'on-tour', title: '成都', stays: [{ city: CITY.chengdu, startDate: one, endDate: four }],
+    status: 'confirmed', revision: 8, steps };
+  env.store.savePlan(plan);
+  const adjust = (action, expectedVersion) => env.service.resolveTravelIntent(intent('revise',
+    { targetId: plan.id, expectedVersion, adjustment: { action, date: today, time: '11:00', reason: '累了' } }), SESSION);
+  const preview = await adjust('reduce', 8);
+  assert.equal(preview.action, 'draft', preview.message);
+  assert.deepEqual(JSON.parse(JSON.stringify(preview.plan.steps)), steps.filter(step => step !== steps[4]));
+  assert.match(preview.planText.join(' '), /累了/);
+  assert.deepEqual(env.store.data.plans[0], plan);
+  const other = new TravelPlanningService(env.deps);
+  const results = await Promise.all([env.service, other].map(service => service.publishTripPlan(plan.id, 9, SESSION)));
+  assert.equal(results.filter(result => result.ok).length, 1);
+  assert.equal(other.setStepCompleted(plan.id, 9, steps[5].id, true).ok, true);
+  env.service = new TravelPlanningService(env.deps);
+  const undo = await adjust('undo', 10);
+  assert.equal(undo.action, 'draft', undo.message);
+  assert.equal(undo.plan.steps[5].completed, true);
+  assert.equal(undo.plan.steps[4].id, steps[4].id);
+  assert.equal((await env.service.publishTripPlan(plan.id, 11, SESSION)).plan.revision, 11);
+});
+
+test('mixed chat rejects conflicting and missing references without modifying the bound trip', async () => {
+  const env = environment();
+  const create = city => env.service.resolveTravelIntent(intent('create', { startWhenReady: true,
+    changes: { cities: [{ city }], startDate: TRIP.start, durationDays: 2, ...JOURNEY } }), SESSION);
+  const first = await create(CITY.chengdu);
+  const second = await create(CITY.chongqing);
+  const revise = hint => env.service.resolveTravelIntent(intent('revise', { ...hint, changes: { title: '家人出游' } }), SESSION);
+  const before = JSON.stringify(env.store.data);
+  assert.equal((await revise({ targetId: 'missing' })).action, 'error');
+  assert.equal((await revise({ targetId: second.plan.id, mention: CITY.chengdu })).action, 'error');
+  assert.equal((await revise({ referenced: true })).action, 'select');
+  assert.equal(JSON.stringify(env.store.data), before);
+  assert.equal((await revise({ mention: CITY.chengdu })).plan.id, first.plan.id);
+  await create(CITY.chengdu);
+  const pick = await revise({ mention: CITY.chengdu });
+  assert.equal(pick.action, 'select');
+  const [,token] = pick.card.actions[0].message.split(' ');
+  assert.equal((await env.service.selectTravelTarget(token, 0, {sessionId:'other'})).action, 'error');
+  const selected = await env.service.selectTravelTarget(token, 0, SESSION);
+  assert.equal(selected.plan.id, pick.options[0].id);
+  assert.equal(selected.plan.title, '家人出游');
+  assert.equal((await env.service.selectTravelTarget(token, 0, SESSION)).action, 'error');
+  const stale = await revise({ mention: CITY.chengdu });
+  const changed = env.store.loadPlans().find(plan => plan.id === stale.options[0].id);
+  env.store.savePlan({ ...changed, revision: changed.revision+1 });
+  assert.equal((await env.service.selectTravelTarget(stale.card.actions[0].message.split(' ')[1], 0, SESSION)).action, 'error');
+});
 
 test('app defaults acknowledge a submitted task immediately and progress reads only newer events', async () => {
   const env = environment({ confirmWaitMs: undefined });
@@ -31,6 +195,20 @@ async function plannedDraft(env) {
   const view = await env.service.confirmBrief(brief.id, brief.version, SESSION);
   return { brief, view };
 }
+
+test('deleted and superseded tasks do not report storage failure or recreate a binding', async () => {
+  const env = environment();
+  const {view} = await plannedDraft(env);
+  const old = view.task.taskId;
+  const revised = await env.service.resolveTravelIntent(intent('revise', { targetId: view.plan.id,
+    changes: { budgetCny: 4000 } }), SESSION);
+  assert.match((await env.service.readTravelTask(old, 0, SESSION)).message, /已更新/);
+  await env.service.cancelTripPlan(revised.plan.id, revised.plan.revision, true);
+  assert.equal(env.store.loadSessionBinding(SESSION.sessionId), null);
+  const restarted = new TravelPlanningService(env.deps);
+  assert.match((await restarted.readTravelTask(old, 0, SESSION)).message, /已删除/);
+  assert.equal(env.harness.calls.length, 2);
+});
 
 test('a brief is collected one missing field at a time and text answers update the session brief', async () => {
   const env = environment();
@@ -90,7 +268,7 @@ test('explicitly creating the same destination and dates creates an independent 
 });
 
 test('cancelling a published trip keeps its record and prevents publishing it again', async () => {
-  const env = environment();
+  const env = environment({ onPlanCancelled: async () => { throw new Error('事件存储暂不可用'); } });
   const { view } = await plannedDraft(env);
   const published = await env.service.publishTripPlan(view.plan.id, view.plan.revision, SESSION);
   const cancelled = await env.service.cancelTripPlan(view.plan.id, published.plan.revision);
@@ -98,6 +276,41 @@ test('cancelling a published trip keeps its record and prevents publishing it ag
   const saved = env.service.readPlan(view.plan.id);
   assert.equal(saved.plan.status, 'cancelled');
   assert.equal((await env.service.publishTripPlan(saved.plan.id, saved.plan.revision, SESSION)).ok, false);
+  assert.equal((await env.service.listJourneys()).length, 0);
+  const records = await env.service.listJourneys(true);
+  assert.equal(records[0].state, 'cancelled');
+  assert.equal(records[0].steps.length, saved.plan.steps.length);
+  assert.equal((await env.service.cancelTripPlan(saved.plan.id, saved.plan.revision, true)).ok, true);
+  assert.equal((await env.service.listJourneys(true)).length, 0);
+});
+
+test('a legacy weather failure can be dismissed and stays hidden after recovery', async () => {
+  const env = environment();
+  const brief = plannedBrief();
+  env.store.saveBrief(brief);
+  const result = await env.service.confirmBrief(brief.id, brief.version, SESSION);
+  const record = env.store.data.tasks.find(task => task.taskId === result.task.taskId);
+  env.store.data.plans.length = 0;
+  env.store.saveTask({ ...record, state: 'failed', error: '天气查询失败' });
+  assert.equal((await env.service.listJourneys())[0].state, 'failed');
+  assert.equal((await env.service.dismissFailedJourney(record.taskId)).ok, true);
+  const reopened = new TravelPlanningService(env.deps);
+  await reopened.recover();
+  assert.deepEqual(await reopened.listJourneys(), []);
+  assert.equal((await reopened.retryTravelTask(record.taskId, SESSION)).ok, false);
+});
+
+test('home travel recommendations follow active visits and exclude finished and elapsed visits', async () => {
+  const env = environment();
+  const { view } = await plannedDraft(env);
+  assert.equal(upcomingJourneyVisit((await env.service.listJourneys())[0], TRIP.start, 0), undefined);
+  const published = await env.service.publishTripPlan(view.plan.id, view.plan.revision, SESSION);
+  const journey = (await env.service.listJourneys())[0];
+  const first = journey.activeVisits[0];
+  assert.equal(upcomingJourneyVisit(journey, first.date, 0).id, first.id);
+  assert.notEqual(upcomingJourneyVisit(journey, first.date, Date.parse(first.endsAt))?.id, first.id);
+  assert.equal(env.service.setStepCompleted(journey.planId, published.plan.revision, first.id, true).ok, true);
+  assert.notEqual(upcomingJourneyVisit((await env.service.listJourneys())[0], first.date, 0)?.id, first.id);
 });
 
 test('confirming a brief runs the planning task once and produces a draft', async () => {

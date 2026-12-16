@@ -10,4 +10,5 @@ export interface TravelJourneyPort {
   cancel(taskId: string): Promise<string>;
   /** 重试一次失败的攻略规划。返回需要提示用户的原因，成功时为空字符串。 */
   retry(taskId: string): Promise<string>;
+  dismissFailed(taskId: string): Promise<string>;
 }

@@ -6,6 +6,7 @@ import { AppHeader } from '../../components/AppHeader';
 import { applyPageStatusBar } from '../../utils/PageStatusBar';
 import { showToastSafely } from '../../utils/PromptSafe';
 import { MainCompositionRoot } from '../../composition/MainCompositionRoot';
+import { TravelJourneyAdapter } from '../../adapters/home/TravelJourneyAdapter';
 import { TravelMapLink } from '../../utils/travel/TravelMapLink';
 import { emptyTravelPlanPageState } from '../../services/travel/TravelPlanViewModel';
 import type { TravelPlanViewModel } from '../../services/travel/TravelPlanViewModel';
@@ -48,16 +49,19 @@ struct TravelPlanPage {
   // 规划任务在后台完成或别处修改了攻略时，重新读取页面内容。
   @StorageLink(TRAVEL_PLAN_CHANGE_KEY) @Watch('onTravelDataChanged') private changeRevision: number = 0;
   private planId: string = '';
+  @State private focusedStepId: string = '';
   private viewModel: TravelPlanViewModel = MainCompositionRoot.createTravelPlanViewModel(
     (keyword: string, city: string): Promise<void> => TravelMapLink.open(this.hostContext(), keyword, city));
 
   onPageShow(): void {
+    if (this.planId) void TravelJourneyAdapter.reviewWeather(this.planId);
     applyPageStatusBar(this.getUIContext(), PAGE_BACKGROUND_COLOR);
   }
 
   aboutToAppear(): void {
     const params = router.getParams() as TravelPlanRouteParams;
     this.planId = params?.planId ?? '';
+    this.focusedStepId = params?.stepId ?? '';
     this.reload();
   }
 
@@ -107,6 +111,20 @@ struct TravelPlanPage {
   private adjust(): void {
     this.viewModel.requestAdjustment();
     router.back();
+  }
+
+  private async changePlan(remove: boolean): Promise<void> {
+    await this.run((): Promise<void> => this.viewModel.cancel(remove));
+    if (this.view.message.length > 0) showToastSafely(this.view.message, TOAST_DURATION_MS);
+    if (remove && this.view.page === null && this.view.message === '攻略已删除') router.back();
+  }
+
+  private confirmPlanChange(page: TravelPlanPageView, remove: boolean): void {
+    const label = remove ? '删除攻略' : '取消行程';
+    const detail = remove ? '这份攻略将从旅游记录中移除。' : '行程将停止生效，攻略仍保留在旅游记录中。';
+    this.getUIContext().showAlertDialog({ title: label, message: '「' + page.title + '」' + '\n' + detail,
+      buttons: [{ value: '返回', action: (): void => {} },
+        { value: remove ? '确认删除' : '确认取消', action: (): void => { void this.changePlan(remove); } }] });
   }
 
   @Builder StatusTag(text: string) {
@@ -173,6 +191,14 @@ struct TravelPlanPage {
         .fontSize(13)
         .fontColor(AppTheme.text(TEXT_SECONDARY))
         .width('100%')
+      if (page.revisionNotes && page.revisionNotes.length > 0) {
+        this.JourneyNote(page.pendingRevision ? '调整预览' : '最近调整', page.revisionNotes.join('\n'))
+      }
+      if (page.canUndo) {
+        Button('预览撤回上次调整').height(34).fontSize(13).enabled(!this.view.busy)
+          .fontColor(AppTheme.text(ACCENT)).backgroundColor(AppTheme.background('#F3F4F8'))
+          .onClick((): void => { void this.run((): Promise<void> => this.viewModel.previewUndo()); })
+      }
       if (page.pendingRevision) {
         Text('这是一份修订草稿，确认后才会替换正在使用的版本。')
           .fontSize(12)
@@ -215,26 +241,16 @@ struct TravelPlanPage {
         }
       }
       .width('100%')
-      if (page.status === PLAN_STATUS_DRAFT || page.status === PLAN_STATUS_CONFIRMED) {
-        Button('取消行程')
-          .enabled(!this.view.busy)
-          .onClick((): void => {
-            this.getUIContext().showAlertDialog({ title: '取消行程', message: '取消「' + page.title + '」？',
-              primaryButton: { value: '返回', action: (): void => {} },
-              secondaryButton: { value: '取消行程', action: (): void => {
-                void this.run((): Promise<void> => this.viewModel.cancel());
-              } } });
-          })
-      }
-      Button('删除攻略')
-        .enabled(!this.view.busy)
-        .onClick((): void => {
-          this.getUIContext().showAlertDialog({ title: '删除攻略', message: '删除「' + page.title + '」？',
-            primaryButton: { value: '返回', action: (): void => {} },
-            secondaryButton: { value: '删除', action: (): void => {
-              void this.run((): Promise<void> => this.viewModel.cancel(true));
-            } } });
-        })
+      Row({ space: 10 }) {
+        if (page.status === PLAN_STATUS_DRAFT || page.status === PLAN_STATUS_CONFIRMED) {
+          Button('取消行程').height(34).fontSize(13).enabled(!this.view.busy)
+            .fontColor(AppTheme.text(TEXT_SECONDARY)).backgroundColor(AppTheme.background('#F3F4F8'))
+            .onClick((): void => { this.confirmPlanChange(page, false); })
+        }
+        Button('删除攻略').height(34).fontSize(13).enabled(!this.view.busy)
+          .fontColor(AppTheme.text(DANGER)).backgroundColor(AppTheme.background('#FDECEC'))
+          .onClick((): void => { this.confirmPlanChange(page, true); })
+      }.width('100%')
     }
     .alignItems(HorizontalAlign.Start)
     .width(CONTENT_WIDTH)
@@ -244,6 +260,15 @@ struct TravelPlanPage {
   }
 
   @Builder StepRow(step: TravelPlanStepPageView, stepCompleted: boolean) {
+    if ((step.routeChoices?.length ?? 0) > 0) {
+      Column({ space: 6 }) {
+        Text(step.routeHeading ?? '前往此处').fontSize(12).fontWeight(FontWeight.Medium)
+          .fontColor(AppTheme.text(ACCENT)).width('100%')
+        ForEach(step.routeChoices ?? [], (choice: string) => {
+          Text(choice).fontSize(12).lineHeight(18).fontColor(AppTheme.text(TEXT_SECONDARY)).width('100%')
+        }, (choice: string): string => choice)
+      }.width('100%').padding(12).borderRadius(12).backgroundColor(AppTheme.background('#F1F4FF'))
+    }
     Row({ space: 10 }) {
       if (this.view.page?.status === PLAN_STATUS_CONFIRMED && step.kind !== 'transfer') {
         Checkbox()
@@ -254,15 +279,13 @@ struct TravelPlanPage {
           })
       }
       Column({ space: 4 }) {
+        if (step.clock.length > 0) {
+          Text(step.clock).fontSize(12).fontWeight(FontWeight.Medium).fontColor(AppTheme.text(ACCENT))
+        }
         Row({ space: 6 }) {
-          if (step.clock.length > 0) {
-            Text(step.clock)
-              .fontSize(12)
-              .fontColor(AppTheme.text(TEXT_HINT))
-          }
           Text(step.title)
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
             .fontColor(AppTheme.text(stepCompleted ? TEXT_HINT : TEXT_PRIMARY))
             .layoutWeight(1)
             .decoration({ type: stepCompleted ? TextDecorationType.LineThrough : TextDecorationType.None })
@@ -282,6 +305,22 @@ struct TravelPlanPage {
             .fontColor(AppTheme.text(TEXT_SECONDARY))
             .width('100%')
         }, (line: string, index: number) => index.toString() + ':' + line)
+        if (step.canFlag && this.view.page?.status === PLAN_STATUS_CONFIRMED) {
+          Row({ space: 8 }) {
+            if (!step.locked) {
+              Button(step.skipped ? '取消跳过' : '跳过').height(28).fontSize(12).enabled(!this.view.busy)
+                .onClick((): void => {
+                  void this.run((): Promise<void> => this.viewModel.setStepFlag(step.id, 'skip', !step.skipped));
+                })
+            }
+            if (!step.skipped) {
+              Button(step.locked ? '解除锁定' : '锁定').height(28).fontSize(12).enabled(!this.view.busy)
+                .onClick((): void => {
+                  void this.run((): Promise<void> => this.viewModel.setStepFlag(step.id, 'lock', !step.locked));
+                })
+            }
+          }
+        }
         if (step.canOpenMap) {
           Button('在高德查看', { type: ButtonType.Normal })
             .fontSize(12)
@@ -300,6 +339,23 @@ struct TravelPlanPage {
     }
     .alignItems(VerticalAlign.Top)
     .width('100%')
+  }
+
+  @Builder FocusedVisit(step: TravelPlanStepPageView | undefined) {
+    if (step !== undefined) {
+      Column({ space: 10 }) {
+        Text('今日推荐').fontSize(13).fontWeight(FontWeight.Medium).fontColor(AppTheme.text(ACCENT)).width('100%')
+        this.StepRow(step, step.completed)
+      }.width(CONTENT_WIDTH).margin({ top: 12 }).padding(16).borderRadius(CARD_RADIUS)
+        .backgroundColor(AppTheme.background('#E8EDFF'))
+    }
+  }
+
+  @Builder JourneyNote(label: string, note: string) {
+    Column({ space: 5 }) {
+      Text(label).fontSize(13).fontWeight(FontWeight.Medium).fontColor(AppTheme.text(ACCENT)).width('100%')
+      Text(note).fontSize(13).lineHeight(20).fontColor(AppTheme.text(TEXT_SECONDARY)).width('100%')
+    }.width('100%').padding(12).borderRadius(12).backgroundColor(AppTheme.background('#F1F4FF'))
   }
 
   @Builder DayCard(day: TravelPlanDayPageView) {
@@ -332,6 +388,9 @@ struct TravelPlanPage {
           .fontColor(AppTheme.text(TEXT_SECONDARY))
           .width('100%')
       }
+      if (day.arrivalNote) {
+        this.JourneyNote('抵达与接驳', day.arrivalNote)
+      }
       ForEach(day.steps, (step: TravelPlanStepPageView, index: number) => {
         this.StepRow(step, step.completed)
         if (index < day.steps.length - 1) {
@@ -340,6 +399,9 @@ struct TravelPlanPage {
             .color(AppTheme.border('#EAE6F2'))
         }
       }, (step: TravelPlanStepPageView) => step.id + ':' + String(step.completed))
+      if (day.departureNote) {
+        this.JourneyNote('返程与接驳', day.departureNote)
+      }
       if (day.costText.length > 0) {
         Text(day.costText)
           .fontSize(12)
@@ -382,9 +444,19 @@ struct TravelPlanPage {
         }
         if (this.view.page !== null) {
           this.TitleCard(this.view.page)
+          this.FocusedVisit(this.viewModel.activeVisit(this.focusedStepId))
+          if (this.view.page.status === PLAN_STATUS_CONFIRMED) {
+            Button('刷新未来三天天气')
+              .backgroundColor(AppTheme.text(ACCENT))
+              .fontSize(13)
+              .onClick(() => {
+                void TravelJourneyAdapter.reviewWeather(this.planId, true).then((): void => this.reload());
+              })
+          }
           ForEach(this.view.page.days, (day: TravelPlanDayPageView) => {
             this.DayCard(day)
-          }, (day: TravelPlanDayPageView) => day.date + ':' + day.city + ':' + day.steps.map((step: TravelPlanStepPageView): string =>
+          }, (day: TravelPlanDayPageView) => day.date + ':' + day.city + ':' + day.weather + ':' + day.advice +
+            ':' + (this.view.page?.revision ?? 0) + ':' + day.steps.map((step: TravelPlanStepPageView): string =>
             step.id + String(step.completed)).join('|'))
           ForEach(this.view.page.notes, (note: string) => {
             Text(note)
@@ -393,7 +465,7 @@ struct TravelPlanPage {
               .width(CONTENT_WIDTH)
           }, (note: string, index: number) => index.toString() + ':' + note)
         }
-        if (this.view.message.length > 0 && this.view.page !== null) {
+        if (this.view.message.length > 0 && this.view.page !== null && this.view.message !== '行程已取消') {
           Text(this.view.message)
             .fontSize(12)
             .fontColor(AppTheme.text(DANGER))

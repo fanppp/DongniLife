@@ -395,7 +395,8 @@ export class MainPageDependencies {
         createdAt: meal.eatenAt, source: 'structured-meal:' + meal.category
       })));
     let service = new IntelligenceRecommendationAdapter(context,
-      [new MealScenario(this.storage), new ExpressScenario(this.storage, (): string => filesDir), new TripScenario(this.storage, (): string => filesDir)],
+      [new MealScenario(this.storage), new ExpressScenario(this.storage, (): string => filesDir),
+        new TripScenario(this.storage, (): string => filesDir, (): Promise<void> => TravelJourneyAdapter.reviewWeather())],
       (scenarioId: string): RecScenarioDeps => scenarios.forScenario(scenarioId), (): void => setItems([]),
       (): Promise<void> => new IntelligenceDataAdapter(context).syncQuery((options: QueryOptions): QueryResult => dataManager.queryIndexedEvents(options)));
     let probe = this.createTripProbe(filesDir, context, key);
@@ -994,7 +995,7 @@ export class MainCompositionRoot {
     let service = new RecService(storage, filesDir, deps);
     service.register(new MealScenario(storage));
     service.register(new ExpressScenario(storage, (): string => filesDir));
-    service.register(new TripScenario(storage, (): string => filesDir));
+    service.register(new TripScenario(storage, (): string => filesDir, (): Promise<void> => TravelJourneyAdapter.reviewWeather()));
     return new RecommendationAdapter(service);
   }
   static createRecommendationService(storage: DataManagerStorage, filesDir: string,

@@ -12,8 +12,26 @@ import { buildScheduleInput, emptyTravelCheckpoint, runTravelPlanning, weatherAd
 import { parseTravelGuideSuggestions, parseTravelMealPick, travelGuideRequestText,
   travelMealRequestText } from '../entry/src/main/ets/domain/travel/TravelGuideSuggestions.ts';
 import { parseCostCny } from '../entry/src/main/ets/domain/travel/TravelPlaceFacts.ts';
+import { reviewAdjustment } from '../entry/src/main/ets/domain/travel/TravelAdjustment.ts';
 import { parseOpenHours, openHoursText } from '../entry/src/main/ets/domain/travel/TravelOpenHours.ts';
+
+test('seasonal hours follow visit date and last admission stays distinct from closing', () => {
+  const mountain = '3月5日-11月30日:周一至周五:7:00-17:10；周六-周日及小长假6:30-17:40；12月1日-3月4日(含周六、周日及小长假):8:00-16:40';
+  assert.equal(parseOpenHours(mountain,'2026-12-15').close,'16:40');
+  assert.equal(parseOpenHours(mountain,'2026-06-06').open,'06:30');
+  assert.equal(parseOpenHours(mountain,'2026-06-08').open,'07:00');
+  const park = '1月至3月,11月至12月 周一至周日 06:30-20:00 最晚进入19:30；4月至10月 周一至周日 06:00-21:00 最晚进入20:30';
+  assert.equal(parseOpenHours(park,'2026-12-15').lastEntry,'19:30');
+  const island = parseOpenHours('全年 08:00-18:00开放(17:30停止售票,17:30停止入园)；7月19日 09:00-18:00开放','2026-12-15');
+  assert.equal(island.lastEntry,'17:30');
+  assert.equal(island.close,'18:00');
+  const step = { id:'park', title:'森林公园', startsAt:'2026-12-15T17:31:00+08:00',
+    endsAt:'2026-12-15T17:55:00+08:00', lastEntryAt:'2026-12-15T17:30:00+08:00', closesAt:'2026-12-15T18:00:00+08:00' };
+  assert.throws(() => reviewAdjustment({steps:[step]}), /最晚入园/);
+  assert.doesNotThrow(() => reviewAdjustment({steps:[{...step, startsAt:step.lastEntryAt}]}));
+});
 import { travelJourneyStateLabel, travelJourneyViews, travelPlanPageView } from '../entry/src/main/ets/domain/travel/TravelJourneyView.ts';
+import { travelPlanLines } from '../entry/src/main/ets/domain/travel/TravelText.ts';
 
 // 夹具（城市、地点、日期与假实现）集中定义在共享模块里，用例只引用标识。
 import { ACCOUNT, CATEGORY, CITY, DWELL, FALLBACK_TOPIC, HONGYA, HOTPOT_A, HOTPOT_B, INTEREST, JIEFANGBEI, KUANZHAI, MAP_PLACES, METRO_STOP, MISSING_SPOT, NOW, PACE, RATING, RENMIN, SPOT, STAYS, TRIP, WUHOU,
@@ -553,11 +571,11 @@ test('the plan page groups steps by day with route, cost, basis and reservation 
   const reservation = page.days[0].steps.find(step => step.id === 'reserve');
   assert.equal(reservation.clock, '09:00-09:30');
   assert.equal(reservation.canOpenMap, true);
-  assert.ok(reservation.lines.includes('路线：公交，约 35 分钟，2.1 公里，地图估算，约 6 元'));
+  assert.deepEqual(reservation.routeChoices, ['路线：公交，约 35 分钟，2.1 公里，地图估算，约 6 元']);
   assert.ok(reservation.lines.includes('费用约 50 元') && reservation.lines.includes('依据：用户必去'));
   assert.ok(reservation.lines.includes('预约线索，请以官方渠道的预约规则为准'));
   const rough = page.days[2].steps.find(step => step.id === 'rough');
-  assert.ok(rough.lines.includes('路线：步行，约 20 分钟，0.9 公里，按直线距离粗估'));
+  assert.deepEqual(rough.routeChoices, ['路线：步行，约 20 分钟，0.9 公里，按直线距离粗估']);
   assert.ok(rough.lines.includes('费用待核验'));
   assert.equal(rough.canOpenMap, false, 'a step without a map place has no map link');
   assert.equal(page.days[2].steps.find(step => step.id === 'meal').canOpenMap, false);
@@ -961,6 +979,8 @@ test('self-drive uses driving routes and bounds both ends of the trip without st
   assert.equal(result.kind, 'draft', JSON.stringify(result));
   assert.ok(result.days.every(day => day.transport.includes('自驾')));
   assert.ok(modes.every(mode => mode === 'drive'));
+  assert.match(result.days[0].arrivalNote, /10:30 自驾抵达/);
+  assert.match(result.days.at(-1).departureNote, /16:00 自驾返程/);
   assert.ok(result.steps.filter(step => step.date === TRIP.start).every(step => step.startsAt.slice(11, 16) >= '10:30'));
   assert.ok(result.steps.filter(step => step.date !== TRIP.start).every(step => step.endsAt.slice(11, 16) <= '16:00'));
 });
@@ -970,7 +990,7 @@ test('booked hotel anchors activities and the final departure reserves the stati
     cities: [{ city: CITY.chengdu }], startDate: TRIP.start, durationDays: 2,
     arrival: { clock: '10:30', station: 'arrival station' },
     departure: { clock: '16:00', station: 'return station', mode: 'train' },
-    hotels: [{ city: CITY.chengdu, name: 'Booked Hotel', checkIn: TRIP.start, checkOut: TRIP.dateList[1] }]
+    hotels: [{ city: '', name: 'Booked Hotel', checkIn: '', checkOut: '' }]
   }, NOW).brief;
   const base = fakeMap();
   const map = fakeMap({
@@ -985,5 +1005,96 @@ test('booked hotel anchors activities and the final departure reserves the stati
   assert.equal(result.days.length, 2);
   assert.ok(result.days.every(item => item.transport.includes('Booked Hotel')));
   assert.match(result.days.at(-1).transport, /15:00/);
+  assert.match(result.days[0].arrivalNote, /10:30.*arrival station.*离站.*Booked Hotel.*15 分钟/);
+  assert.match(result.days.at(-1).departureNote, /16:00.*45 分钟.*15:00.*Booked Hotel.*15 分钟.*15:15.*return station/);
   assert.ok(result.steps.every(step => step.date !== TRIP.start || !step.startsAt || step.startsAt.slice(11, 16) >= '11:00'));
+});
+
+test('luggage and airport connections are counted once, direct departure skips the hotel', async () => {
+  const base = fakeMap();
+  const map = fakeMap({
+    async searchPlaces(city, keyword) {
+      if (['Airport', 'Hotel'].includes(keyword)) return [{ ...KUANZHAI, name: keyword, poiId: keyword, key: keyword }];
+      return base.searchPlaces(city, keyword);
+    },
+    async route(from, to) {
+      return { minutes: to.name === 'Airport' ? 48 : 24, meters: 500, mode: 'walk', exact: true };
+    }
+  });
+  for (const direct of [false, true]) {
+    const brief = applyBriefChanges(createBrief('pickup', 'p', NOW), 0, {
+      cities: [{ city: CITY.chengdu }], startDate: TRIP.start, durationDays: 2,
+      arrival: { clock: '08:00', mode: 'drive' },
+      departure: { clock: '16:00', station: 'Airport', mode: 'flight', direct,
+        luggageMinutes: direct ? 0 : 20, bufferMinutes: direct ? 150 : 120 },
+      hotels: [{ city: '', name: 'Hotel', checkIn: '', checkOut: '' }]
+    }, NOW).brief;
+    const result = await runTravelPlanning({ brief, checkpoint: emptyTravelCheckpoint() }, map, signal(), progress());
+    assert.equal(result.kind, 'draft');
+    const last = result.days.at(-1);
+    if (direct) {
+      assert.match(last.departureNote, /150 分钟.*13:30/);
+      assert.doesNotMatch(last.departureNote, /先回|取行李/);
+    } else {
+      assert.match(last.departureNote, /12:10.*取行李.*20 分钟.*13:00/);
+      const steps = result.steps.filter(s => s.date === last.date);
+      assert.ok(steps.filter(s => s.kind === 'visit').every(s => s.endsAt.slice(11, 16) <= '12:10'));
+      assert.ok(steps.every(s => s.endsAt.slice(11, 16) <= '12:10' || s.title.includes('Hotel')));
+    }
+  }
+});
+
+test('late arrival protects sleep and a same-day tight connection is transport only', async () => {
+  for (const durationDays of [1, 2]) {
+    const brief = applyBriefChanges(createBrief('night', 'p', NOW), 0, {
+      cities: [{ city: CITY.chengdu }], startDate: TRIP.start, durationDays,
+      arrival: { clock: durationDays === 1 ? '11:30' : '23:30', mode: 'flight' },
+      departure: { clock: durationDays === 1 ? '13:00' : '18:00', mode: 'flight' }
+    }, NOW).brief;
+    const result = await runTravelPlanning({ brief, checkpoint: emptyTravelCheckpoint() }, fakeMap(), signal(), progress());
+    assert.equal(result.kind, 'draft');
+    assert.match(result.days[0].transport, /纯交通/);
+    if (durationDays === 2) {
+      assert.match(result.days[0].arrivalNote, /末班.*入住/);
+      assert.ok(result.steps.every(s => s.startsAt.slice(11, 16) >= '09:45'));
+    }
+  }
+});
+
+test('hotel round trips group nearby sights together instead of crossing town and back', () => {
+  const base = poi(SPOT.kuanzhai);
+  const hotel = { ...base, key: 'hotel', name: 'Hotel', latitude: 30.66, longitude: 104.06 };
+  const places = [
+    { ...base, key: 'near-a', name: 'Near A', latitude: 30.661, longitude: 104.062, dwellMinutes: 90 },
+    { ...base, key: 'near-b', name: 'Near B', latitude: 30.664, longitude: 104.064, dwellMinutes: 90 },
+    { ...base, key: 'remote', name: 'Remote', latitude: 30.96, longitude: 104.06,
+      recommended: true, dwellMinutes: 90, preferredPeriod: 'afternoon' }
+  ];
+  const anchored = { ...day(TRIP.start, CITY.chengdu), startPlace: hotel, endPlace: hotel };
+  const outcome = scheduleTrip(input([anchored], places, {
+    transport: 'mixed',
+    route(from, to) {
+      const meters = travelStraightMeters(from.latitude, from.longitude, to.latitude, to.longitude);
+      return { minutes: meters < 2000 ? 5 : 40, meters, mode: 'taxi', exact: true };
+    }
+  }));
+  assert.deepEqual(outcome.placedKeys.slice().sort(), ['near-a', 'near-b']);
+  assert.equal(outcome.steps.find(step => step.kind === 'visit').routeMinutes, 20);
+});
+
+test('a 16:00 flight keeps the afternoon for the airport and exposes hotel and terminal uncertainty', async () => {
+  const brief = applyBriefChanges(createBrief('air-trip', 'air-plan', NOW), 0, {
+    cities: [{ city: CITY.chengdu }], startDate: TRIP.start, durationDays: 2,
+    arrival: { clock: '10:30', mode: 'flight' }, departure: { clock: '16:00', mode: 'flight' }
+  }, NOW).brief;
+  const result = await runTravelPlanning({ brief, checkpoint: emptyTravelCheckpoint() }, fakeMap(), signal(), progress());
+  assert.equal(result.kind, 'draft');
+  assert.match(result.days[0].arrivalNote, /机场待确认.*酒店待确认/);
+  const lastDay = result.days.at(-1);
+  assert.match(lastDay.departureNote, /16:00.*120 分钟.*14:00.*机场待确认/);
+  assert.match(lastDay.departureNote, /下午.*返程/);
+  const plan = prepareTripPlan('air-plan', '航班攻略', brief.cities, result.steps);
+  plan.days = result.days;
+  assert.equal(travelPlanPageView(plan, null).days.at(-1).departureNote, lastDay.departureNote);
+  assert.ok(travelPlanLines(plan).some(line => line.includes(lastDay.departureNote)));
 });

@@ -49,11 +49,25 @@ export class TravelPlanViewModel {
     });
   }
 
+  setStepFlag(stepId: string, flag: string, value: boolean): Promise<void> {
+    return this.perform('更新步骤', async (): Promise<void> => {
+      const error = this.port.setStepFlag(this.planId, this.revision(), stepId, flag, value);
+      if (error.length > 0) throw new Error(error);
+    });
+  }
+
+  previewUndo(): Promise<void> {
+    return this.perform('预览撤回', async (): Promise<void> => {
+      const error = await this.port.previewUndo(this.planId, this.revision());
+      if (error.length > 0) throw new Error(error);
+    });
+  }
+
   cancel(remove = false): Promise<void> {
     return this.perform(remove ? '删除攻略' : '取消行程', async (): Promise<void> => {
       const error = await this.port.cancel(this.planId, this.revision(), remove);
       if (error.length > 0) throw new Error(error);
-    });
+    }, remove ? '攻略已删除' : '行程已取消');
   }
 
   setStepCompleted(stepId: string, completed: boolean): Promise<void> {
@@ -79,6 +93,16 @@ export class TravelPlanViewModel {
     return this.openMapLink(step.mapKeyword, step.mapCity);
   }
 
+  activeVisit(stepId: string): TravelPlanStepPageView | undefined {
+    const page = this.current.page?.pendingRevision ? this.port.load(this.planId, false) : this.current.page;
+    if (page?.status !== 'confirmed' || stepId.length === 0) return undefined;
+    for (const day of page.days) {
+      const visit = day.steps.find((step: TravelPlanStepPageView): boolean => step.id === stepId);
+      if (visit !== undefined) return visit;
+    }
+    return undefined;
+  }
+
   private revision(): number {
     return this.current.page?.revision ?? 0;
   }
@@ -90,7 +114,7 @@ export class TravelPlanViewModel {
   }
 
   /** 执行一项修改：先同步进入忙碌状态，结束后重新读取攻略；失败时保留原因。 */
-  private async perform(label: string, action: () => Promise<void>): Promise<void> {
+  private async perform(label: string, action: () => Promise<void>, success = ''): Promise<void> {
     this.current = { loaded: this.current.loaded, busy: true, message: this.current.message, page: this.current.page };
     const pending = action();
     try {
@@ -101,5 +125,6 @@ export class TravelPlanViewModel {
       return;
     }
     this.refresh();
+    if (success.length > 0) this.current.message = success;
   }
 }

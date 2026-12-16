@@ -5,6 +5,7 @@ import { TravelChatEntry } from '../../services/travel/TravelChatEntry';
 import type { TravelView } from '../../domain/travel/TravelPlanningService';
 import { travelTaskActive } from '../../domain/travel/TravelTask';
 import { TravelPhaseProgress } from './TravelPhaseProgress';
+import { AppTheme } from '../../utils/AppTheme';
 
 interface TravelProgressParams {
   taskId?: string;
@@ -46,8 +47,8 @@ struct TravelProgressPage {
     if (service === null || this.busy) return;
     this.busy = true;
     try {
-      if (retry) await service.retryTravelTask(this.taskId, { sessionId: '' });
-      else await service.cancelTravelTask(this.taskId, { sessionId: '' });
+      this.view = retry ? await service.retryTravelTask(this.taskId, { sessionId: '' }) :
+        await service.cancelTravelTask(this.taskId, { sessionId: '' });
     } finally {
       this.busy = false;
       this.reload();
@@ -59,9 +60,9 @@ struct TravelProgressPage {
       AppHeader({ title: '攻略进度', showBackButton: true,
         onBackClick: (): void => { this.getUIContext().getRouter().back(); } })
       Scroll() {
-        Column({ space: 16 }) {
+        Column({ space: 14 }) {
           Text(this.view?.card?.title ?? this.view?.message ?? '正在读取进度')
-            .fontSize(22).fontWeight(FontWeight.Bold)
+            .fontSize(22).fontWeight(FontWeight.Bold).fontColor(AppTheme.text('#11182F'))
           if (this.view?.card?.text && !this.view?.task) {
             Text(this.view?.card?.text).fontSize(15).lineHeight(23)
           }
@@ -84,8 +85,9 @@ struct TravelProgressPage {
               void this.getUIContext().getRouter().pushUrl({ url: 'pages/travel/TravelPlanPage', params: { planId: planId } });
             })
           }
-        }.width('100%').padding(24).alignItems(HorizontalAlign.Start)
+        }.width('92%').padding(18).margin({ top: 12 }).alignItems(HorizontalAlign.Start)
+          .borderRadius(18).backgroundColor(AppTheme.background(Color.White))
       }.layoutWeight(1).width('100%')
-    }.width('100%').height('100%')
+    }.width('100%').height('100%').backgroundColor(AppTheme.background('#F7FAFE'))
   }
 }

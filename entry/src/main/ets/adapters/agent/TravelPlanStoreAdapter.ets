@@ -4,6 +4,7 @@ import { recordOwnerKey } from '../../domain/records/RecordOwnerKey';
 import { intelligenceHash } from '../../intelligence/HarmonyIntelligenceKeys';
 import type { PlanningBrief } from '../../domain/travel/PlanningBrief';
 import type { TripPlan } from '../../domain/travel/TripPlan';
+import type { TravelWeatherState } from '../../domain/travel/TravelWeatherReview';
 import type { TravelAttemptState, TravelPlanDraft, TravelSessionBinding, TravelStorePort } from '../../domain/travel/TravelPlanningService';
 import type { TravelTaskEvent, TravelTaskRecord } from '../../domain/travel/TravelTask';
 import { TRAVEL_PLAN_CHANGE_KEY } from '../../ports/travel/TravelPlanPort';
@@ -62,6 +63,14 @@ export class TravelPlanStoreAdapter implements TravelStorePort {
 
   loadPlans(): TripPlan[] { return this.read<TripPlan[]>(TRAVEL_PLANS_FILE, []); }
 
+  loadWeatherReview(): TravelWeatherState {
+    return this.read<TravelWeatherState>('weather-review.json', { forecasts: [], alerted: [] });
+  }
+
+  saveWeatherReview(state: TravelWeatherState): void {
+    this.write('weather-review.json', state);
+  }
+
   savePlan(plan: TripPlan): void {
     this.write(TRAVEL_PLANS_FILE, upsert<TripPlan>(this.loadPlans(), plan,
       (left: TripPlan, right: TripPlan): boolean => left.id === right.id) as Object);
@@ -113,6 +122,11 @@ export class TravelPlanStoreAdapter implements TravelStorePort {
   saveSessionBinding(binding: TravelSessionBinding): void {
     this.write(TRAVEL_SESSIONS_FILE, upsert<TravelSessionBinding>(this.listSessionBindings(), binding,
       (left: TravelSessionBinding, right: TravelSessionBinding): boolean => left.sessionId === right.sessionId) as Object);
+  }
+
+  removeBriefBindings(briefId: string): void {
+    this.write(TRAVEL_SESSIONS_FILE, this.listSessionBindings().filter((binding: TravelSessionBinding): boolean =>
+      binding.briefId !== briefId));
   }
 
   listSessionBindings(): TravelSessionBinding[] { return this.read<TravelSessionBinding[]>(TRAVEL_SESSIONS_FILE, []); }

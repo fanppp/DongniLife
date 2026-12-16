@@ -3,6 +3,7 @@
 
 import type { PlanningBrief, BriefCitySegment } from './PlanningBrief';
 import { briefDayCount } from './PlanningBrief';
+import { travelTrip, tripNotes } from './TravelTrip';
 import type { TripPlan, TripPlanDay, TripRouteOption, TripStep, TripStepInput, TripStepRoute } from './TripPlan';
 import { isEmptyPlannerDraft } from './TripPlan';
 import type { TravelTaskRecord } from './TravelTask';
@@ -10,9 +11,10 @@ import { travelTaskActive, travelTaskProgressLabel } from './TravelTask';
 import { travelBriefSummaryLines, travelBriefTitle, travelDateLabel, travelPlanCostLine, travelStepClockRange } from './TravelText';
 
 /** 旅程在首页呈现的状态。 */
-export type TravelJourneyState = 'collecting' | 'queued' | 'running' | 'waiting_input' | 'failed' | 'draft' | 'confirmed';
+export type TravelJourneyState = 'collecting' | 'queued' | 'running' | 'waiting_input' | 'failed' | 'draft' | 'confirmed' | 'cancelled';
 
 export interface TravelJourneyStepView {
+  skipped?: boolean;
   id: string;
   date: string;
   clock: string;
@@ -20,6 +22,7 @@ export interface TravelJourneyStepView {
   kind: string;
   required: boolean;
   completed: boolean;
+  endsAt?: string;
 }
 
 /** 首页“我的旅程”里的一条旅程：需求、规划进度和攻略步骤合在一起展示。 */
@@ -27,7 +30,10 @@ export interface TravelJourneyView {
   /** 需求编号；没有关联需求的存量攻略使用“plan:”加攻略编号。 */
   id: string;
   briefId: string;
+  notes?: string;
   planId: string;
+  planRevision?: number;
+  activeVisits?: TravelJourneyStepView[];
   taskId: string;
   title: string;
   cities: string[];
@@ -41,13 +47,18 @@ export interface TravelJourneyView {
 }
 
 export interface TravelPlanStepPageView {
+  canFlag?: boolean;
+  skipped?: boolean;
+  locked?: boolean;
   id: string;
   title: string;
   kind: string;
   clock: string;
   required: boolean;
   completed: boolean;
-  /** 地址、路线、停留时间、费用、依据和预约线索。 */
+  routeHeading?: string;
+  routeChoices?: string[];
+  /** 地址、停留时间、费用、依据和预约线索。 */
   lines: string[];
   /** 有具体地图地点时，可以在高德查看。 */
   canOpenMap: boolean;
@@ -62,6 +73,8 @@ export interface TravelPlanDayPageView {
   weather: string;
   transport: string;
   costText: string;
+  arrivalNote?: string;
+  departureNote?: string;
   /** 根据当天天气给出的出行提示。 */
   advice: string;
   steps: TravelPlanStepPageView[];
@@ -69,6 +82,8 @@ export interface TravelPlanDayPageView {
 
 /** 攻略页的完整内容：当前生效的版本，或等待确认的修订草稿。 */
 export interface TravelPlanPageView {
+  canUndo?: boolean;
+  revisionNotes?: string[];
   planId: string;
   title: string;
   revision: number;
@@ -86,7 +101,7 @@ export interface TravelPlanPageView {
 
 const JOURNEY_STATE_LABELS: Record<string, string> = {
   collecting: '待完善', queued: '排队中', running: '规划中', waiting_input: '待补充', failed: '规划失败',
-  draft: '待确认', confirmed: '已生效'
+  draft: '待确认', confirmed: '已生效', cancelled: '已取消'
 };
 const PLAN_STATUS_LABELS: Record<string, string> = { draft: '草稿待确认', confirmed: '已生效', cancelled: '已取消' };
 /** 路线说明里使用的交通方式简称。 */
@@ -116,7 +131,7 @@ function journeySteps(plan: TripPlan | null): TravelJourneyStepView[] {
   for (let i = 0; i < plan.steps.length; i++) {
     const step: TripStep = plan.steps[i];
     steps.push({ id: step.id, date: step.date, clock: travelStepClockRange(step), title: step.title, kind: step.kind,
-      required: step.required === true, completed: step.completed });
+      required: step.required === true, completed: step.completed, skipped: step.skipped, endsAt: step.endsAt });
   }
   return steps;
 }
@@ -149,16 +164,13 @@ function stepLines(step: TripStepInput): string[] {
     if (step.description !== undefined && step.description.length > 0) lines.push('方式：' + step.description);
   }
   if (step.address !== undefined && step.address.length > 0) lines.push(step.address);
-  if (step.route !== undefined) {
-    lines.push(step.route.fromName ? step.route.fromName + ' → ' + step.title + '\n' + routeText(step.route) : routeText(step.route));
-    const alternatives = step.route.options ?? [];
-    if (alternatives.length > 1) {
-      lines.push('交通比较：' + alternatives.map((option: TripRouteOption): string =>
-        (ROUTE_MODE_LABELS[option.mode] ?? ROUTE_MODE_FALLBACK) + ' ' + option.minutes.toString() + ' 分钟 / ' +
-        (option.costCny === undefined ? '费用待核验' : option.costCny.toString() + ' 元')).join(' · '));
-    }
-  }
-  if (step.kind === RESERVATION_KIND) lines.push('预约线索，请以官方渠道的预约规则为准');
+  if (step.bookingState === 'confirmed') lines.push('用户已确认预约');
+  else if (step.bookingState === 'required') lines.push('需预约，请提前核实余票');
+  else if (step.bookingState === 'unavailable') lines.push('预约不可用');
+  else if (step.kind === RESERVATION_KIND) lines.push('预约线索，请以官方渠道的预约规则为准');
+  else if (step.bookingState === 'unknown') lines.push('预约要求待核实');
+  if (step.factSource) lines.push(step.factSource);
+  if (step.bookingState !== undefined && !step.openingNote) lines.push('开放时间待核实');
   if (step.kind !== TRANSFER_KIND) {
     if (step.durationMinutes !== undefined) lines.push('建议停留 ' + step.durationMinutes.toString() + ' 分钟');
     lines.push(costText(step));
@@ -172,9 +184,25 @@ function stepLines(step: TripStepInput): string[] {
 
 function stepPageView(step: TripStep): TravelPlanStepPageView {
   const openable = hasMapPlace(step);
+  const route = step.route;
+  const options = route?.options ?? [];
+  const routeChoices = options.map((option: TripRouteOption, index: number): string =>
+    (index === 0 ? '推荐 · ' : '') + (ROUTE_MODE_LABELS[option.mode] ?? ROUTE_MODE_FALLBACK) + ' · ' +
+    option.minutes.toString() + ' 分钟 · ' +
+    (option.costCny === undefined ? '费用待核验' : option.costCny.toString() + ' 元') +
+    ((option.instructions?.length ?? 0) > 0 ? '\n' + option.instructions?.join('\n') : ''));
   return { id: step.id, title: step.title, kind: step.kind, clock: travelStepClockRange(step), required: step.required === true,
+    canFlag: step.kind === 'visit' && !step.completed && step.bookingState !== 'confirmed',
+    skipped: step.skipped, locked: step.locked,
     completed: step.completed, lines: stepLines(step), canOpenMap: openable, mapKeyword: openable ? step.title : '',
-    mapCity: step.city };
+    mapCity: step.city, routeHeading: route?.fromName ? '从 ' + route.fromName + ' 出发' : undefined,
+    routeChoices: route !== undefined && options.length === 0 ? [routeText(route)] : routeChoices };
+}
+
+export function upcomingJourneyVisit(journey: TravelJourneyView, today: string, now: number): TravelJourneyStepView | undefined {
+  return journey.activeVisits?.filter((step: TravelJourneyStepView): boolean => !step.completed && !step.skipped && step.date === today &&
+    (step.endsAt === undefined || Date.parse(step.endsAt) > now))
+    .sort((a: TravelJourneyStepView, b: TravelJourneyStepView): number => a.clock.localeCompare(b.clock))[0];
 }
 
 function dayCostText(day: TripPlanDay | undefined): string {
@@ -205,8 +233,10 @@ function dayPageViews(plan: TripPlan): TravelPlanDayPageView[] {
     const mapped: TravelPlanStepPageView[] = [];
     for (let s = 0; s < steps.length; s++) mapped.push(stepPageView(steps[s]));
     days.push({ date: date, label: travelDateLabel(date), city: day?.city ?? steps[0]?.city ?? '',
-      weather: day?.weather === '暂无当日预报' ? '' : day?.weather ?? '', transport: day?.transport ?? '', costText: dayCostText(day),
-      advice: day?.advice?.startsWith('暂无当日预报') === true ? '' : day?.advice ?? '', steps: mapped });
+      weather: day?.weather && day.weather !== '暂无当日预报' ? day.weather : '天气待更新',
+      transport: day?.transport ?? '', costText: dayCostText(day),
+      advice: day?.advice?.startsWith('暂无当日预报') === true ? '' : day?.advice ?? '', steps: mapped,
+      arrivalNote: day?.arrivalNote, departureNote: day?.departureNote });
   }
   return days;
 }
@@ -225,6 +255,7 @@ export function travelPlanPageView(plan: TripPlan, pendingDraft: TripPlan | null
     canConfirm: !isEmptyPlannerDraft(shown),
     dateText: first === undefined ? '日期待定' : travelDateLabel(first.startDate) + ' 至 ' + travelDateLabel(last.endDate),
     cities: cities, costText: travelPlanCostLine(shown), notes: shown.notes ?? [], days: dayPageViews(shown),
+    canUndo: shown.status === 'confirmed' && shown.previousPlan !== undefined, revisionNotes: shown.revisionNotes,
     pendingRevision: pendingDraft !== null };
 }
 
@@ -266,36 +297,43 @@ function journeyDetailOf(brief: PlanningBrief, task: TravelTaskRecord | null, pl
  * 已取消的攻略不展示；规划被取消后，旅程回到可以继续补充的状态。
  */
 export function travelJourneyViews(briefs: PlanningBrief[], tasks: TravelTaskRecord[], plans: TripPlan[],
-  draftOf: (planId: string) => TripPlan | null): TravelJourneyView[] {
+  draftOf: (planId: string) => TripPlan | null, includeCancelled = false): TravelJourneyView[] {
   const journeys: TravelJourneyView[] = [];
   const coveredPlanIds: string[] = [];
   for (let i = 0; i < briefs.length; i++) {
     const brief = briefs[i];
     // 已取消的攻略不再展示，需求本身保留，用户可以继续补充后重新规划。
     const plan = plans.find((item: TripPlan): boolean => item.briefId === brief.id || item.id === brief.planId) ?? null;
-    if (plan?.status === CANCELLED_STATUS || plan?.status === 'deleted') continue;
+    if (plan?.status === 'deleted' || (plan?.status === CANCELLED_STATUS && !includeCancelled)) continue;
     if (plan !== null) coveredPlanIds.push(plan.id);
-    const draft = plan === null ? null : draftOf(plan.id);
+    const draft = plan === null || plan.status === CANCELLED_STATUS ? null : draftOf(plan.id);
     const task = tasks.filter((item: TravelTaskRecord): boolean => item.briefId === brief.id)
       .sort((a: TravelTaskRecord, b: TravelTaskRecord): number => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null;
+    if (plan === null && task?.dismissed === true && task.confirmedVersion === brief.version) continue;
     const updatedAt = task !== null && task.updatedAt.localeCompare(brief.updatedAt) > 0 ? task.updatedAt : brief.updatedAt;
-    journeys.push({ id: brief.id, briefId: brief.id, planId: plan?.id ?? brief.planId, taskId: task?.taskId ?? '',
-      title: travelBriefTitle(brief), cities: brief.cities.map((segment: BriefCitySegment): string => segment.city),
-      dateText: dateRangeText(brief.startDate, brief.endDate), state: journeyStateOf(task, plan, draft),
+    const trip = travelTrip(brief);
+    journeys.push({ id: trip.tripId, notes: tripNotes(trip).join('\n'), briefId: brief.id, planId: plan?.id ?? brief.planId, taskId: task?.taskId ?? '',
+      planRevision: (draft ?? plan)?.revision,
+      activeVisits: plan?.status === 'confirmed' ? journeySteps(plan).filter((step: TravelJourneyStepView): boolean => step.kind === 'visit') : [],
+      title: (draft ?? plan)?.title || travelBriefTitle(brief), cities: brief.cities.map((segment: BriefCitySegment): string => segment.city),
+      dateText: dateRangeText(brief.startDate, brief.endDate),
+      state: plan?.status === CANCELLED_STATUS ? 'cancelled' : journeyStateOf(task, plan, draft),
       detail: journeyDetailOf(brief, task, plan, draft), steps: journeySteps(draft ?? plan), updatedAt: updatedAt });
   }
   // 没有关联需求的存量攻略：直接按攻略状态展示。
   for (let i = 0; i < plans.length; i++) {
     const plan = plans[i];
     if (plan.briefId !== undefined || coveredPlanIds.indexOf(plan.id) >= 0 ||
-      plan.status === CANCELLED_STATUS || plan.status === 'deleted') continue;
+      (plan.status === CANCELLED_STATUS && !includeCancelled) || plan.status === 'deleted') continue;
     const first = plan.stays[0];
     const last = plan.stays[plan.stays.length - 1];
     journeys.push({ id: LEGACY_JOURNEY_ID_PREFIX + plan.id, briefId: '', planId: plan.id, taskId: '',
       title: plan.title.length > 0 ? plan.title : LEGACY_JOURNEY_TITLE,
       cities: plan.stays.map((stay): string => stay.city),
       dateText: dateRangeText(first?.startDate ?? '', last?.endDate ?? ''),
-      state: legacyJourneyStateOf(plan), detail: PLAN_STATUS_LABELS[plan.status] ?? plan.status,
+      planRevision: plan.revision, state: plan.status === CANCELLED_STATUS ? 'cancelled' : legacyJourneyStateOf(plan),
+      activeVisits: plan.status === 'confirmed' ? journeySteps(plan).filter((step: TravelJourneyStepView): boolean => step.kind === 'visit') : [],
+      detail: PLAN_STATUS_LABELS[plan.status] ?? plan.status,
       steps: journeySteps(plan), updatedAt: '' });
   }
   journeys.sort((a: TravelJourneyView, b: TravelJourneyView): number => b.updatedAt.localeCompare(a.updatedAt));

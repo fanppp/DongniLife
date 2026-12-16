@@ -3,6 +3,7 @@ import { CancellationToken } from '../../agent-core/runtime/CancellationToken';
 import { ModelToolDefinition } from '../../agent-core/ports/AgentPorts';
 import { parseJsonCompat, stringifyJsonCompat } from '../../utils/JsonCompat';
 import { TravelPlanningBridge } from '../../adapters/agent/TravelPlanningBridge';
+import type { BookingState } from '../../domain/travel/TravelPlaceFacts';
 import type { TravelAction, TravelCardActionView, TravelCardView, TravelIntent, TravelPlanningService,
   TravelPreferenceStatement, TravelSession, TravelView } from '../../domain/travel/TravelPlanningService';
 import type { BriefHotel, BriefJourneyTime, BriefChanges, BriefCityInput, BriefDayWindow, BriefFixedItem, BriefPlaceSuggestion, BriefTransfer } from '../../domain/travel/PlanningBrief';
@@ -27,16 +28,29 @@ interface TravelSchema {
 
 // —— 模型给出的参数（下划线风格）——
 
-interface TravelHotelArgs { city: string; name: string; address?: string; check_in: string; check_out: string; }
+interface TravelHotelArgs { city?: string; name?: string; address?: string; check_in?: string; check_out?: string; }
 interface TravelCityArgs { city?: string; days?: number; start_date?: string; end_date?: string; }
 interface TravelMustVisitArgs { id?: string; name?: string; city?: string; day_index?: number; start_time?: string;
-  duration_minutes?: number; kind?: string; }
+  duration_minutes?: number; kind?: string; booking_state?: BookingState; }
+interface TravelRestArgs { start_time: string; end_time: string; }
 interface TravelDayWindowArgs { day_index?: number; start_time?: string; end_time?: string; }
 interface TravelSuggestionArgs { name?: string; city?: string; topic?: string; duration_minutes?: number; }
 interface TravelTransferArgs { from_city?: string; to_city?: string; day_index?: number; start_time?: string;
   duration_minutes?: number; mode?: string; }
 /** 需求的字段变更：省略表示不变，写 null 表示清除，其余表示设置。 */
 interface TravelBriefArgs {
+  referenced?: boolean;
+  mention?: string;
+  travel_date?: string;
+  companion?: string;
+  decisions?: string[];
+  pending?: string[];
+  adjustment?: 'delay' | 'reduce' | 'undo';
+  reported_date?: string;
+  reported_time?: string;
+  current_location?: string;
+  reason?: string;
+  step_id?: string;
   arrival?: BriefJourneyTime | null;
   departure?: BriefJourneyTime | null;
   hotels?: TravelHotelArgs[] | null;
@@ -51,6 +65,8 @@ interface TravelBriefArgs {
   end_date?: string | null;
   duration_days?: number | null;
   budget_cny?: number | null;
+  daily_walk_limit_meters?: number | null;
+  rest_window?: TravelRestArgs | null;
   interests?: string[] | null;
   must_visit?: TravelMustVisitArgs[] | null;
   remove_must_visit?: string[] | null;
@@ -64,8 +80,8 @@ interface TravelBriefArgs {
   suggestions?: TravelSuggestionArgs[] | null;
   transfers?: TravelTransferArgs[] | null;
 }
-interface TravelTargetArgs { target_id?: string; referenced?: boolean; mention?: string; expected_version?: number; }
-interface TravelProgressArgs { task_id?: string; referenced?: boolean; mention?: string; after_sequence?: number; }
+interface TravelTargetArgs { travel_date?: string; companion?: string; target_id?: string; referenced?: boolean; mention?: string; expected_version?: number; }
+interface TravelProgressArgs { travel_date?: string; companion?: string; task_id?: string; referenced?: boolean; mention?: string; after_sequence?: number; }
 interface TravelConfirmArgs { brief_id?: string; expected_version?: number; }
 interface TravelPlaceArgs { city?: string; keyword?: string; }
 interface TravelRememberArgs { key?: string; value?: string; text?: string; corrected?: boolean;
@@ -154,6 +170,8 @@ function mustVisitSchema(): TravelSchema {
   properties['start_time'] = textSchema('必须在几点开始，HH:mm；不限时间时省略');
   properties['duration_minutes'] = numberSchema('预计停留分钟数');
   properties['kind'] = textSchema('visit 或 reservation');
+  properties['booking_state'] = { type: 'string', enum: ['unknown', 'required', 'confirmed', 'unavailable'],
+    description: '预约状态，未知、需预约、用户明确说已预订、已知不可用。不得推测已预订' };
   return objectSchema('必去点', properties, ['name']);
 }
 
@@ -185,28 +203,46 @@ function transferSchema(): TravelSchema {
   return objectSchema('用户确定的跨城交通', properties, ['from_city', 'to_city', 'day_index']);
 }
 
+function addTravelHints(properties: Record<string, TravelSchema>): void {
+  properties['referenced'] = booleanSchema('是否指代之前的旅行。模糊指代也填 true');
+  properties['mention'] = textSchema('明确提到的原目的地城市或原攻略名称，不填新目的地');
+  properties['travel_date'] = textSchema('指代原行程中的日期 YYYY-MM-DD，不填调整后的日期');
+  properties['companion'] = textSchema('用于查找原行程的同行人，例如父母');
+}
+
 function briefChangeProperties(): Record<string, TravelSchema> {
   const properties: Record<string, TravelSchema> = {};
+  addTravelHints(properties);
+  properties['decisions'] = stringListSchema('本次旅行已确定的事项或预订，传完整列表');
+  properties['pending'] = stringListSchema('本次旅行尚未完成的待办，传完整列表，完成全部传空数组');
   properties['title'] = textSchema('这次行程的名称');
   const journey: Record<string, TravelSchema> = {};
   journey['clock'] = textSchema('当地时间 HH:mm');
   journey['station'] = textSchema('已知车站或机场名称');
+  journey['direct'] = booleanSchema('明确直接前往景点或返程站点，不途经酒店时填 true');
+  journey['luggageMinutes'] = numberSchema('用户指定在酒店寄存（抵达）或取回（返程）行李的分钟数');
+  journey['bufferMinutes'] = numberSchema('用户指定出站或候乘的分钟数，至少保留默认时长');
   journey['mode'] = textSchema('train 火车、flight 飞机或 drive 自驾');
   properties['arrival'] = objectSchema('首日抵达目的城市的时刻', journey, ['clock']);
   properties['departure'] = objectSchema('末日返程出发时刻', journey, ['clock']);
   const hotel: Record<string, TravelSchema> = {};
   hotel['city'] = textSchema('城市');
-  hotel['name'] = textSchema('已订酒店分店名');
-  hotel['address'] = textSchema('订单上的地址');
+  hotel['name'] = textSchema('用户给出的酒店、民宿或住宿地点名');
+  hotel['address'] = textSchema('用户给出的住宿地址');
   hotel['check_in'] = textSchema('入住日期 YYYY-MM-DD');
   hotel['check_out'] = textSchema('退房日期 YYYY-MM-DD');
-  properties['hotels'] = listSchema('已订酒店列表，提供时替换原列表', objectSchema('已订酒店', hotel,
-    ['city', 'name', 'check_in', 'check_out']));
+  properties['hotels'] = listSchema('住宿列表，提供时替换原列表。只知道名称或地址也可填写。单城且只有一处住宿时，省略日期按行程覆盖',
+    objectSchema('住宿', hotel, []));
   properties['cities'] = listSchema('要去的城市，按先后顺序', citySchema());
   properties['start_date'] = textSchema('出发日期，YYYY-MM-DD；写 null 表示清除');
   properties['end_date'] = textSchema('返程日期，YYYY-MM-DD；写 null 表示清除');
   properties['duration_days'] = numberSchema('行程总天数；只知道玩几天时用它推算返程日');
   properties['budget_cny'] = numberSchema('预算，单位元；写 null 表示清除');
+  properties['daily_walk_limit_meters'] = numberSchema('用户指定每天景点间步行上限（米），不含景区内部');
+  const rest: Record<string, TravelSchema> = {};
+  rest['start_time'] = textSchema('休息开始 HH:mm');
+  rest['end_time'] = textSchema('休息结束 HH:mm');
+  properties['rest_window'] = objectSchema('每天固定休息时段', rest, ['start_time', 'end_time']);
   properties['interests'] = stringListSchema('兴趣主题');
   properties['must_visit'] = listSchema('必去地点；按编号匹配已有地点并整体替换', mustVisitSchema());
   properties['remove_must_visit'] = stringListSchema('要删除的必去点编号');
@@ -259,6 +295,7 @@ function mustVisitOf(items: TravelMustVisitArgs[] | null | undefined): BriefFixe
     if (item.day_index !== undefined) entry.dayIndex = item.day_index;
     if (item.start_time !== undefined) entry.startTime = item.start_time;
     if (item.duration_minutes !== undefined) entry.durationMinutes = item.duration_minutes;
+    if (item.booking_state !== undefined) entry.bookingState = item.booking_state;
     fixed.push(entry);
   });
   return fixed;
@@ -307,7 +344,8 @@ function changesOf(args: TravelBriefArgs): BriefChanges {
   if (args.departure !== undefined) changes.departure = args.departure;
   if (args.hotels !== undefined) {
     changes.hotels = args.hotels === null ? null : args.hotels.map((hotel: TravelHotelArgs): BriefHotel => ({
-      city: hotel.city, name: hotel.name, address: hotel.address, checkIn: hotel.check_in, checkOut: hotel.check_out }));
+      city: hotel.city ?? '', name: hotel.name ?? '', address: hotel.address,
+      checkIn: hotel.check_in ?? '', checkOut: hotel.check_out ?? '' }));
   }
   if (args.title !== undefined) changes.title = args.title;
   if (args.cities !== undefined) changes.cities = citiesOf(args.cities);
@@ -315,6 +353,11 @@ function changesOf(args: TravelBriefArgs): BriefChanges {
   if (args.end_date !== undefined) changes.endDate = args.end_date;
   if (args.duration_days !== undefined) changes.durationDays = args.duration_days;
   if (args.budget_cny !== undefined) changes.budgetCny = args.budget_cny;
+  if (args.daily_walk_limit_meters !== undefined) changes.dailyWalkLimitMeters = args.daily_walk_limit_meters;
+  if (args.rest_window !== undefined) changes.restWindow = args.rest_window === null ? null :
+    { startTime: args.rest_window.start_time, endTime: args.rest_window.end_time };
+  if (args.decisions !== undefined) changes.decisions = args.decisions;
+  if (args.pending !== undefined) changes.pending = args.pending;
   if (args.interests !== undefined) changes.interests = args.interests;
   if (args.must_visit !== undefined) changes.mustVisit = mustVisitOf(args.must_visit);
   if (args.remove_must_visit !== undefined) changes.removeMustVisit = args.remove_must_visit;
@@ -430,14 +473,13 @@ function toolOf(definition: ModelToolDefinition,
 function targetProperties(): Record<string, TravelSchema> {
   const properties: Record<string, TravelSchema> = {};
   properties['target_id'] = textSchema('用户明确提到的需求、攻略或任务编号；没有时省略');
-  properties['referenced'] = booleanSchema('用户是否明确指代了某一份，例如“刚才那份”“我的成都攻略”');
-  properties['mention'] = textSchema('指代时提到的城市或名称');
+  addTravelHints(properties);
   properties['expected_version'] = numberSchema('用户看到的版本号；不知道时省略');
   return properties;
 }
 
 function intentOf(args: TravelTargetArgs, action: TravelAction): TravelIntent {
-  return { action: action, targetId: args.target_id, referenced: args.referenced, mention: args.mention,
+  return { action: action, targetId: args.target_id, travelDate: args.travel_date, companion: args.companion, referenced: args.referenced, mention: args.mention,
     expectedVersion: args.expected_version };
 }
 
@@ -459,6 +501,10 @@ function saveTravelBriefTool(): RuntimeTool {
     if (args.create_new === true) action = 'create';
     const intent: TravelIntent = { action: action, targetId: args.brief_id,
       expectedVersion: args.expected_version, changes: changes };
+    if (args.travel_date) intent.travelDate = args.travel_date;
+    if (args.companion) intent.companion = args.companion;
+    if (args.referenced !== undefined) intent.referenced = args.referenced;
+    if (args.mention) intent.mention = args.mention;
     if (args.start_when_ready === true) intent.startWhenReady = true;
     return service.resolveTravelIntent(intent, session);
   });
@@ -481,8 +527,7 @@ function confirmTravelBriefTool(): RuntimeTool {
 function readTravelTaskTool(): RuntimeTool {
   const properties: Record<string, TravelSchema> = {};
   properties['task_id'] = textSchema('规划任务编号；省略时查看最近的任务');
-  properties['referenced'] = booleanSchema('用户是否明确指代了某一次规划');
-  properties['mention'] = textSchema('指代时提到的城市或名称');
+  addTravelHints(properties);
   properties['after_sequence'] = numberSchema('只返回这个序号之后的事件；省略时返回全部');
   const tool = toolOf(toolDefinition('read_travel_task',
     '查看攻略规划的进度和结果（排队、查地点与天气、估算路线、排程、检查、完成或失败）。用户问“到哪了”“好了吗”时调用。',
@@ -492,6 +537,8 @@ function readTravelTaskTool(): RuntimeTool {
       return service.readTravelTask(args.task_id ?? '', args.after_sequence ?? 0, session);
     }
     const intent: TravelIntent = { action: 'progress', targetId: args.task_id, referenced: args.referenced, mention: args.mention };
+    if (args.travel_date) intent.travelDate = args.travel_date;
+    if (args.companion) intent.companion = args.companion;
     return service.resolveTravelIntent(intent, session);
   });
   return tool;
@@ -522,6 +569,12 @@ function openTravelTargetTool(): RuntimeTool {
 
 function reviseTripPlanTool(): RuntimeTool {
   const properties = briefChangeProperties();
+  properties['adjustment'] = textSchema('行中少去一站用 reduce，迟到重排用 delay，撤回上一版用 undo。仅生成预览');
+  properties['reported_date'] = textSchema('用户报告日期 YYYY-MM-DD，默认今天');
+  properties['reported_time'] = textSchema('用户报告的当前时间 HH:mm，默认现在');
+  properties['current_location'] = textSchema('用户明确告知的当前位置，不推测');
+  properties['reason'] = textSchema('用户说明的调整原因');
+  properties['step_id'] = textSchema('指定要删减的活动编号');
   properties['plan_id'] = textSchema('要调整的攻略编号；省略时调整本会话最近的攻略');
   properties['expected_version'] = numberSchema('用户看到的攻略版本号');
   const tool = toolOf(toolDefinition('revise_trip_plan',
@@ -529,8 +582,11 @@ function reviseTripPlanTool(): RuntimeTool {
     '只修改标题时直接保存。攻略生成后用户提出的修改用它，而不是 save_travel_brief。', properties, []),
     async (service: TravelPlanningService, session: TravelSession, text: string): Promise<TravelView> => {
       const args = parseJsonCompat<TravelBriefArgs>(text);
-      const intent: TravelIntent = { action: 'revise', targetId: args.plan_id, expectedVersion: args.expected_version,
+      const intent: TravelIntent = { action: 'revise', targetId: args.plan_id,
+        travelDate: args.travel_date, companion: args.companion, referenced: args.referenced, mention: args.mention, expectedVersion: args.expected_version,
         changes: changesOf(args) };
+      if (args.adjustment) intent.adjustment = { action: args.adjustment, date: args.reported_date,
+        time: args.reported_time, location: args.current_location, stepId: args.step_id, reason: args.reason };
       return service.resolveTravelIntent(intent, session);
     });
   return tool;

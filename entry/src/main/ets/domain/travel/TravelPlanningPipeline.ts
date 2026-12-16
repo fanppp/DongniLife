@@ -12,6 +12,8 @@ import { DEFAULT_VISIT_MINUTES,
   MIN_RESTAURANT_RATING,
   RESTAURANT_CANDIDATE_COUNT,
   ARRIVAL_EXIT_MINUTES,
+  NIGHT_ARRIVAL_MINUTES,
+  OVERNIGHT_REST_MINUTES,
   TRAIN_DEPARTURE_BUFFER_MINUTES,
   FLIGHT_DEPARTURE_BUFFER_MINUTES,
   LAST_MINUTE_OF_DAY } from './TravelPlanningPolicy';
@@ -23,8 +25,8 @@ import { DEFAULT_VISIT_MINUTES,
 import type { BriefHotel, BriefJourneyTime, PlanningBrief, BriefCitySegment, BriefDayWindow } from './PlanningBrief';
 import { BRIEF_DEFAULT_TIME_ZONE, briefDateOfDay, briefDayCount } from './PlanningBrief';
 import type { ScheduledStep, ScheduleInput, ScheduleIssue, ScheduleResult, TravelDayWindow, TravelPlace, TravelRouteEstimate,
-  TravelTransferBlock } from './TripScheduler';
-import { SCHEDULE_MEAL_TITLES, checkSchedule, hasHardIssues, isPlaceAvoided, roughRouteMinutes, scheduleTrip,
+  TravelRouteLookup, TravelTransferBlock } from './TripScheduler';
+import { SCHEDULE_MEAL_TITLES, checkSchedule, dailyWalking, hasHardIssues, isPlaceAvoided, roughRouteMinutes, scheduleTrip,
   clockMinutes, minutesClock, travelMinutes, travelStraightMeters } from './TripScheduler';
 import type { TravelTaskPhase, TravelWaitingInput } from './TravelTask';
 import type { TripPlanDay, TripStepInput, TripStepRoute } from './TripPlan';
@@ -32,6 +34,7 @@ import { parseOpenHours } from './TravelOpenHours';
 import { openHoursText, weekdayOfDate } from './TravelOpenHours';
 import { tripLocalTime } from './TripPlan';
 import { TRAVEL_TRANSPORT_LABELS } from './TravelText';
+import { isScenicFacility } from './TravelPlaceFacts';
 
 /** 某个城市某一天的天气：展示用的文字，以及用来给出出行提示的分项。 */
 export interface TravelWeatherDay {
@@ -67,6 +70,10 @@ export interface TravelMealPick {
 
 /** 请攻略参考给出一个城市里值得安排的地点；推荐只是线索，之后仍要到地图上核实。 */
 export interface TravelGuideRequest {
+  startDate?: string;
+  endDate?: string;
+  areas?: string[];
+  dailyWalkLimitMeters?: number;
   city: string;
   candidateNames?: string[];
   days: number;
@@ -200,7 +207,7 @@ const FALLBACK_RESEARCH_TOPICS: TravelResearchTopic[] = [{ keyword: '旅游', to
   categories: ['风景名胜', '旅游景点', '博物馆', '纪念馆', '展览馆', '宗教场所'], basis: '地图热度' }];
 const SCENIC_DISCOVERY_KEYWORDS: string[] = ['热门景区', '博物馆', '城市公园', '小吃街', '夜市'];
 const ROUTE_REPAIR_ATTEMPTS: number = 4;
-const ROUTE_FORMAT: number = 2;
+const ROUTE_FORMAT: number = 3;
 const WEATHER_WAIT_MS: number = 2500;
 /** 坏天气关键词：白天或夜间的天气描述里出现任何一个，就按坏天气给出提示。 */
 const BAD_WEATHER_KEYWORDS: string[] = ['雨', '雪', '冰雹', '雾', '霾', '沙尘', '雷'];
@@ -220,6 +227,9 @@ function clonePlace(source: TravelPlace, key: string, priority: string, topic: s
     latitude: source.latitude, longitude: source.longitude, priority: priority === 'must' ? 'must' : 'optional',
     topic: topic, dwellMinutes: dwellMinutes, estimatedCny: source.estimatedCny, costState: source.costState, basis: basis };
   if (source.category !== undefined) place.category = source.category;
+  place.bookingState = source.bookingState;
+  place.indoor = source.indoor;
+  place.openHours = source.openHours;
   if (isIndoorCategory(source.category ?? '')) place.indoor = true;
   if (source.rating !== undefined) place.rating = source.rating;
   if (source.costCny !== undefined) place.costCny = source.costCny;
@@ -241,12 +251,12 @@ function isIndoorCategory(category: string): boolean {
 }
 
 function poiIdentity(place: TravelPlace): string {
-  return place.poiId.length > 0 ? place.poiId : place.key;
+  return place.poiId.length > 0 ? place.poiId : place.city + ':' + place.name + ':' + place.address;
 }
 
 function isVisitable(place: TravelPlace): boolean {
   const category = place.category ?? '';
-  return !NON_VISIT_CATEGORY_PREFIXES.some((prefix: string): boolean => category.startsWith(prefix));
+  return !isScenicFacility(place.name) && !NON_VISIT_CATEGORY_PREFIXES.some((prefix: string): boolean => category.startsWith(prefix));
 }
 
 function matchesCategories(place: TravelPlace, categories: string[]): boolean {
@@ -278,7 +288,14 @@ function visitWorthyRank(place: TravelPlace): number {
 
 /** 几个名称相近的结果里，先选景点或展馆，再选名称最接近实际用来匹配的说法的，最后保持地图的相关度顺序。 */
 function compareNamedCandidates(needle: string): (a: TravelPlace, b: TravelPlace) => number {
+  const nameRank = (place: TravelPlace): number => {
+    if (place.name === needle) return 0;
+    const city = place.city.replace(/市$/, '');
+    const name = place.name.startsWith(city) ? place.name.slice(city.length).replace(/^市/, '') : place.name;
+    return name === needle || name.replace(/(博物馆|纪念馆|风景区|景区|古街|步行街)$/, '') === needle ? 1 : 2;
+  };
   return (a: TravelPlace, b: TravelPlace): number => visitWorthyRank(a) - visitWorthyRank(b) ||
+    nameRank(a) - nameRank(b) ||
     Math.abs(a.name.length - needle.length) - Math.abs(b.name.length - needle.length) || 0;
 }
 
@@ -325,11 +342,17 @@ function clampVisitMinutes(minutes: number): number {
 async function cachedSearch(city: string, keyword: string, checkpoint: TravelCheckpoint, map: TravelMapPort,
   signal: TravelTaskSignal): Promise<TravelPlace[]> {
   const cacheKey = PLACE_KEY_PREFIX.searchResult + city + ':' + keyword + SEARCH_KEY_SEPARATOR;
-  const cached = checkpoint.places.filter((place: TravelPlace): boolean => place.key.startsWith(cacheKey));
+  const cached = checkpoint.places.filter((place: TravelPlace): boolean => place.city === city && place.key.startsWith(cacheKey));
   if (cached.length > 0) return cached;
   if (checkpoint.emptySearches?.includes(cacheKey) === true) return [];
   signal.throwIfCancelled();
-  const results = await map.searchPlaces(city, keyword);
+  const seen = new Set<string>();
+  const results = (await map.searchPlaces(city, keyword)).filter((place: TravelPlace): boolean => {
+    const id = poiIdentity(place);
+    if (place.city !== city || seen.has(id) || !Number.isFinite(place.latitude) || !Number.isFinite(place.longitude)) return false;
+    seen.add(id);
+    return true;
+  });
   signal.throwIfCancelled();
   if (results.length === 0) {
     const empty = checkpoint.emptySearches ?? [];
@@ -355,6 +378,9 @@ async function researchGuide(brief: PlanningBrief, guide: TravelGuidePort | unde
       const segment = brief.cities[i];
       signal.throwIfCancelled();
       const suggestions = await guide.suggest({ city: segment.city, days: briefDayCount(segment.startDate, segment.endDate),
+        startDate: segment.startDate, endDate: segment.endDate, dailyWalkLimitMeters: brief.dailyWalkLimitMeters,
+        areas: (brief.hotels ?? []).filter((hotel: BriefHotel): boolean => hotel.city === segment.city)
+          .map((hotel: BriefHotel): string => hotel.address || hotel.name || ''),
         candidateNames: places.filter((place: TravelPlace): boolean => place.city === segment.city &&
           place.priority === 'optional').slice(0, 24).map((place: TravelPlace): string => place.name),
         interests: brief.interests, avoid: brief.avoid, companions: brief.companions, pace: brief.pace });
@@ -401,24 +427,44 @@ async function collectPlaces(brief: PlanningBrief, checkpoint: TravelCheckpoint,
     const dayIndex = item.dayIndex === undefined ? 0 : item.dayIndex;
     const date = item.dayIndex === undefined ? undefined : briefDateOfDay(brief, dayIndex);
     const verified = choice.place;
+    if (item.bookingState === 'unavailable' || verified.bookingState === 'unavailable') {
+      waitingFor.push({ field: 'must_visit', date: date ?? '', items: [item.name],
+        message: '「' + item.name + '」预约不可用，请核实预约或调整日期' });
+      continue;
+    }
     const duplicate = places.find((place: TravelPlace): boolean =>
-      poiIdentity(place) === poiIdentity(verified) && place.fixedKind === item.kind &&
+      poiIdentity(place) === poiIdentity(verified) &&
       (place.fixedDate === undefined || date === undefined || place.fixedDate === date) &&
       (place.fixedStart === undefined || item.startTime === undefined || place.fixedStart === item.startTime));
     if (duplicate !== undefined) {
       duplicate.fixedDate = duplicate.fixedDate ?? date;
       duplicate.fixedStart = duplicate.fixedStart ?? item.startTime;
-      if (item.durationMinutes !== undefined) duplicate.dwellMinutes = item.durationMinutes;
+      if (item.durationMinutes !== undefined) {
+        duplicate.dwellMinutes = item.durationMinutes;
+        duplicate.dwellFromUser = true;
+      }
+      if (item.kind === 'reservation') duplicate.fixedKind = item.kind;
+      if (item.bookingState === 'confirmed') {
+        duplicate.bookingState = item.bookingState;
+        duplicate.bookingFromUser = true;
+      }
       continue;
     }
-    places.push(clonePlace(verified, PLACE_KEY_PREFIX.mustVisit + item.id, 'must', '', item.durationMinutes ?? DEFAULT_VISIT_MINUTES, '用户必去',
-      { date: date, start: item.startTime, kind: item.kind }));
+    const must = clonePlace(verified, PLACE_KEY_PREFIX.mustVisit + item.id, 'must', '', item.durationMinutes ?? DEFAULT_VISIT_MINUTES, '用户必去',
+      { date: date, start: item.startTime, kind: item.kind });
+    must.dwellFromUser = item.durationMinutes !== undefined;
+    if (item.bookingState !== undefined && item.bookingState !== 'unknown') {
+      must.bookingState = item.bookingState;
+      must.bookingFromUser = true;
+    }
+    places.push(must);
   }
   const seen = new Set<string>(places.map((place: TravelPlace): string => poiIdentity(place)));
   const addOptional = (source: TravelPlace, key: string, topic: string, dwellMinutes: number, basis: string,
     recommended: boolean): TravelPlace | null => {
     const identity = poiIdentity(source);
-    if (seen.has(identity)) return null;
+    if (seen.has(identity) || !isVisitable(source) || source.bookingState === 'unavailable') return null;
+    if (/(景区|公园|博物馆|纪念馆|古街|古镇|园区)[-·—]/.test(source.name)) return null;
     seen.add(identity);
     const place = clonePlace(source, key, 'optional', topic, dwellMinutes, basis);
     if (recommended) place.recommended = true;
@@ -434,8 +480,9 @@ async function collectPlaces(brief: PlanningBrief, checkpoint: TravelCheckpoint,
       notes.push('没有找到建议地点「' + item.name + '」，已跳过');
       continue;
     }
-    addOptional(choice.place, PLACE_KEY_PREFIX.suggestion + item.city + ':' + item.name, item.topic ?? '',
+    const added = addOptional(choice.place, PLACE_KEY_PREFIX.suggestion + item.city + ':' + item.name, item.topic ?? '',
       item.durationMinutes ?? DEFAULT_VISIT_MINUTES, '旅行建议', false);
+    if (added !== null) added.dwellFromUser = item.durationMinutes !== undefined;
   }
   const topics: TravelResearchTopic[] = FALLBACK_RESEARCH_TOPICS.slice();
   for (let k = 0; k < brief.interests.length; k++) {
@@ -532,15 +579,18 @@ async function collectPlaces(brief: PlanningBrief, checkpoint: TravelCheckpoint,
       if (place === null) continue;
       if (existing !== undefined) {
         place.topic = suggestion.topic;
-        place.dwellMinutes = clampVisitMinutes(suggestion.dwellMinutes);
+        if (!place.dwellFromUser) place.dwellMinutes = clampVisitMinutes(suggestion.dwellMinutes);
         place.basis = '攻略推荐：' + suggestion.reason;
         place.recommended = true;
       }
       if (suggestion.preferredPeriod !== undefined && suggestion.preferredPeriod !== 'any') {
         place.preferredPeriod = suggestion.preferredPeriod;
       }
-      if (suggestion.indoor === true) place.indoor = true;
-      if (suggestion.minimumDwellMinutes !== undefined) {
+      if (suggestion.indoor !== undefined && place.indoor === undefined) {
+        place.indoor = suggestion.indoor;
+        place.indoorFromGuide = true;
+      }
+      if (!place.dwellFromUser && suggestion.minimumDwellMinutes !== undefined) {
         place.minimumDwellMinutes = Math.min(place.dwellMinutes, clampVisitMinutes(suggestion.minimumDwellMinutes));
       }
       place.representativeness = suggestion.representativeness;
@@ -551,6 +601,11 @@ async function collectPlaces(brief: PlanningBrief, checkpoint: TravelCheckpoint,
     // 一个地点都安排不了时如实说明原因，而不是生成一份只有用餐时间的攻略。
     if (failures.length > 0) throw new Error(failures[0]);
     throw new Error('地图暂未返回可安排的地点，请稍后重试');
+  }
+  for (const city of cities) {
+    if (places.filter((place: TravelPlace): boolean => place.city === city).length < MIN_OPTIONAL_PER_CITY) {
+      notes.push(city + '扩大同城搜索后可核实的景点仍较少，空档可自由安排');
+    }
   }
   return { places: places, waitingFor: waitingFor };
 }
@@ -615,10 +670,12 @@ async function resolveEndpoints(brief: PlanningBrief, checkpoint: TravelCheckpoi
   const find = async (city: string, name: string, address: string): Promise<TravelPlace | undefined> => {
     try {
       const results = await cachedSearch(city, name, checkpoint, map, signal);
-      const matches = results.filter((place: TravelPlace): boolean => place.name.includes(name) &&
+      const hasAddress = (place: TravelPlace): boolean =>
+        place.address.length > 0 && (place.address.includes(address) || address.includes(place.address));
+      const matches = results.filter((place: TravelPlace): boolean =>
+        (place.name.includes(name) || (name === address && hasAddress(place))) &&
         Number.isFinite(place.latitude) && Number.isFinite(place.longitude));
-      const scoped = address ? matches.filter((place: TravelPlace): boolean =>
-        place.address.length > 0 && (place.address.includes(address) || address.includes(place.address))) : matches;
+      const scoped = address ? matches.filter(hasAddress) : matches;
       if (scoped.length === 1) return scoped[0];
       const exact = scoped.filter((place: TravelPlace): boolean => place.name === name);
       if (!address && exact.length === 1) return exact[0];
@@ -638,17 +695,27 @@ async function resolveEndpoints(brief: PlanningBrief, checkpoint: TravelCheckpoi
   if (brief.arrival === undefined) notes.push('首日抵达时刻待确认，活动时段暂定');
   if (brief.departure === undefined) notes.push('末日返程时刻待确认，活动时段暂定');
   const hotels = new Map<BriefHotel, TravelPlace>();
+  const staysInTrip: BriefHotel[] = [];
   for (const hotel of brief.hotels ?? []) {
-    if (!brief.cities.some((segment: BriefCitySegment): boolean => segment.city === hotel.city &&
-      segment.startDate <= hotel.checkOut && segment.endDate >= hotel.checkIn)) continue;
-    const place = await find(hotel.city, hotel.name, hotel.address ?? '');
-    if (place !== undefined) hotels.set(hotel, place);
+    const city = hotel.city || (brief.cities.length === 1 ? brief.cities[0].city : '');
+    const segment = brief.cities.find((item: BriefCitySegment): boolean =>
+      item.city.replace(/市$/, '') === city.replace(/市$/, '') &&
+      (!hotel.checkOut || item.startDate <= hotel.checkOut) && (!hotel.checkIn || item.endDate >= hotel.checkIn));
+    if (segment === undefined) {
+      notes.push('「' + hotel.name + '」的住宿城市或日期与行程未匹配，路线起点待确认');
+      continue;
+    }
+    const stay: BriefHotel = { ...hotel, city: segment.city, checkIn: hotel.checkIn || segment.startDate,
+      checkOut: hotel.checkOut || segment.endDate };
+    staysInTrip.push(stay);
+    const place = await find(stay.city, stay.name, stay.address ?? '');
+    if (place !== undefined) hotels.set(stay, place);
   }
   const total = briefDayCount(brief.startDate, brief.endDate);
   for (let index = 1; index <= total; index++) {
     const date = briefDateOfDay(brief, index);
     const city = brief.cities.find((item: BriefCitySegment): boolean => item.startDate <= date && date <= item.endDate)?.city;
-    const stays = (brief.hotels ?? []).filter((hotel: BriefHotel): boolean => hotel.city === city &&
+    const stays = staysInTrip.filter((hotel: BriefHotel): boolean => hotel.city === city &&
       hotel.checkIn <= date && date <= hotel.checkOut);
     const previous = stays.filter((hotel: BriefHotel): boolean => hotel.checkIn < date);
     const tonight = stays.filter((hotel: BriefHotel): boolean => date < hotel.checkOut);
@@ -656,12 +723,29 @@ async function resolveEndpoints(brief: PlanningBrief, checkpoint: TravelCheckpoi
       notes.push(date + ' 有重叠的酒店订单，请确认当天的住宿地点');
       continue;
     }
-    const start = previous[0] ?? tonight[0];
-    const end = tonight[0] ?? previous[0];
-    lodging.set(date, { start: start === undefined ? undefined : hotels.get(start),
-      end: end === undefined ? undefined : hotels.get(end) });
+    const start = previous[0] ?? tonight[0] ?? stays[0];
+    const end = tonight[0] ?? previous[0] ?? stays[0];
+    lodging.set(date, {
+      start: start === undefined || (date === brief.startDate && brief.arrival?.direct) ? undefined : hotels.get(start),
+      end: end === undefined || (date === brief.endDate && brief.departure?.direct) ? undefined : hotels.get(end)
+    });
   }
   return endpoints;
+}
+
+function departureBuffer(journey: BriefJourneyTime): number {
+  return Math.max(journey.bufferMinutes ?? 0,
+    journey.mode === 'flight' ? FLIGHT_DEPARTURE_BUFFER_MINUTES : TRAIN_DEPARTURE_BUFFER_MINUTES);
+}
+
+function arrivalReady(brief: PlanningBrief, endpoints: TravelEndpoints | undefined, lookup: TravelRouteLookup): number {
+  const arrival = brief.arrival;
+  if (!arrival) return 0;
+  const hotel = endpoints?.lodging.get(brief.startDate)?.start;
+  const access = !hotel || !endpoints?.arrival || arrival.mode === 'drive' ? 0 :
+    travelMinutes(lookup, endpoints.arrival, hotel, brief.transport).minutes;
+  return clockMinutes(arrival.clock) + Math.max(arrival.mode === 'drive' ? 0 : ARRIVAL_EXIT_MINUTES,
+    arrival.bufferMinutes ?? 0) + access + (arrival.luggageMinutes ?? 0);
 }
 
 export function buildScheduleInput(brief: PlanningBrief, places: TravelPlace[], checkpoint: TravelCheckpoint,
@@ -685,15 +769,15 @@ export function buildScheduleInput(brief: PlanningBrief, places: TravelPlace[], 
     }
     const lodging = endpoints?.lodging.get(date);
     const lookup = routeLookup(checkpoint);
-    if (date === brief.startDate && brief.arrival !== undefined && brief.arrival.mode !== 'drive') {
-      const access = lodging?.start === undefined || endpoints?.arrival === undefined ? 0 :
-        travelMinutes(lookup, endpoints.arrival, lodging.start, brief.transport).minutes;
-      startTime = minutesClock(Math.max(clockMinutes(startTime), Math.min(LAST_MINUTE_OF_DAY, clockMinutes(brief.arrival.clock) + ARRIVAL_EXIT_MINUTES + access)));
+    const ready = arrivalReady(brief, endpoints, lookup);
+    if (day === 1 || (day === 2 && ready >= NIGHT_ARRIVAL_MINUTES)) {
+      const earliest = day === 1 ? ready : ready + OVERNIGHT_REST_MINUTES - 1440;
+      startTime = minutesClock(Math.max(clockMinutes(startTime), Math.min(LAST_MINUTE_OF_DAY, earliest)));
     }
     if (date === brief.endDate && brief.departure !== undefined && brief.departure.mode !== 'drive') {
       const access = lodging?.end === undefined || endpoints?.departure === undefined ? 0 :
         travelMinutes(lookup, lodging.end, endpoints.departure, brief.transport).minutes;
-      const buffer = brief.departure.mode === 'flight' ? FLIGHT_DEPARTURE_BUFFER_MINUTES : TRAIN_DEPARTURE_BUFFER_MINUTES;
+      const buffer = departureBuffer(brief.departure) + (brief.departure.luggageMinutes ?? 0);
       endTime = minutesClock(Math.max(0, Math.min(clockMinutes(endTime), clockMinutes(brief.departure.clock) - buffer - access)));
     }
     days.push({ date: date, city: segment.city, startTime: startTime, endTime: endTime,
@@ -721,6 +805,8 @@ export function buildScheduleInput(brief: PlanningBrief, places: TravelPlace[], 
     if (isBadWeatherDay(weatherOf(checkpoint, days[i].date, days[i].city))) badWeatherDates.push(days[i].date);
   }
   return { days: days, places: scopedPlaces, transfers: transfers, route: routeLookup(checkpoint), transport: brief.transport,
+    dailyWalkLimitMeters: brief.dailyWalkLimitMeters, restWindow: brief.restWindow,
+    preferLessWalking: /少走|少步行|行动不便|腿脚|轮椅/.test([brief.companions].concat(brief.interests, brief.avoid).join(' ')),
     pace: brief.pace, interests: brief.interests, avoid: brief.avoid, budgetCny: brief.budgetCny, badWeatherDates: badWeatherDates };
 }
 
@@ -763,7 +849,7 @@ export function weatherAdvice(day: TravelWeatherDay | undefined): string {
 }
 
 /** 当天的交通说明：有跨城交通时写明区间与时间，否则写市内交通方式。 */
-function dayTransportText(date: string, scheduleInput: ScheduleInput): string {
+function dayTransportText(date: string, scheduleInput: ScheduleInput, last?: TravelPlace, hotel?: TravelPlace): string {
   const transfer = scheduleInput.transfers.find((item: TravelTransferBlock): boolean => item.date === date);
   if (transfer !== undefined) {
     return transfer.fromCity + ' → ' + transfer.toCity + (transfer.startTime === undefined ? '（待确认车次）' : ' ' + transfer.startTime);
@@ -771,13 +857,83 @@ function dayTransportText(date: string, scheduleInput: ScheduleInput): string {
   const day = scheduleInput.days.find((item: TravelDayWindow): boolean => item.date === date);
   const label = TRAVEL_TRANSPORT_LABELS[scheduleInput.transport] ?? TRAVEL_TRANSPORT_LABELS.mixed;
   if (day?.startPlace === undefined && day?.endPlace === undefined) return label;
+  const homeward = last !== undefined && hotel !== undefined && last.key !== hotel.key ?
+    travelMinutes(scheduleInput.route, last, hotel, scheduleInput.transport) : undefined;
   return label + (day.startPlace === undefined ? '' : ' · 从' + day.startPlace.name + '出发') +
-    (day.endPlace === undefined ? '' : ' · ' + day.endTime + '前到达' + day.endPlace.name);
+    (day.endPlace === undefined ? '' : ' · ' + day.endTime + '前到达' + day.endPlace.name) +
+    (homeward === undefined ? '' : '\n最后一站 → ' + hotel?.name + ' · ' +
+      (homeward.exact ? '约 ' : '粗估 ') + homeward.minutes + ' 分钟（含缓冲）');
+}
+
+function journeyTerminal(journey: BriefJourneyTime, resolved: TravelPlace | undefined): string {
+  if (resolved !== undefined) return resolved.name;
+  if (journey.station) return journey.station + '（位置待确认）';
+  return journey.mode === 'flight' ? '机场待确认' : journey.mode === 'train' ? '车站待确认' : '机场或车站待确认';
+}
+
+function arrivalNote(journey: BriefJourneyTime, day: TravelDayWindow, station: TravelPlace | undefined,
+  hotel: TravelPlace | undefined, lookup: TravelRouteLookup, mode: string, first: TravelPlace | undefined): string {
+  if (journey.mode === 'drive') return journey.clock + ' 自驾抵达，活动从 ' + day.startTime + ' 后开始。';
+  const exit = journey.mode === 'flight' ? '出机场' : journey.mode === 'train' ? '离站' : '离站或出机场';
+  const start = journey.clock + ' 抵达' + journeyTerminal(journey, station) + '，预留 ' +
+    Math.max(ARRIVAL_EXIT_MINUTES, journey.bufferMinutes ?? 0) + ' 分钟' + exit + '。' +
+    (journey.luggageMinutes ? '酒店寄存行李预留 ' + journey.luggageMinutes + ' 分钟。' : '');
+  if (journey.direct) return start + ' 直接前往' + (first?.name ?? '下一站') + '。';
+  if (hotel !== undefined && station !== undefined) {
+    const route = travelMinutes(lookup, station, hotel, mode);
+    return start + ' 随后前往' + hotel.name + '，接驳' + (route.exact ? '约 ' : '粗估 ') + route.minutes +
+      ' 分钟（含缓冲）。' + (day.startTime < day.endTime ? '活动从 ' + day.startTime + ' 后开始。' : '');
+  }
+  if (hotel !== undefined) return start + ' 随后前往' + hotel.name + '，接驳耗时待确认。';
+  return start + ' 酒店待确认。' +
+    (first === undefined ? '接驳目的地待定。' : '如直接前往' + first.name + '，请' +
+      (station === undefined ? '确认交通时间后再出发。' : '参考当天第一段交通安排。'));
+}
+
+function departureNote(journey: BriefJourneyTime, day: TravelDayWindow, station: TravelPlace | undefined,
+  hotel: TravelPlace | undefined, lookup: TravelRouteLookup, mode: string,
+  last: TravelPlace | undefined, hasAfternoonVisit: boolean, mealAtHotel?: string): string {
+  if (journey.mode === 'drive') return journey.clock + ' 自驾返程，活动最晚安排到 ' + day.endTime + '。';
+  const flight = journey.mode === 'flight';
+  const buffer = departureBuffer(journey);
+  const terminalMinutes = clockMinutes(journey.clock) - buffer;
+  const terminal = journeyTerminal(journey, station);
+  const reason = flight ? '值机和安检' : journey.mode === 'train' ? '进站和候车' : '进站或候车';
+  const prefix = journey.clock + (flight ? ' 航班起飞' : journey.mode === 'train' ? ' 列车发车' : ' 返程') +
+    '，预留 ' + buffer + ' 分钟' + reason + '。';
+  const afternoon = !hasAfternoonVisit && day.endTime <= '14:30' ? ' 下午留给返程接驳和候乘。' : '';
+  if (terminalMinutes < 0) {
+    return prefix + ' 需在前一晚 ' + minutesClock(terminalMinutes + 24 * 60) + ' 前到达' +
+      (station === undefined ? '出发站点（' + terminal + '）' : terminal) + '，请提前确认夜间接驳。';
+  }
+  const terminalTime = minutesClock(terminalMinutes);
+  if (station === undefined) {
+    return prefix + ' 按 ' + terminalTime + ' 前到达预留时间（' + terminal + '），' +
+      '活动暂排至 ' + day.endTime + ' 前，接驳起点和出发时间待确认。' + afternoon;
+  }
+  if (journey.luggageMinutes && !hotel) return prefix + ' 取行李需 ' + journey.luggageMinutes +
+    ' 分钟，酒店地址待确认，暂无法推算出发时间。';
+  const from = hotel ?? last;
+  if (from === undefined) {
+    return prefix + ' 请在 ' + terminalTime + ' 前到达' + terminal + '，接驳起点和出发时间待确认。' + afternoon;
+  }
+  const route = travelMinutes(lookup, from, station, mode);
+  const leaveMinutes = terminalMinutes - route.minutes;
+  const leave = leaveMinutes < 0 ? '前一晚 ' + minutesClock(leaveMinutes + 24 * 60) : minutesClock(leaveMinutes);
+  const home = hotel && last ? travelMinutes(lookup, last, hotel, mode) : undefined;
+  const end = Math.min(clockMinutes(day.endTime), leaveMinutes - (journey.luggageMinutes ?? 0)) - (home?.minutes ?? 0);
+  const cutoff = home && last && end >= 0 ? (home.exact && route.exact ? ' 最晚 ' : ' 暂估 ') +
+    minutesClock(end) + ' 离开' + last.name + '，' + home.minutes + ' 分钟回酒店。' : '';
+  const meal = mealAtHotel && home ? ' 如按计划用餐，请在 ' + minutesClock(clockMinutes(mealAtHotel) - home.minutes) +
+    ' 前离开末站。' : '';
+  return prefix + cutoff + meal + (journey.luggageMinutes ? ' 取行李预留 ' + journey.luggageMinutes + ' 分钟。' : '') +
+    (route.exact ? ' 最晚 ' : ' 暂估 ') + leave + ' 从' + from.name + '出发，接驳' + (route.exact ? '约 ' : '粗估 ') + route.minutes +
+    ' 分钟（含缓冲），在 ' + terminalTime + ' 前到达' + terminal + '。' + afternoon;
 }
 
 /** 排程结果转成攻略步骤：时间带城市时区，路段与费用保留估算状态；逐日列表覆盖行程里的每一天。 */
 export function buildPlanSteps(result: ScheduleResult, brief: PlanningBrief, scheduleInput: ScheduleInput, places: TravelPlace[],
-  checkpoint: TravelCheckpoint): { steps: TripStepInput[]; days: TripPlanDay[] } {
+  checkpoint: TravelCheckpoint, endpoints?: TravelEndpoints): { steps: TripStepInput[]; days: TripPlanDay[] } {
   const steps: TripStepInput[] = [];
   const days: TripPlanDay[] = [];
   const sorted = result.steps.slice().sort((a: ScheduledStep, b: ScheduledStep): number => a.date.localeCompare(b.date) ||
@@ -797,10 +953,18 @@ export function buildPlanSteps(result: ScheduleResult, brief: PlanningBrief, sch
     }
     if (place !== undefined) {
       input.poiId = place.poiId;
+      if (step.kind !== 'meal') {
+        input.bookingState = place.bookingState ?? 'unknown';
+        input.factSource = '停留时长按' + (place.dwellFromUser ? '用户指定' : place.recommended ? '攻略估计' : '默认估计') +
+          (place.indoor === undefined ? '' : '，室内外按' + (place.indoorFromGuide ? '攻略判断' : '地图类别判断')) +
+          (place.openHours === undefined ? '' : '，开放时间来自地图') +
+          (place.bookingFromUser ? '，预约由用户说明' : place.bookingState === 'required' ? '，预约要求来自地图' : '');
+      }
       input.address = place.address;
       input.latitude = place.latitude;
       input.longitude = place.longitude;
       input.topic = place.topic;
+      input.indoor = place.indoor;
       if (place.rating !== undefined) input.rating = place.rating;
       // 高德给出的人均消费或门票按估算费用记入已知小计；没有给出时留作待核验。
       if (place.costCny !== undefined) {
@@ -811,7 +975,15 @@ export function buildPlanSteps(result: ScheduleResult, brief: PlanningBrief, sch
         input.costState = place.costState ?? 'pending';
       }
       if (place.openHours !== undefined || (place.openTimeText ?? '').length > 0) {
-        input.openingNote = openHoursText(place.openHours, place.openTimeText ?? '');
+        const hours = parseOpenHours(place.openTimeText ?? '', step.date) ?? place.openHours;
+        input.openingNote = openHoursText(hours, place.openTimeText ?? '');
+        if (hours) {
+          input.opensAt = tripLocalTime(step.date, hours.open, timeZone);
+          input.closesAt = tripLocalTime(step.date, hours.close, timeZone);
+          if (hours.lastEntry) input.lastEntryAt = tripLocalTime(step.date, hours.lastEntry, timeZone);
+        }
+      } else if (step.kind === 'visit') {
+        input.openingNote = '开放时间待核实，请在出发前确认';
       }
     }
     if (step.routeMinutes > 0) {
@@ -820,11 +992,20 @@ export function buildPlanSteps(result: ScheduleResult, brief: PlanningBrief, sch
       if (step.routeCostCny !== undefined) route.costCny = step.routeCostCny;
       input.route = route;
     }
+    if (step.kind === 'rest') {
+      input.costState = 'map';
+      input.estimatedCny = 0;
+    }
     steps.push(input);
   }
   for (let d = 0; d < scheduleInput.days.length; d++) {
-    const date = scheduleInput.days[d].date;
+    const day = scheduleInput.days[d];
+    const date = day.date;
     const daySteps = steps.filter((step: TripStepInput): boolean => step.date === date);
+    const located = sorted.filter((step: ScheduledStep): boolean => step.date === date && step.placeKey.length > 0);
+    const last = located[located.length - 1];
+    const lastPlace = places.find((place: TravelPlace): boolean => place.key === last?.placeKey);
+    const lodging = endpoints?.lodging.get(date);
     const segment = brief.cities.find((item: BriefCitySegment): boolean => date >= item.startDate && date <= item.endDate);
     let cost = 0;
     let pending = 0;
@@ -835,8 +1016,40 @@ export function buildPlanSteps(result: ScheduleResult, brief: PlanningBrief, sch
     }
     const advice = weatherAdvice(weatherOf(checkpoint, date, segment?.city ?? ''));
     const dayView: TripPlanDay = { date: date, city: segment?.city ?? '', weather: weatherText(checkpoint, date, segment?.city ?? ''),
-      transport: dayTransportText(date, scheduleInput), costCny: Math.round(cost), pendingCosts: pending };
+      transport: dayTransportText(date, scheduleInput, lastPlace, lodging?.end), costCny: Math.round(cost), pendingCosts: pending };
+    if (located.some((step: ScheduledStep): boolean => /山(?:景区|风景区)?$|峡谷|登山/.test(step.title))) {
+      dayView.transport += ' · 山路通行及接驳待核实';
+    }
+    if (scheduleInput.transport === 'drive') dayView.transport += ' · 停车位置及耗时待核实';
+    if (located.length > 1) {
+      const walking = dailyWalking(located, scheduleInput);
+      dayView.transport += walking.partial && walking.meters === 0 ? ' · 景点间步行距离无法核实' :
+        ' · 已知步行 ' + walking.meters + ' 米（不含景区内' +
+        (walking.partial ? '，部分路段无法核实' : '') + '）';
+    }
+    if (scheduleInput.transport === 'public' || located.some((step: ScheduledStep): boolean =>
+      step.routeMode === 'bus' || step.routeMode === 'metro')) dayView.transport += ' · 公交地铁末班待核实';
     if (advice.length > 0) dayView.advice = advice;
+    if (day.startTime >= day.endTime) {
+      dayView.transportOnly = true;
+      dayView.transport = '纯交通日 · 无游览时段，请核对接驳是否来得及';
+    }
+    if (date === brief.startDate && brief.arrival !== undefined) {
+      const first = located[0];
+      dayView.arrivalNote = arrivalNote(brief.arrival, day, endpoints?.arrival, lodging?.start,
+        scheduleInput.route, scheduleInput.transport, places.find((place: TravelPlace): boolean => place.key === first?.placeKey));
+      const ready = arrivalReady(brief, endpoints, scheduleInput.route);
+      if (ready >= NIGHT_ARRIVAL_MINUTES) {
+        dayView.arrivalNote += (ready >= 1440 ? ' 预计次日 ' + minutesClock(ready % 1440) + ' 后完成接驳。' : '') +
+          ' 请核对末班车和酒店夜间入住时间。';
+      }
+    }
+    if (date === brief.endDate && brief.departure !== undefined) {
+      const afternoonVisit = located.some((step: ScheduledStep): boolean => step.kind !== 'meal' && step.endTime > '12:00');
+      dayView.departureNote = departureNote(brief.departure, day, endpoints?.departure, lodging?.end,
+        scheduleInput.route, scheduleInput.transport, lastPlace, afternoonVisit,
+        sorted.find(s => s.date === date && s.kind === 'meal' && s.title.includes('（抵达'))?.startTime);
+    }
     days.push(dayView);
   }
   return { steps: steps, days: days };
@@ -891,16 +1104,10 @@ function restaurantOption(place: TravelPlace): TravelGuideRestaurantOption {
 }
 
 /** 按评分挑选一家餐厅，尽量不与这一天已经选过的重复。 */
-function pickByRating(candidates: TravelPlace[], excludeNames: Set<string>): TravelPlace | null {
-  const fresh = candidates.find((place: TravelPlace): boolean => !excludeNames.has(place.name));
-  if (fresh !== undefined) return fresh;
-  return candidates.length > 0 ? candidates[0] : null;
-}
-
 /** 把选中的餐厅挂到用餐这一步上，并作为攻略里的一个地点返回。 */
 function attachRestaurant(meal: ScheduledStep, restaurant: TravelPlace, byGuide: boolean): TravelPlace {
   const basis = byGuide ? '按你的偏好挑选的附近餐厅' : '用餐地点附近评分较高的餐厅';
-  const key = PLACE_KEY_PREFIX.meal + meal.id;
+  const key = PLACE_KEY_PREFIX.meal + meal.id + ':' + poiIdentity(restaurant);
   meal.title = meal.title + ' · ' + restaurant.name;
   meal.placeKey = key;
   meal.basis = basis;
@@ -913,16 +1120,17 @@ function attachRestaurant(meal: ScheduledStep, restaurant: TravelPlace, byGuide:
 interface MealPlan {
   meal: ScheduledStep;
   anchor?: TravelPlace;
+  next?: TravelPlace;
   candidates: TravelPlace[];
 }
 
 /**
- * 安排用餐（参考 FloatTrip 的做法）：以午餐、晚餐前所在的地点为中心找附近餐厅，
- * 请攻略参考为这一天的午餐和晚餐各挑一家；参考不可用时按评分挑选。
- * 返回这些餐厅的地点信息，供攻略步骤带上地址、评分和人均消费。
+ * 从餐前、餐后的路线锚点找餐厅，按两段通勤核验并控制绕路。
+ * 攻略参考给出的偏好在通勤耗时接近时参与排序。
  */
 async function arrangeMeals(steps: ScheduledStep[], places: TravelPlace[], brief: PlanningBrief, map: TravelMapPort,
-  guide: TravelGuidePort | undefined, signal: TravelTaskSignal, notes: string[], scheduleInput: ScheduleInput): Promise<TravelPlace[]> {
+  guide: TravelGuidePort | undefined, signal: TravelTaskSignal, notes: string[], scheduleInput: ScheduleInput,
+  checkpoint: TravelCheckpoint): Promise<TravelPlace[]> {
   const restaurants: TravelPlace[] = [];
   const dates: string[] = [];
   for (let i = 0; i < steps.length; i++) {
@@ -933,10 +1141,11 @@ async function arrangeMeals(steps: ScheduledStep[], places: TravelPlace[], brief
     const date = dates[d];
     const daySteps = steps.filter((step: ScheduledStep): boolean => step.date === date)
       .sort((a: ScheduledStep, b: ScheduledStep): number => a.startTime.localeCompare(b.startTime));
+    const dayWindow = scheduleInput.days.find((day: TravelDayWindow): boolean => day.date === date);
     const plans: MealPlan[] = [];
     for (let m = 0; m < SCHEDULE_MEAL_TITLES.length; m++) {
       const mealTitle = SCHEDULE_MEAL_TITLES[m];
-      const meal = daySteps.find((step: ScheduledStep): boolean => step.kind === 'meal' && step.title === mealTitle);
+      const meal = daySteps.find((step: ScheduledStep): boolean => step.kind === 'meal' && !step.fixed && step.title === mealTitle);
       if (meal === undefined) continue;
       // 用餐前所在的最后一个地点：午餐取上午最后一个，晚餐取下午最后一个。
       let anchor: TravelPlace | undefined = undefined;
@@ -946,22 +1155,25 @@ async function arrangeMeals(steps: ScheduledStep[], places: TravelPlace[], brief
         const place = places.find((item: TravelPlace): boolean => item.key === step.placeKey);
         if (place !== undefined && Number.isFinite(place.latitude)) anchor = place;
       }
-      if (anchor === undefined) {
-        const next = daySteps.find((step: ScheduledStep): boolean => step.kind !== 'meal' &&
-          step.placeKey.length > 0 && step.startTime >= meal.endTime);
-        anchor = places.find((item: TravelPlace): boolean => item.key === next?.placeKey);
-      }
-      plans.push({ meal: meal, anchor: anchor, candidates: [] });
+      const next = daySteps.find((step: ScheduledStep): boolean => step.kind !== 'meal' &&
+        step.placeKey.length > 0 && step.startTime >= meal.endTime);
+      const nextPlace = places.find((item: TravelPlace): boolean => item.key === next?.placeKey) ?? dayWindow?.endPlace;
+      plans.push({ meal: meal, anchor: anchor ?? dayWindow?.startPlace ?? nextPlace, next: nextPlace, candidates: [] });
     }
     const chosenNames = new Set<string>();
     const chosenIdentities = new Set<string>();
     for (let p = 0; p < plans.length; p++) {
       const plan = plans[p];
-      if (plan.anchor === undefined) {
-        plan.anchor = scheduleInput.days.find((day: TravelDayWindow): boolean => day.date === date)?.startPlace;
-      }
       if (plan.anchor === undefined) continue;
       plan.candidates = await searchRestaurantsNear(map, signal, plan.anchor, brief, chosenIdentities);
+      if (plan.next !== undefined && distanceFrom(plan.anchor, plan.next) > MEAL_SEARCH_RADIUS_METERS) {
+        const nearNext = await searchRestaurantsNear(map, signal, plan.next, brief, chosenIdentities);
+        for (const place of nearNext) {
+          if (!plan.candidates.some((candidate: TravelPlace): boolean => poiIdentity(candidate) === poiIdentity(place))) {
+            plan.candidates.push(place);
+          }
+        }
+      }
       if (plan.candidates.length === 0) {
         notes.push(date + ' 的' + plan.meal.title + '附近没有查到评分合格的餐厅，保留用餐时间但不指定餐厅');
       }
@@ -983,48 +1195,62 @@ async function arrangeMeals(steps: ScheduledStep[], places: TravelPlace[], brief
         }
       } catch (error) {
         if (signal.cancelled) throw error as Error;
-        notes.push('餐厅推荐暂时不可用，按附近餐厅的评分安排了用餐');
+        notes.push('餐厅推荐暂时不可用，按路线与餐厅评分安排用餐');
       }
     }
     for (let p = 0; p < plans.length; p++) {
-      const byGuide = picks[p] !== null && !chosenNames.has((picks[p] as TravelPlace).name);
-      const preferred = byGuide ? picks[p] : pickByRating(plans[p].candidates, chosenNames);
-      const candidates = preferred === null ? plans[p].candidates :
-        [preferred].concat(plans[p].candidates.filter((place: TravelPlace): boolean => place !== preferred));
       const meal = plans[p].meal;
-      let assigned = false;
+      const located = daySteps.filter((step: ScheduledStep): boolean => step !== meal && step.placeKey.length > 0);
+      const previousStep = located.filter((step: ScheduledStep): boolean => step.endTime <= meal.startTime).pop();
+      const nextStep = located.find((step: ScheduledStep): boolean => step.startTime >= meal.endTime);
+      const availablePlaces = places.concat(restaurants);
+      const previousPlace = availablePlaces.find((place: TravelPlace): boolean => place.key === previousStep?.placeKey)
+        ?? dayWindow?.startPlace;
+      const nextPlace = availablePlaces.find((place: TravelPlace): boolean => place.key === nextStep?.placeKey)
+        ?? dayWindow?.endPlace;
+      const roughMinutes = (candidate: TravelPlace): number =>
+        travelMinutes(scheduleInput.route, previousPlace, candidate, brief.transport).minutes +
+        (nextPlace === undefined ? 0 : travelMinutes(scheduleInput.route, candidate, nextPlace, brief.transport).minutes);
+      const candidates = plans[p].candidates.filter((place: TravelPlace): boolean => !chosenIdentities.has(poiIdentity(place)))
+        .sort((a: TravelPlace, b: TravelPlace): number => roughMinutes(a) - roughMinutes(b))
+        .slice(0, 3);
+      const preferred = picks[p];
+      if (preferred !== null && !chosenIdentities.has(poiIdentity(preferred)) && !candidates.includes(preferred)) {
+        candidates.push(preferred);
+      }
+      let best: { trial: ScheduledStep; restaurant: TravelPlace; candidate: TravelPlace; score: number } | undefined;
       for (const candidate of candidates) {
-        if (chosenIdentities.has(poiIdentity(candidate))) continue;
         const trial = { ...meal };
-        const dayWindow = scheduleInput.days.find((day: TravelDayWindow): boolean => day.date === date);
-        const located = daySteps.filter((step: ScheduledStep): boolean => step !== meal && step.placeKey.length > 0);
-        const previousStep = located.filter((step: ScheduledStep): boolean => step.endTime <= meal.startTime).pop();
-        const nextStep = located.find((step: ScheduledStep): boolean => step.startTime >= meal.endTime);
-        const previousPlace = places.concat(restaurants).find((place: TravelPlace): boolean => place.key === previousStep?.placeKey)
-          ?? dayWindow?.startPlace;
-        const nextPlace = places.concat(restaurants).find((place: TravelPlace): boolean => place.key === nextStep?.placeKey)
-          ?? dayWindow?.endPlace;
-        const inbound = travelMinutes(scheduleInput.route, previousPlace, candidate, brief.transport).minutes;
-        const outbound = nextPlace === undefined ? 0 : travelMinutes(scheduleInput.route, candidate, nextPlace, brief.transport).minutes;
+        const byGuide = candidate === preferred && !chosenNames.has(candidate.name);
+        const restaurant = attachRestaurant(trial, candidate, byGuide);
+        await Promise.all([
+          previousPlace === undefined ? Promise.resolve() : cacheEndpointRoute(previousPlace, restaurant, brief.transport, checkpoint, map, signal),
+          nextPlace === undefined ? Promise.resolve() : cacheEndpointRoute(restaurant, nextPlace, brief.transport, checkpoint, map, signal)
+        ]);
+        const inbound = travelMinutes(scheduleInput.route, previousPlace, restaurant, brief.transport).minutes;
+        const outbound = nextPlace === undefined ? 0 : travelMinutes(scheduleInput.route, restaurant, nextPlace, brief.transport).minutes;
         const start = Math.max(clockMinutes(meal.startTime), clockMinutes(previousStep?.endTime ?? dayWindow?.startTime ?? meal.startTime) + inbound);
         const end = Math.min(clockMinutes(meal.endTime), clockMinutes(nextStep?.startTime ?? dayWindow?.endTime ?? meal.endTime) - outbound);
         if (end - start < 30) continue;
         trial.startTime = minutesClock(start);
         trial.endTime = minutesClock(end);
         trial.dwellMinutes = end - start;
-        const restaurant = attachRestaurant(trial, candidate, byGuide && preferred === candidate);
+        restaurant.dwellMinutes = trial.dwellMinutes;
         const trialSteps = steps.map((step: ScheduledStep): ScheduledStep => step === meal ? trial : { ...step });
         const trialInput: ScheduleInput = { ...scheduleInput, places: scheduleInput.places.concat(restaurants, [restaurant]) };
         if (hasHardIssues(validateDayRoutes(trialSteps, trialInput, date)) ||
           hasHardIssues(checkSchedule({ steps: trialSteps, placedKeys: [], droppedKeys: [], issues: [] }, trialInput))) continue;
-        Object.assign(meal, trial);
-        restaurants.push(restaurant);
-        chosenNames.add(candidate.name);
-        chosenIdentities.add(poiIdentity(candidate));
-        assigned = true;
-        break;
+        const score = inbound + outbound - (byGuide ? 4 : 0) + (chosenNames.has(candidate.name) ? 8 : 0);
+        if (best === undefined || score < best.score) best = { trial, restaurant, candidate, score };
       }
-      if (!assigned && candidates.length > 0) notes.push(date + ' 的' + meal.title + '保留用餐时间，附近餐厅与行程时间冲突');
+      if (best !== undefined) {
+        Object.assign(meal, best.trial);
+        restaurants.push(best.restaurant);
+        chosenNames.add(best.candidate.name);
+        chosenIdentities.add(poiIdentity(best.candidate));
+      } else if (candidates.length > 0) {
+        notes.push(date + ' 的' + meal.title + '保留用餐时间，附近餐厅与行程时间冲突');
+      }
     }
   }
   return restaurants;
@@ -1062,7 +1288,7 @@ function validateDayRoutes(steps: ScheduledStep[], input: ScheduleInput, onlyDat
       const place = input.places.find((item: TravelPlace): boolean => item.key === step.placeKey);
       if (place === undefined) continue;
       const route = travelMinutes(input.route, previous, place, input.transport);
-      const gap = clockMinutes(step.startTime) - available;
+      const gap = freeRouteMinutes(steps, day.date, available, clockMinutes(step.startTime));
       if (previous !== undefined && gap < route.minutes) {
         issues.push({ severity: 'hard', code: 'route_buffer_missing', date: day.date,
           items: [previous.name, place.name], message: previous.name + ' 到 ' + place.name + ' 没有留足路上时间',
@@ -1081,7 +1307,7 @@ function validateDayRoutes(steps: ScheduledStep[], input: ScheduleInput, onlyDat
     }
     if (previous !== undefined && day.endPlace !== undefined && ordered.length > 0) {
       const route = travelMinutes(input.route, previous, day.endPlace, input.transport);
-      if (available + route.minutes > clockMinutes(day.endTime)) {
+      if (route.minutes > freeRouteMinutes(steps, day.date, available, clockMinutes(day.endTime))) {
         issues.push({ severity: 'hard', code: 'return_route_missing', date: day.date,
           items: [previous.name, day.endPlace.name], message: '当天结束前无法从 ' + previous.name + ' 到 ' + day.endPlace.name,
           neededInput: '减少或调整当天的安排' });
@@ -1089,6 +1315,17 @@ function validateDayRoutes(steps: ScheduledStep[], input: ScheduleInput, onlyDat
     }
   }
   return issues;
+}
+
+function freeRouteMinutes(steps: ScheduledStep[], date: string, start: number, end: number): number {
+  let longest = 0;
+  let cursor = start;
+  for (const step of steps) {
+    if (step.date !== date || step.placeKey || clockMinutes(step.endTime) <= start || clockMinutes(step.startTime) >= end) continue;
+    longest = Math.max(longest, clockMinutes(step.startTime) - cursor);
+    cursor = Math.max(cursor, clockMinutes(step.endTime));
+  }
+  return Math.max(longest, end - cursor);
 }
 
 export function scheduleIssuesToWaiting(issues: ScheduleIssue[]): TravelWaitingInput[] {
@@ -1163,6 +1400,10 @@ export async function runTravelPlanning(input: PlanRunInput, map: TravelMapPort,
   for (let round = 0; round < ROUTE_REPAIR_ATTEMPTS; round++) {
     await verifyScheduledRoutes(result.steps, scheduleInput, checkpoint, map, signal);
     boundaryIssues = validateDayRoutes(result.steps, scheduleInput);
+    if (brief.dailyWalkLimitMeters !== undefined) {
+      boundaryIssues.push(...checkSchedule(result, scheduleInput).filter((issue: ScheduleIssue): boolean =>
+        issue.code === 'walk_limit_exceeded'));
+    }
     if (!hasHardIssues(boundaryIssues) || round + 1 === ROUTE_REPAIR_ATTEMPTS) break;
     scheduleInput = { ...scheduleInput, route: routeLookup(checkpoint, true) };
     result = scheduleTrip(scheduleInput);
@@ -1194,7 +1435,8 @@ export async function runTravelPlanning(input: PlanRunInput, map: TravelMapPort,
     return { kind: 'failed', error: '行程校验发现重复访问，请重试规划' };
   }
   if (hasHardIssues(issues)) return { kind: 'waiting', waitingFor: scheduleIssuesToWaiting(issues), notes: notes };
-  if (result.placedKeys.length === 0 && !retained.some((step: TripStepInput): boolean =>
+  if (result.placedKeys.length === 0 && scheduleInput.days.some(day => day.startTime < day.endTime) &&
+    !retained.some((step: TripStepInput): boolean =>
     step.kind === 'visit' || step.kind === 'reservation')) {
     return { kind: 'failed', error: '本次日期与开放时间内未排出可行的景点活动，请重试规划' };
   }
@@ -1212,7 +1454,7 @@ export async function runTravelPlanning(input: PlanRunInput, map: TravelMapPort,
   const beforeDining = result.steps.map((step: ScheduledStep): ScheduledStep => ({ ...step }));
   let restaurants: TravelPlace[] = [];
   try {
-    restaurants = await arrangeMeals(result.steps, collected.places, brief, map, guide, signal, notes, scheduleInput);
+    restaurants = await arrangeMeals(result.steps, collected.places, brief, map, guide, signal, notes, scheduleInput, checkpoint);
   } catch (error) {
     if (signal.cancelled) throw error as Error;
     notes.push('附近的餐厅暂时查不到，用餐时间保留但不指定餐厅');
@@ -1229,7 +1471,27 @@ export async function runTravelPlanning(input: PlanRunInput, map: TravelMapPort,
     notes.push('餐厅接驳复核后保留原游览路线，用餐地点待定');
   }
   if (hasHardIssues(finalIssues)) return { kind: 'waiting', waitingFor: scheduleIssuesToWaiting(finalIssues), notes: notes };
-  const built = buildPlanSteps(result, brief, scheduleInput, collected.places.concat(restaurants), checkpoint);
+  const finalDay = finalInput.days.find(day => day.date === brief.endDate);
+  if (finalDay?.endPlace) {
+    const endPlace = finalDay.endPlace;
+    const located = result.steps.filter(s => s.date === finalDay.date && s.placeKey)
+      .sort((a, b) => a.endTime.localeCompare(b.endTime)).pop();
+    const last = finalInput.places.find(p => p.key === located?.placeKey);
+    if (located && last) {
+      const access = travelMinutes(finalInput.route, last, endPlace, brief.transport).minutes;
+      result.steps = result.steps.filter(s => {
+        if (s.date !== finalDay.date || s.kind !== 'meal' || s.placeKey || s.startTime < located.endTime ||
+          clockMinutes(s.endTime) + access <= clockMinutes(finalDay.endTime)) return true;
+        if (clockMinutes(located.endTime) + access <= clockMinutes(s.startTime)) {
+          s.title += '（抵达' + endPlace.name + '后）';
+          return true;
+        }
+        notes.push('返程接驳时间紧，' + s.title + '需另行安排');
+        return false;
+      });
+    }
+  }
+  const built = buildPlanSteps(result, brief, finalInput, collected.places.concat(restaurants), checkpoint, endpoints);
   if (result.droppedKeys.length > 0) notes.push('有 ' + result.droppedKeys.length.toString() + ' 个可选地点没有排进这次行程');
   return { kind: 'draft', steps: built.steps, days: built.days, notes: notes, issues: finalIssues };
 }

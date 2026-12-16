@@ -17,6 +17,10 @@ const GUIDE_PERIODS: TravelGuidePeriod[] = ['any', 'morning', 'afternoon', 'even
 type JsonValue = Object | string | number | boolean | null;
 
 interface TravelGuideRequestJson {
+  startDate?: string;
+  endDate?: string;
+  areas?: string[];
+  dailyWalkLimitMeters?: number;
   city: string;
   candidateNames?: string[];
   days: number;
@@ -45,6 +49,7 @@ interface TravelMealPickProbe {
 /** 给攻略参考的请求正文：只包含这次行程的条件，不附带任何固定样例。 */
 export function travelGuideRequestText(request: TravelGuideRequest): string {
   const payload: TravelGuideRequestJson = { city: request.city, days: request.days, interests: request.interests,
+    startDate: request.startDate, endDate: request.endDate, areas: request.areas, dailyWalkLimitMeters: request.dailyWalkLimitMeters,
     avoid: request.avoid, companions: request.companions, pace: request.pace, candidateNames: request.candidateNames };
   return JSON.stringify(payload);
 }
@@ -79,7 +84,7 @@ export function parseTravelGuideSuggestions(text: string): TravelGuideSuggestion
       suggestion.representativeness = Math.max(0, Math.min(1, item.representativeness));
     }
     if (GUIDE_PERIODS.indexOf(period) >= 0 && period !== 'any') suggestion.preferredPeriod = period;
-    if (item.indoor === true) suggestion.indoor = true;
+    if (typeof item.indoor === 'boolean') suggestion.indoor = item.indoor;
     suggestions.push(suggestion);
   }
   return suggestions;

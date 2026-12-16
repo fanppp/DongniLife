@@ -13,10 +13,10 @@ const PLAN_PAGE_SESSION: TravelSession = { sessionId: 'travel-plan-page' };
 const SERVICE_UNAVAILABLE_MESSAGE: string = '旅游规划服务尚未初始化，请稍后重试';
 
 export class TravelPlanAdapter implements TravelPlanPort {
-  load(planId: string): TravelPlanPageView | null {
+  load(planId: string, includePending = true): TravelPlanPageView | null {
     const service = TravelPlanningBridge.current();
     if (service === null) return null;
-    const view = service.readPlan(planId);
+    const view = service.readPlan(planId, includePending);
     if (view === null || view.plan === undefined) return null;
     return travelPlanPageView(view.plan, view.pendingRevision === true ? view.plan : null);
   }
@@ -26,6 +26,18 @@ export class TravelPlanAdapter implements TravelPlanPort {
     if (service === null) return SERVICE_UNAVAILABLE_MESSAGE;
     const view = await service.cancelTripPlan(planId, revision, remove);
     return view.ok ? '' : view.message;
+  }
+
+  setStepFlag(planId: string, revision: number, stepId: string, flag: string, value: boolean): string {
+    return TravelPlanAdapter.report(service => service.setStepFlag(planId, revision, stepId, flag, value));
+  }
+
+  async previewUndo(planId: string, revision: number): Promise<string> {
+    const service = TravelPlanningBridge.current();
+    if (service === null) return SERVICE_UNAVAILABLE_MESSAGE;
+    const view = await service.resolveTravelIntent({ action: 'revise', targetId: planId, expectedVersion: revision,
+      adjustment: { action: 'undo' } }, PLAN_PAGE_SESSION);
+    return view.action === 'draft' ? '' : view.message;
   }
 
   async confirm(planId: string, revision: number): Promise<string> {

@@ -9,6 +9,7 @@ export interface TravelOpenHours {
   close: string;
   /** 闭馆日，0 表示周日，6 表示周六。 */
   closedWeekdays: number[];
+  lastEntry?: string;
 }
 
 /** 一周七天里“周一”到“周日”的写法，下标就是星期几（0 为周日）。 */
@@ -72,23 +73,43 @@ function weekdaysOf(segment: string): number[] | null {
 
 function isClosedSegment(segment: string): boolean {
   return CLOSED_KEYWORDS.some((keyword: string): boolean => segment.indexOf(keyword) >= 0) &&
-    !CLOCK_PATTERN.test(segment);
+    !/\d{1,2}:\d{2}/.test(segment);
 }
 
 /**
  * 解析开放时间文字：开门时刻取所有时段里最早的，结束时刻取最晚的；
  * 写明“某日闭馆”的星期记入闭馆日。没有任何时刻信息时返回 null，表示按全天开放处理。
  */
-export function parseOpenHours(text: string): TravelOpenHours | null {
+export function parseOpenHours(text: string, date?: string): TravelOpenHours | null {
   if (text.trim().length === 0) return null;
   const segments = text.split(SEGMENT_SEPARATOR);
   let openMinutes = END_OF_DAY_MINUTES;
   let closeMinutes = 0;
   let hasTime = false;
   const closed: number[] = [];
+  let season = true;
+  let lastEntry: string | undefined;
+  const day = date ? Number(date.slice(5,7)) * 100 + Number(date.slice(8,10)) : 0;
   for (let i = 0; i < segments.length; i++) {
     const segment = segments[i].trim();
     if (segment.length === 0) continue;
+    if (day && date) {
+      const ranges = /(\d{1,2})月(?:(\d{1,2})日)?(?:至|到|-|~|～)(\d{1,2})月(?:(\d{1,2})日)?/g;
+      let range = ranges.exec(segment);
+      if (range) season = false;
+      while (range) {
+        const from = Number(range[1])*100 + Number(range[2] ?? 1);
+        const to = Number(range[3])*100 + Number(range[4] ?? 31);
+        if (from <= to ? day >= from && day <= to : day >= from || day <= to) season = true;
+        range = ranges.exec(segment);
+      }
+      if (segment.includes('全年')) season = true;
+      if (!season) continue;
+      const special = /^(\d{1,2})月(\d{1,2})日(?!至|到|-|~|～)/.exec(segment);
+      if (special && day !== Number(special[1])*100 + Number(special[2])) continue;
+      const days = weekdaysOf(segment.replace(/[（(]含[^)）]+[)）]/g, ''));
+      if (!isClosedSegment(segment) && days && !days.includes(weekdayOfDate(date)) && /月/.test(text)) continue;
+    }
     if (isClosedSegment(segment)) {
       const days = weekdaysOf(segment);
       if (days !== null) {
@@ -98,6 +119,8 @@ export function parseOpenHours(text: string): TravelOpenHours | null {
       }
       continue;
     }
+    const entry = /(?:最晚进入|最晚入园|停止入园|停止入馆)\s*[:：]?\s*(\d{1,2}):(\d{2})|(\d{1,2}):(\d{2})\s*(?:停止入园|停止入馆|停止检票)/.exec(segment);
+    if (entry) lastEntry = clockText(Number(entry[1] ?? entry[3]) * 60 + Number(entry[2] ?? entry[4]));
     const clocks: number[] = [];
     const pattern = new RegExp(CLOCK_PATTERN.source, 'g');
     let match: RegExpExecArray | null = pattern.exec(segment);
@@ -115,6 +138,7 @@ export function parseOpenHours(text: string): TravelOpenHours | null {
   }
   if (!hasTime || closeMinutes <= openMinutes) return null;
   const hours: TravelOpenHours = { open: clockText(openMinutes), close: clockText(closeMinutes), closedWeekdays: closed.sort() };
+  if (lastEntry) hours.lastEntry = lastEntry;
   return hours;
 }
 
@@ -150,6 +174,7 @@ export function openHoursText(hours: TravelOpenHours | undefined, rawText: strin
     closedNames.push(word + '闭馆');
   }
   let text = '开放时间 ' + hours.open + '-' + hours.close;
+  if (hours.lastEntry) text += '，最晚入园 ' + hours.lastEntry;
   if (closedNames.length > 0) text += '，' + closedNames.join('、');
   return text;
 }

@@ -14,10 +14,12 @@ const NEXT_STEP_HORIZON_MS: number = 24 * 60 * 60 * 1000;
 /** 国内行程默认使用的时区偏移。 */
 export const TRIP_DEFAULT_TIME_ZONE: string = '+08:00';
 
-export type TripStepKind = 'transfer' | 'visit' | 'reservation' | 'meal' | 'stay' | 'alternative';
+import type { BookingState } from './TravelPlaceFacts';
+
+export type TripStepKind = 'transfer' | 'visit' | 'reservation' | 'meal' | 'rest' | 'stay' | 'alternative';
 export type TripEstimateState = 'map' | 'rough' | 'pending';
 
-export const TRIP_STEP_KINDS: TripStepKind[] = ['transfer', 'visit', 'reservation', 'meal', 'stay', 'alternative'];
+export const TRIP_STEP_KINDS: TripStepKind[] = ['transfer', 'visit', 'reservation', 'meal', 'rest', 'stay', 'alternative'];
 
 export interface TripCityStay {
   city: string;
@@ -27,6 +29,7 @@ export interface TripCityStay {
 
 /** 到达本步骤之前的路段估算：来自地图路线，或按保守时间粗估。 */
 export interface TripRouteOption {
+  instructions?: string[];
   mode: string;
   minutes: number;
   /** 地图给出的票价或打车费用（元）；没有时省略。 */
@@ -41,6 +44,8 @@ export interface TripStepRoute extends TripRouteOption {
 }
 
 export interface TripStepInput {
+  bookingState?: BookingState;
+  factSource?: string;
   id: string;
   kind: string;
   city: string;
@@ -50,6 +55,7 @@ export interface TripStepInput {
   endsAt?: string;
   opensAt?: string;
   closesAt?: string;
+  lastEntryAt?: string;
   reservationSource?: string;
   verifiedAt?: string;
   poiId?: string;
@@ -64,6 +70,7 @@ export interface TripStepInput {
   /** 依据：用户必去、兴趣主题或地图结果。 */
   basis?: string;
   topic?: string;
+  indoor?: boolean;
   /** 时间与路线的估算状态。 */
   estimateState?: TripEstimateState;
   /** 费用的估算状态；缺少证据时为 pending，表示待核验。 */
@@ -77,6 +84,8 @@ export interface TripStepInput {
 
 export interface TripStep extends TripStepInput {
   completed: boolean;
+  skipped?: boolean;
+  locked?: boolean;
 }
 
 export interface TripPlanDay {
@@ -88,6 +97,9 @@ export interface TripPlanDay {
   pendingCosts: number;
   /** 根据当天天气和温度给出的出行提示。 */
   advice?: string;
+  arrivalNote?: string;
+  departureNote?: string;
+  transportOnly?: boolean;
 }
 
 export interface TripGuideDay {
@@ -105,6 +117,9 @@ export interface TripGuideSummary {
 }
 
 export interface TripPlan {
+  /** 仅保留上一版，随账号下的行程一起存取和删除。 */
+  previousPlan?: TripPlan;
+  revisionNotes?: string[];
   id: string;
   title: string;
   revision: number;
@@ -128,6 +143,7 @@ export interface TripPlan {
 /** 旧版本留下的空攻略草稿需要重新规划。 */
 export function isEmptyPlannerDraft(plan: TripPlan): boolean {
   return plan.source === 'planner' && plan.status === 'draft' &&
+    !(plan.days?.length && plan.days.every(day => day.transportOnly)) &&
     !plan.steps.some((step: TripStep): boolean => step.kind === 'visit' || step.kind === 'reservation');
 }
 
@@ -162,15 +178,20 @@ export function cloneTripPlan(plan: TripPlan): TripPlan {
     stays: plan.stays.map((stay: TripCityStay): TripCityStay => ({ city: stay.city, startDate: stay.startDate, endDate: stay.endDate })),
     steps: plan.steps.map((step: TripStep): TripStep => ({ id: step.id, kind: step.kind, city: step.city, date: step.date,
       title: step.title, startsAt: step.startsAt, endsAt: step.endsAt, opensAt: step.opensAt, closesAt: step.closesAt,
+      lastEntryAt: step.lastEntryAt,
       reservationSource: step.reservationSource, verifiedAt: step.verifiedAt, poiId: step.poiId, latitude: step.latitude,
+      bookingState: step.bookingState, factSource: step.factSource,
       longitude: step.longitude, sourceUrl: step.sourceUrl, address: step.address, description: step.description,
       durationMinutes: step.durationMinutes, estimatedCny: step.estimatedCny, route: step.route, basis: step.basis,
-      topic: step.topic, estimateState: step.estimateState, costState: step.costState, required: step.required,
+      topic: step.topic, indoor: step.indoor, estimateState: step.estimateState, costState: step.costState, required: step.required,
+      skipped: step.skipped, locked: step.locked,
       rating: step.rating, openingNote: step.openingNote, completed: step.completed })) };
+  if (plan.previousPlan !== undefined) copy.previousPlan = plan.previousPlan;
+  if (plan.revisionNotes !== undefined) copy.revisionNotes = plan.revisionNotes.slice();
   if (plan.guide !== undefined) copy.guide = plan.guide;
   if (plan.briefId !== undefined) copy.briefId = plan.briefId;
   if (plan.briefVersion !== undefined) copy.briefVersion = plan.briefVersion;
-  if (plan.days !== undefined) copy.days = plan.days;
+  if (plan.days !== undefined) copy.days = JSON.parse(JSON.stringify(plan.days)) as TripPlanDay[];
   if (plan.pendingRevision !== undefined) copy.pendingRevision = plan.pendingRevision;
   if (plan.resultKey !== undefined) copy.resultKey = plan.resultKey;
   if (plan.source !== undefined) copy.source = plan.source;
@@ -203,11 +224,11 @@ export function prepareTripPlan(id: string, title: string, stays: TripCityStay[]
     const detail = transfers.find((item: TripTransferDetail): boolean =>
       item.fromCity === prior.city && item.toCity === stay.city && item.date === stay.startDate);
     const transfer: TripStep = { id: key, kind: 'transfer', city: stay.city, date: stay.startDate,
-      title: prior.city + ' → ' + stay.city + (detail === undefined ? '（待确认车次）' : ''),
-      completed: old?.completed ?? false, required: true, estimateState: detail === undefined ? 'pending' : 'map' };
+      title: prior.city + ' → ' + stay.city + (!detail?.startsAt || !detail.durationMinutes ? '（待确认车次或耗时）' : ''),
+      completed: old?.completed ?? false, required: true, estimateState: 'pending' };
     if (detail !== undefined && detail.startsAt !== undefined && validStepTime(detail.startsAt, stay.startDate)) {
       transfer.startsAt = detail.startsAt;
-      transfer.estimateState = 'map';
+      if (detail.durationMinutes !== undefined) transfer.estimateState = 'map';
     }
     if (detail !== undefined && detail.durationMinutes !== undefined) transfer.durationMinutes = detail.durationMinutes;
     if (detail !== undefined && detail.mode !== undefined) transfer.description = detail.mode;
@@ -232,10 +253,12 @@ export function prepareTripPlan(id: string, title: string, stays: TripCityStay[]
       old.reservationSource === input.reservationSource;
     const step: TripStep = { id: input.id, kind: input.kind, city: input.city, date: input.date, title: input.title,
       startsAt: input.startsAt, endsAt: input.endsAt, opensAt: input.opensAt, closesAt: input.closesAt,
+      lastEntryAt: input.lastEntryAt,
       reservationSource: input.reservationSource, verifiedAt: input.verifiedAt,
+      bookingState: input.bookingState, factSource: input.factSource,
       poiId: input.poiId, latitude: input.latitude, longitude: input.longitude, sourceUrl: input.sourceUrl,
       address: input.address, description: input.description, durationMinutes: input.durationMinutes,
-      estimatedCny: input.estimatedCny, route: input.route, basis: input.basis, topic: input.topic,
+      estimatedCny: input.estimatedCny, route: input.route, basis: input.basis, topic: input.topic, indoor: input.indoor,
       estimateState: input.estimateState, costState: input.costState, required: input.required,
       rating: input.rating, openingNote: input.openingNote,
       completed: unchanged && (old?.completed ?? false) };
@@ -270,6 +293,7 @@ export function updateTripStep(plan: TripPlan, revision: number, stepId: string,
   const step = plan.steps.find((item: TripStep): boolean => item.id === stepId);
   if (step === undefined) throw new Error('行程步骤已移除');
   step.completed = completed;
+  if (completed) step.skipped = false;
   plan.revision++;
   return plan;
 }
@@ -279,7 +303,7 @@ export function nextTripSteps(plan: TripPlan, now: string): TripStep[] {
   const current = Date.parse(now);
   const horizon = current + NEXT_STEP_HORIZON_MS;
   return plan.steps.filter((step: TripStep): boolean => {
-    if (step.completed) return false;
+    if (step.completed || step.skipped) return false;
     if (step.kind === 'reservation') {
       const checked = Date.parse(step.verifiedAt ?? '');
       const opens = Date.parse(step.opensAt ?? '');

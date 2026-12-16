@@ -11308,12 +11308,14 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
       assert.deepEqual(transit, { distanceMeters: 6600, durationSeconds: 2100, costCny: 6 });
       assert.match(urls[0], /direction\/transit\/integrated\?/); assert.match(urls[0], /city=%E6%88%90%E9%83%BD/); assert.match(urls[0], /extensions=base/);
       reply = { status: '1', route: { transits: [
-        { duration: '900', cost: '3', segments: [{ bus: { buslines: [{ type: '地铁线路', name: '1号线', distance: '2000' }] } }] },
+        { duration: '900', cost: '3', segments: [{ bus: { buslines: [{ type: '地铁线路', name: '1号线', distance: '2000',
+          departure_stop: { name: '起点站' }, arrival_stop: { name: '终点站' } }] } }] },
         { duration: '1800', cost: '2', segments: [{ bus: { buslines: [{ type: '普通公交线路', name: '1路', distance: '3000' }] } }] }
       ] } };
       const comparisons = await AmapPoiSearch.transitOptions('104,30', '104.1,30.1', '成都', 'key');
       assert.deepEqual(comparisons.map(item => [item.mode, item.durationSeconds, item.costCny]), [['metro', 900, 3], ['bus', 1800, 2]]);
-      assert.deepEqual((await AmapPoiSearch.transitOptions('104,30', '104.1,30.1', '成都', 'key', undefined, true))
+      assert.deepEqual(comparisons[0].instructions, ['1号线 · 起点站 → 终点站']);
+      assert.deepEqual((await AmapPoiSearch.transitOptions('104,30', '104.1,30.1', '成都', 'key', undefined, 5))
         .map(item => item.mode), ['bus']);
       assert.match(urls.at(-1), /strategy=5/);
       reply = amapFixture.noTransit;
