@@ -10,6 +10,8 @@
     "pages/gallery/GalleryPage",
     "pages/settings/UserProfilePage",
     "pages/settings/PersonalMemoryPage",
-    "pages/share/ShareResultPage"
+    "pages/share/ShareResultPage",
+    "pages/travel/TravelPlanPage",
+    "pages/travel/TravelProgressPage"
   ]
 }

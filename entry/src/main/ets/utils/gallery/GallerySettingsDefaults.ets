@@ -15,7 +15,8 @@ export const DEFAULT_GALLERY_EMBEDDING_BASE_URL: string = 'https://api.siliconfl
 export const DEFAULT_GALLERY_EMBEDDING_API_KEY: string = '';
 export const DEFAULT_GALLERY_EMBEDDING_MODEL: string = 'BAAI/bge-m3';
 export const DEFAULT_GALLERY_IMAGE_SCALE: string = '0.9';
-export const DEFAULT_GALLERY_AMAP_WEB_KEY: string = 'c9ebe32082120fd93624aa545fc1fc7c';
+// export const DEFAULT_GALLERY_AMAP_WEB_KEY: string = 'c9ebe32082120fd93624aa545fc1fc7c';
+export const DEFAULT_GALLERY_AMAP_WEB_KEY: string = 'b57fd155c6c2f94f655942a8cf2324f2';
 
 export const GALLERY_EMBEDDING_API_KEY_DEFAULT_SNAPSHOT: string = 'galleryDefault.embeddingApiKey';
 export const GALLERY_AMAP_WEB_KEY_DEFAULT_SNAPSHOT: string = 'galleryDefault.amapWebKey';

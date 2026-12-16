@@ -1,3 +1,7 @@
+import { TravelPlanningBridge } from '../../adapters/agent/TravelPlanningBridge';
+import { TRAVEL_PLAN_CHANGE_KEY } from '../../ports/travel/TravelPlanPort';
+import { travelJourneyStateLabel } from '../../domain/travel/TravelJourneyView';
+import type { TravelJourneyView } from '../../domain/travel/TravelJourneyView';
 import { AppTheme } from '../../utils/AppTheme';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FrostedPage } from '../../components/FrostedPage';
@@ -13,6 +17,7 @@ import { HealthReport, ReportPeriodType } from '../../domain/health/HealthReport
 import type { DailyNutritionAnalysis } from '../../domain/health/DailyNutritionAnalysis';
 import { subAgentChatMessages } from './SubAgentChatMessages';
 import { CHAT_IMAGE_ATTACHMENT_MAX_COUNT } from '../../domain/chat/ChatImagePolicy';
+import { parseAgentMessageRequest } from '../../domain/agent/AgentMessageRequest';
 import {
   AgentAuditSummary,
   AgentChatTurn,
@@ -44,6 +49,11 @@ export struct AgentsPage {
     async (): Promise<DailyNutritionAnalysis | null> => null;
   @State private mealRecords: MealRecord[] = [];
   @State private mealLoadError: string = '';
+  @State private travelRecords: TravelJourneyView[] = [];
+  @State private selectedTravelIds: string[] = [];
+  @State private managingTravel: boolean = false;
+  @State private deletingTravel: boolean = false;
+  @StorageLink(TRAVEL_PLAN_CHANGE_KEY) @Watch('reloadTravelRecords') private travelChange: number = 0;
   @Prop @Watch('onMealRevisionChanged') mealRecordsRevision: number = 0;
   @Prop weightRecordsRevision: number = 0;
   onCancelPending: () => void = (): void => {};
@@ -51,6 +61,8 @@ export struct AgentsPage {
   @Prop navigationBottomInset: number = 0;
   @Prop @Watch('onInitialAgentIdChanged') initialAgentId: string = '';
   @Prop @Watch('onActiveChanged') isActive: boolean = true;
+  // 主页面转来的请求（首页、攻略页回到旅游助手时使用）：打开指定智能体，并把一条消息作为用户的第一句发给它。
+  @Prop @Watch('onMessageRequestChanged') messageRequest: string = '';
   loadDetail: (agentId: string) => AgentDetail = (): AgentDetail => {
     return { id: '', displayName: '', description: '', memoryEntries: [], audits: [] };
   };
@@ -84,6 +96,7 @@ export struct AgentsPage {
   private pageScroller: Scroller = new Scroller();
   private chatGeneration: number = 0;
   private handledInitialAgentId: string = '';
+  private handledMessageRequest: string = '';
 
   aboutToAppear(): void {
     if (this.isActive) this.onActiveChanged();
@@ -94,8 +107,22 @@ export struct AgentsPage {
     if (this.initialAgentId.length === 0) { this.handledInitialAgentId = ''; return; }
     if (this.isActive && this.initialAgentId.length > 0) {
       this.handledInitialAgentId = this.initialAgentId;
-      this.openAgent(this.initialAgentId);
+      this.openAgent(this.initialAgentId).then((): Promise<void> => this.deliverMessageRequest());
     }
+  }
+
+  private onMessageRequestChanged(): void {
+    void this.deliverMessageRequest();
+  }
+
+  /** 每个请求只处理一次；页面不在前台或正在回复时不处理，留到回到前台后再发。 */
+  private async deliverMessageRequest(): Promise<void> {
+    const request = parseAgentMessageRequest(this.messageRequest);
+    if (request === null || this.messageRequest === this.handledMessageRequest) return;
+    if (!this.isActive || this.chatBusy) return;
+    this.handledMessageRequest = this.messageRequest;
+    if (this.selectedAgentId !== request.agentId) await this.openAgent(request.agentId);
+    await this.sendChatCardAction(request.message);
   }
 
   private onActiveChanged(): void {
@@ -109,10 +136,12 @@ export struct AgentsPage {
     }
     if (this.initialAgentId.length > 0 && this.initialAgentId !== this.handledInitialAgentId) {
       this.handledInitialAgentId = this.initialAgentId;
-      this.openAgent(this.initialAgentId);
+      this.openAgent(this.initialAgentId).then((): Promise<void> => this.deliverMessageRequest());
     } else if (this.selectedAgentId.length > 0) {
-      this.reloadVisibleHistory();
+      this.reloadVisibleHistory().then((): Promise<void> => this.deliverMessageRequest());
       if (this.selectedAgentId === 'health' && this.detailVisible) this.openDetails();
+    } else {
+      void this.deliverMessageRequest();
     }
   }
   private onMealRevisionChanged(): void {
@@ -175,6 +204,10 @@ export struct AgentsPage {
   }
   private async openDetails(): Promise<void> {
     this.detailVisible = true;
+    if (this.selectedAgentId === 'travel') {
+      await this.reloadTravelRecords();
+      return;
+    }
     if (this.selectedAgentId !== 'health') return;
     const generation = this.chatGeneration;
     this.mealLoadError = '';
@@ -182,6 +215,61 @@ export struct AgentsPage {
       const records = await this.loadMeals();
       if (generation === this.chatGeneration && this.selectedAgentId === 'health') this.mealRecords = records;
     } catch (error) { this.mealLoadError = (error as Error).message; }
+  }
+
+  private async reloadTravelRecords(): Promise<void> {
+    if (!this.detailVisible || this.selectedAgentId !== 'travel') return;
+    const service = TravelPlanningBridge.current();
+    const generation = this.chatGeneration;
+    const records = service === null ? [] : await service.listJourneys(true);
+    if (generation !== this.chatGeneration || this.selectedAgentId !== 'travel' || !this.detailVisible) return;
+    this.travelRecords = records.filter((item: TravelJourneyView): boolean => item.planRevision !== undefined);
+    this.selectedTravelIds = this.selectedTravelIds.filter((id: string): boolean =>
+      this.travelRecords.some((item: TravelJourneyView): boolean => item.planId === id));
+  }
+
+  private toggleTravelSelection(planId: string): void {
+    this.selectedTravelIds = this.selectedTravelIds.includes(planId) ?
+      this.selectedTravelIds.filter((id: string): boolean => id !== planId) : this.selectedTravelIds.concat([planId]);
+  }
+
+  private confirmTravelDeletion(): void {
+    const selected = this.travelRecords.filter((item: TravelJourneyView): boolean => this.selectedTravelIds.includes(item.planId));
+    if (selected.length === 0 || this.deletingTravel) return;
+    this.getUIContext().showAlertDialog({ title: '删除攻略', message: '删除选中的 ' + selected.length + ' 份攻略？',
+      buttons: [{ value: '返回', action: (): void => {} },
+        { value: '删除', action: (): void => { void this.deleteTravelSelection(selected); } }] });
+  }
+
+  private async deleteTravelSelection(selected: TravelJourneyView[]): Promise<void> {
+    const service = TravelPlanningBridge.current();
+    if (this.deletingTravel || service === null) return;
+    this.deletingTravel = true;
+    const failed: string[] = [];
+    let removed = 0;
+    try {
+      for (const item of selected) {
+        const result = await service.cancelTripPlan(item.planId, item.planRevision ?? 0, true);
+        if (result.ok) removed++;
+        else failed.push(item.title + '：' + result.message);
+      }
+      await this.reloadTravelRecords();
+      this.managingTravel = failed.length > 0;
+      const summary = '已删除 ' + removed + ' 份攻略';
+      if (failed.length === 0) showToastSafely(summary, 2400);
+      else this.getUIContext().showAlertDialog({ title: summary, message: failed.join('\n'),
+        buttons: [{ value: '确定', action: (): void => {} }] });
+    } finally {
+      this.deletingTravel = false;
+    }
+  }
+
+  private openTravelRecord(item: TravelJourneyView): void {
+    if (this.managingTravel) {
+      if (!this.deletingTravel) this.toggleTravelSelection(item.planId);
+      return;
+    }
+    void this.getUIContext().getRouter().pushUrl({ url: 'pages/travel/TravelPlanPage', params: { planId: item.planId } });
   }
 
   private async clearChatHistory(): Promise<void> {
@@ -248,13 +336,15 @@ export struct AgentsPage {
         this.chatTurns = turns; this.streamActive = true;
       }, (): boolean => generation === this.chatGeneration && this.isActive && this.selectedAgentId === agentId);
       if (generation !== this.chatGeneration) return;
+      hilog.info(0xD003D00, 'TravelReply', 'replyLength=%{public}d', reply.length);
       this.chatTurns = this.chatTurns.slice(0, replyIndex).concat([{ role: 'assistant', text: reply } as AgentChatTurn]);
       this.streamActive = false;
       // 聊天可能写入扩展 Agent 记忆，刷新详情投影；并以持久化会话为准回读（含归档图路径）。
       try {
         this.detail = this.loadDetail(agentId);
         let turns = await this.loadChatHistory(agentId);
-        if (generation === this.chatGeneration) this.chatTurns = turns;
+        if (generation === this.chatGeneration && turns.length > 0 && turns[turns.length - 1].role === 'assistant' &&
+          turns[turns.length - 1].text.trim().length > 0) this.chatTurns = turns;
       } catch (refreshError) {
         if (generation === this.chatGeneration && !(refreshError instanceof AgentOperationCancelledError)) {
           showToastSafely('回复已完成，历史或详情刷新未完成，可重新进入查看', 2500);
@@ -264,6 +354,10 @@ export struct AgentsPage {
       let err = e as Error;
       hilog.error(0xD003D00, 'DongniAgent', 'Subagent send failed: %{public}s', err.stack || err.message);
       if (!(e instanceof AgentOperationCancelledError) && generation === this.chatGeneration) {
+        if (agentId === 'travel') {
+          this.chatTurns = this.chatTurns.slice(0, this.streamActive ? -1 : this.chatTurns.length)
+            .concat([{ role: 'assistant', text: '对话未完成，请先在旅游记录中核对行程状态。' } as AgentChatTurn]);
+        }
         showToastSafely('对话失败：' + err.message, 2500);
       }
     } finally {
@@ -274,6 +368,7 @@ export struct AgentsPage {
   // 交互卡片按钮：把 action.message 作为用户消息发回子 Agent（与手动输入同一链路）。
   private async sendChatCardAction(message: string): Promise<void> {
     let text = message.trim();
+    if (await TravelPlanningBridge.showTaskProgress(text, this.getUIContext())) return;
     if (text.length === 0 || this.chatBusy) return;
     this.chatInput = text;
     await this.sendChatMessage();
@@ -479,6 +574,46 @@ export struct AgentsPage {
           }
         })
       }
+    } else if (detail.id === 'travel') {
+      Row() {
+        Text('旅游记录').fontSize(19).fontWeight(FontWeight.Bold).layoutWeight(1)
+        if (this.travelRecords.length > 0) {
+          Button(this.managingTravel ? '完成' : '多选').height(34).enabled(!this.deletingTravel)
+            .onClick((): void => {
+              this.managingTravel = !this.managingTravel;
+              this.selectedTravelIds = [];
+            })
+        }
+      }.width('92%').margin({ top: 18, bottom: 10 })
+      if (this.managingTravel) {
+        Row() {
+          Text('已选 ' + this.selectedTravelIds.length + ' 份').fontSize(13).layoutWeight(1)
+          Button(this.deletingTravel ? '删除中…' : '删除所选').height(36)
+            .enabled(this.selectedTravelIds.length > 0 && !this.deletingTravel)
+            .onClick((): void => { this.confirmTravelDeletion(); })
+        }.width('92%').padding({ bottom: 10 })
+      }
+      if (this.travelRecords.length === 0) {
+        Text('还没有保存的旅游攻略').fontSize(14).width('92%')
+      }
+      ForEach(this.travelRecords, (item: TravelJourneyView) => {
+        Row({ space: 12 }) {
+          if (this.managingTravel) {
+            Checkbox().select(this.selectedTravelIds.includes(item.planId)).enabled(!this.deletingTravel)
+              .onChange((checked: boolean): void => {
+                if (checked !== this.selectedTravelIds.includes(item.planId)) this.toggleTravelSelection(item.planId);
+              })
+          }
+          Column({ space: 6 }) {
+            Text(item.title).fontSize(16).fontWeight(FontWeight.Medium)
+            Text(item.dateText + ' · ' + travelJourneyStateLabel(item.state)).fontSize(13)
+              .fontColor(AppTheme.text('#5B6472'))
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          if (!this.managingTravel) Text('查看 ›').fontSize(13).fontColor(AppTheme.text('#4F68FF'))
+        }.width('92%').padding(14).margin({ bottom: 8 }).borderRadius(16)
+          .backgroundColor(AppTheme.background(Color.White))
+          .onClick((): void => { this.openTravelRecord(item); })
+      }, (item: TravelJourneyView): string => item.id + ':' + (item.planRevision ?? 0).toString())
     } else {
       this.SectionLabel('记忆条目')
       this.MemoryList(detail.memoryEntries)

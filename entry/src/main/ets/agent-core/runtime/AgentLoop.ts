@@ -95,6 +95,16 @@ export class AgentLoop {
       }
       this.deps.emit({ kind: 'turn_start', scope: pluginContext.scope, iteration: iterations });
       let response = await this.request(context, spec, token, pluginContext.scope, iterations);
+      if (!checkpoint && iterations === 1 && toolCallCount === 0 && !response.toolCalls.length && spec.missingToolPrompt) {
+        const prompt = spec.missingToolPrompt(toolContext.userMessage);
+        if (prompt) {
+          token.throwIfCancelled();
+          const retry = context.slice();
+          retry.push({ role: 'user', content: prompt });
+          response = await this.request(retry, spec, token, pluginContext.scope, iterations);
+          if (!response.toolCalls.length) response.content = '本次未提交规划，请检查目的地和日期后重试。';
+        }
+      }
       finalContent = response.content;
       context.push({ role: 'assistant', content: response.content, toolCalls: response.toolCalls.slice() });
       if (response.toolCalls.length === 0) {

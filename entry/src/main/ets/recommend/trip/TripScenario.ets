@@ -126,7 +126,10 @@ export class TripScenario implements RecScenario {
   // RecService 串行 onTrigger，装配与生成之间无并发）
   private lastPayload: TripFencePayload = emptyTripFencePayload();
 
-  constructor(storage: DataManagerStorage, filesDirProvider: () => string) {
+  private reviewWeather?: () => Promise<void>;
+
+  constructor(storage: DataManagerStorage, filesDirProvider: () => string, reviewWeather?: () => Promise<void>) {
+    this.reviewWeather = reviewWeather;
     this.storage = storage;
     this.filesDirProvider = filesDirProvider;
   }
@@ -140,6 +143,7 @@ export class TripScenario implements RecScenario {
   }
 
   async assemble(deps: RecScenarioDeps, trigger: RecTrigger): Promise<RecContext> {
+    if (trigger.kind === REC_TRIGGER_TRIP_PLANNED && this.reviewWeather) void this.reviewWeather();
     let now = deps.now();
     let payload = parseTripFencePayload(trigger.payload);
     this.lastPayload = payload;

@@ -121,7 +121,13 @@ import {
 } from '../agents/phone/PhoneGuiTaskTool';
 import { ShareImageNavigationPort, PENDING_SHARE_IMAGE_REQUEST_KEY,
   SHARE_MEMORY_SAVE_REQUEST_KEY } from '../ports/share/ShareImageNavigationPort';
-import { AGENT_ROUTE_REQUEST_KEY } from '../ports/agent/AgentRoutePort';
+import { AGENT_MESSAGE_REQUEST_KEY, AGENT_ROUTE_REQUEST_KEY } from '../ports/agent/AgentRoutePort';
+import { TRAVEL_PLAN_CHANGE_KEY } from '../ports/travel/TravelPlanPort';
+import type { TravelPlanRouteParams } from '../ports/travel/TravelPlanPort';
+import { TravelPlanningBridge } from '../adapters/agent/TravelPlanningBridge';
+import { TravelChatEntry } from '../services/travel/TravelChatEntry';
+import type { TravelJourneyView } from '../domain/travel/TravelJourneyView';
+import type { TravelJourneyChatAction } from './home/HomeTravelSection';
 import { AgentRouteViewModel } from '../services/agent/AgentRouteViewModel';
 import { AgentPageActions } from '../services/agent/AgentPageActions';
 import {
@@ -167,12 +173,20 @@ MainCompositionRoot.initializeMainSettingsStorage();
 // 带图片的输入不走直达（主 Agent 需要先看图）；不命中的自由文本仍走原 LLM 路由。
 const CHAT_CONFIRMATION_PATTERN: RegExp = /^(确认|好的?|可以|是的|对[，,。！!]?$|嗯|行|要|记录|帮我记录|请记录|就按|按.{1,12}算|重试|重新记录)/;
 const CHAT_MEAL_RECORD_PATTERN: RegExp = /记录|记一下|记一餐|save_meal/;
+/** 首页旅程区操作结果的提示停留时长（毫秒）。 */
+const TRAVEL_TOAST_DURATION_MS: number = 2200;
 
 @Entry
 @Component
 struct Index {
   @StorageProp(AGENT_ROUTE_REQUEST_KEY) @Watch('onAgentRouteRequestChanged')
   private agentRouteRequest: string = '';
+  // 首页旅程区：从旅游规划服务读取，攻略数据变化后自动刷新。
+  @StorageProp(AGENT_MESSAGE_REQUEST_KEY) private agentMessageRequest: string = '';
+  @State travelJourneys: TravelJourneyView[] = [];
+  @State travelJourneysLoading: boolean = false;
+  @State travelJourneyError: string = '';
+  @StorageLink(TRAVEL_PLAN_CHANGE_KEY) @Watch('onTravelPlansChanged') private travelPlanChangeRevision: number = 0;
   @State autoConfirm: boolean = true;
   @StorageLink(FIRST_LAUNCH_ONBOARDING_STORAGE_KEY) firstLaunchOnboardingVersion: string = '';
   @StorageLink(SYNC_REMINDER_SUPPRESSED_KEY) syncReminderSuppressed: boolean = false;
@@ -594,6 +608,7 @@ struct Index {
     }
     this.agentPageActions.initialize(this.filesDir);
     this.refreshAgentOverviews();
+    void this.refreshTravelJourneys();
     dataManagerInfo('initAgents done: agents=' + this.agentPageActions.overviews().length);
   }
 
@@ -971,6 +986,61 @@ struct Index {
     }).consume();
   }
 
+  // —— 首页旅程区（设计 §7）：读取、打开攻略、取消与重试规划、回到旅游助手 ——
+
+  private async refreshTravelJourneys(): Promise<void> {
+    this.travelJourneysLoading = this.travelJourneys.length === 0;
+    try {
+      this.travelJourneys = await this.pageBundle.travelJourney.list();
+      this.travelJourneyError = '';
+    } catch (error) {
+      this.travelJourneyError = (error as Error).message;
+    } finally {
+      this.travelJourneysLoading = false;
+    }
+  }
+
+  private onTravelPlansChanged(): void {
+    void this.refreshTravelJourneys();
+  }
+
+  private openTravelPlan(planId: string, stepId?: string): void {
+    let params: TravelPlanRouteParams = { planId: planId, stepId: stepId };
+    this.getUIContext().getRouter().pushUrl({ url: 'pages/travel/TravelPlanPage', params: params })
+      .catch((error: Error): void => { showToastSafely('打开攻略失败：' + error.message, TRAVEL_TOAST_DURATION_MS); });
+  }
+
+  /** 旅程卡片回到旅游助手：继续补充需求、查看规划进度，或调整已生成的攻略。 */
+  private openTravelJourneyChat(journey: TravelJourneyView, action: TravelJourneyChatAction): void {
+    if (action === 'progress') {
+      void TravelPlanningBridge.showTaskProgress('查看攻略规划 ' + journey.taskId, this.getUIContext());
+    } else if (action === 'adjust') {
+      TravelChatEntry.adjustPlan(journey.planId);
+    } else {
+      TravelChatEntry.continueBrief(journey.briefId);
+    }
+  }
+
+  private cancelTravelPlanning(taskId: string): void {
+    this.settleTravelAction(this.pageBundle.travelJourney.cancel(taskId));
+  }
+
+  private retryTravelPlanning(taskId: string): void {
+    this.settleTravelAction(this.pageBundle.travelJourney.retry(taskId));
+  }
+
+  /** 取消或重试完成后刷新旅程区；操作没有生效时提示原因。 */
+  private async settleTravelAction(pending: Promise<string>): Promise<void> {
+    let reason = '';
+    try {
+      reason = await pending;
+    } catch (error) {
+      reason = (error as Error).message;
+    }
+    if (reason.length > 0) showToastSafely(reason, TRAVEL_TOAST_DURATION_MS);
+    void this.refreshTravelJourneys();
+  }
+
   private onShareMemorySaveRequested(): void {
     let token = this.shareMemorySaveToken;
     if (!this.shareImageNavigation.consumeSaveRequest(token)) return;
@@ -1200,6 +1270,7 @@ struct Index {
       clearSettingsOrigin: (): void => this.clearSettingsOrigin(),
       updateWindow: (): void => this.updateCurrentWindow()
     });
+    if (this.currentTab === MainTabIndex.Home) this.refreshTravelJourneys();
   }
 
   private onChatAppearanceChanged(): void {
@@ -1263,8 +1334,11 @@ struct Index {
     if (allowed) {
       // 登录后补上此前静默跳过的首页生成，不恢复被拦截的消息或任务。
       this.initializeStartupServices();
+      this.refreshTravelJourneys();
       return;
     }
+    // 切换账号后不再显示上一个账号的旅程。
+    this.travelJourneys = [];
     // 登录失效后不再允许手机 Agent 继续操作其他应用。
     this.mobileCapability.cancelActive('login_revoked');
   }
@@ -1361,6 +1435,7 @@ struct Index {
   // 无来源才退回主聊天链路（与手动输入同一条）。
   private async sendChatCardAction(message: string, agentId: string = ''): Promise<void> {
     let text = message.trim();
+    if (await TravelPlanningBridge.showTaskProgress(text, this.getUIContext())) return;
     if (text.length === 0 || this.cloudThinking) return;
     if (agentId.length > 0 && this.agentPageActions.hasTarget(agentId)) {
       await this.deliverToAgent(text, agentId);
@@ -1522,6 +1597,27 @@ struct Index {
         onSetRecommendationCompleted: (id: string, completed: boolean) => {
           this.setHomeRecommendationCompleted(id, completed);
         },
+        travelJourneys: this.travelJourneys,
+        travelJourneysLoading: this.travelJourneysLoading,
+        travelJourneyError: this.travelJourneyError,
+        onNewTravelPlan: (): void => {
+          TravelChatEntry.newPlan();
+        },
+        onOpenTravelPlan: (planId: string, stepId?: string): void => {
+          this.openTravelPlan(planId, stepId);
+        },
+        onCancelTravelPlanning: (taskId: string): void => {
+          this.cancelTravelPlanning(taskId);
+        },
+        onRetryTravelPlanning: (taskId: string): void => {
+          this.retryTravelPlanning(taskId);
+        },
+        onDismissFailedTravel: (taskId: string): void => {
+          void this.settleTravelAction(this.pageBundle.travelJourney.dismissFailed(taskId));
+        },
+        onTravelJourneyChat: (journey: TravelJourneyView, action: TravelJourneyChatAction): void => {
+          this.openTravelJourneyChat(journey, action);
+        },
         onExecuteAgentTask: async (taskDescription: string, keepTargetAppAfterFinish: boolean) => {
           await this.runHomeRecommendationAgentTask(taskDescription, keepTargetAppAfterFinish);
         },
@@ -1682,6 +1778,7 @@ struct Index {
         overviews: this.agentOverviews,
         isActive: this.pageLifecycleState.visible && this.currentTab === MainTabIndex.Agents,
         initialAgentId: this.agentRouteTargetId,
+        messageRequest: this.agentMessageRequest,
         navigationBottomInset: this.tabPresentation.inset(),
         loadDetail: (agentId: string): AgentDetail => {
           return this.agentPageActions.detail(agentId);

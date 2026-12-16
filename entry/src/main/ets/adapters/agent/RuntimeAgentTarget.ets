@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentExecutionTarget, AgentImageAttachments, AgentParentRun, AgentPromptOptions, AgentRunResult, AgentTargetSpec } from './AgentAdapterTypes';
 import { AgentToolFact } from '../../domain/agent/AgentTypes';
 import { AgentRuntime } from '../../agent-core/runtime/AgentRuntime';
@@ -11,6 +12,39 @@ import { RuntimeEvent } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { ClockPort } from '../../agent-core/ports/AgentPorts';
 import { PhotoTimePort } from '../../ports/platform/PhotoTimePort';
 import { chatPhotoTimeNote } from '../../domain/chat/ChatPhotoTimeNote';
+
+import { stripChatActionCardBlocks } from '../../domain/chat/ChatActionCard';
+import { parseJsonCompat } from '../../utils/JsonCompat';
+
+interface TravelReplyPayload {
+  action?: string;
+  message?: string;
+  card_block?: string;
+  plan_text?: string[];
+}
+
+export function travelReply(modelText: string, facts: AgentToolFact[]): string {
+  hilog.info(0xD003D00, 'TravelReply', 'modelLength=%{public}d tools=%{public}d', modelText.length, facts.length);
+  for (let i = facts.length - 1; i >= 0; i--) {
+    const fact = facts[i];
+    if (fact.toolName === 'save_trip') continue;
+    try {
+      const result = parseJsonCompat<TravelReplyPayload>(fact.content);
+      if (result.action === 'result') continue;
+      if (!result.action || !result.message) continue;
+      const lines = result.action === 'progress' && result.card_block?.includes('查看攻略规划') ?
+        [] : [result.message].concat(result.plan_text ?? []);
+      if (result.card_block) lines.push(result.card_block);
+      return lines.join('\n\n');
+    } catch (_) {
+      continue;
+    }
+  }
+  const visible = stripChatActionCardBlocks(modelText.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '')).trim();
+  if (visible.trim()) return visible;
+  return facts.length === 0 ? '本次没有收到有效回复，也没有执行旅行操作，请重试。' :
+    '没有收到可展示的结果，请先在旅游记录中核对行程状态。';
+}
 
 export class RuntimeAgentTarget implements AgentExecutionTarget {
   private static nextRunSequence: number = 0;
@@ -135,12 +169,13 @@ export class RuntimeAgentTarget implements AgentExecutionTarget {
         imageDataUrls: dataUrls, imagePaths: imagePaths,
         withoutHistory: options !== undefined && options.withoutHistory === true }, this.runtimeSpec);
       if (this.cancelRequested) throw new Error('Agent run cancelled.');
-      this.emit(makeAgentEnd(this.spec.id, runId, new Date().getTime(), result.content,
+      const content = result.content;
+      this.emit(makeAgentEnd(this.spec.id, runId, new Date().getTime(), content,
         result.finishReason, result.iterations, result.toolCallCount, result.finishReason === 'limit'));
       return {
         runId: runId,
         agentId: this.spec.id,
-        content: result.content,
+        content: content,
         finishReason: result.finishReason,
         iterations: result.iterations,
         toolCallCount: result.toolCallCount,

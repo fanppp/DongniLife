@@ -2,11 +2,11 @@
 // 扩展点：事件类型、payload schema、记忆提炼规则、生命周期、Goal 状态机与主动触发策略。
 // 本文件只依赖公共契约与确定性评分，不依赖旅游 Agent、行程存储或任何平台 API。
 
-import { PI_CONFIRMATION_USER_CONFIRMED, PI_CONTRACT_SCHEMA_VERSION, PI_DOMAIN_TRAVEL, PI_FORMATION_EXPLICIT,
-  PI_FORMATION_STATE_DERIVED, PI_GOAL_ABANDONED, PI_GOAL_ACTIVE, PI_GOAL_COMPLETED, PI_GOAL_CONFIRMED, PI_GOAL_PLANNING,
-  PI_MEMORY_GOAL, PI_MEMORY_STATE, PI_NAMESPACE_TRAVEL_AGENT, PI_PURPOSE_CREATE_EVENT, PI_PURPOSE_DERIVE_MEMORY,
-  PI_PURPOSE_PERSONALIZE_RECOMMENDATION, PI_PURPOSE_SHARE_WITH_AGENT, PI_PURPOSE_STORE_EVIDENCE, PI_SENSITIVITY_PERSONAL,
-  PI_STRATEGY_MODE_SHADOW, PI_STRATEGY_OPPORTUNITY, PI_STRATEGY_STATE, PI_SUBJECT_SELF } from '../../contracts/PiContractValues';
+import { PI_CONFIRMATION_USER_CONFIRMED, PI_CONFIRMATION_USER_CORRECTED, PI_CONTRACT_SCHEMA_VERSION, PI_DOMAIN_TRAVEL,
+  PI_FORMATION_EXPLICIT, PI_FORMATION_STATE_DERIVED, PI_GOAL_ABANDONED, PI_GOAL_ACTIVE, PI_GOAL_COMPLETED, PI_GOAL_CONFIRMED,
+  PI_GOAL_PLANNING, PI_MEMORY_GOAL, PI_MEMORY_PREFERENCE, PI_MEMORY_STATE, PI_NAMESPACE_TRAVEL_AGENT, PI_PURPOSE_CREATE_EVENT,
+  PI_PURPOSE_DERIVE_MEMORY, PI_PURPOSE_PERSONALIZE_RECOMMENDATION, PI_PURPOSE_SHARE_WITH_AGENT, PI_PURPOSE_STORE_EVIDENCE,
+  PI_SENSITIVITY_PERSONAL, PI_STRATEGY_MODE_SHADOW, PI_STRATEGY_OPPORTUNITY, PI_STRATEGY_STATE, PI_SUBJECT_SELF } from '../../contracts/PiContractValues';
 import { piBaseCandidate } from '../../contracts/PiContractTypes';
 import type { PiEventInput, PiEvaluationPolicy, PiGoal, PiMemoryCandidateInput, PiProactiveCandidate, PiProactiveStrategy, PiTrigger, PiTriggerContext } from '../../contracts/PiContractTypes';
 import { PI_GOAL_TRANSITION, PI_GOAL_UPSERT, piEmptyEventInputs } from '../PiDomainAdapter';
@@ -25,9 +25,17 @@ export const PI_TRAVEL_TRIP_CHANGED: string = 'travel.trip_changed';
 export const PI_TRAVEL_TRIP_STARTED: string = 'travel.trip_started';
 export const PI_TRAVEL_TRIP_COMPLETED: string = 'travel.trip_completed';
 export const PI_TRAVEL_TRIP_CANCELLED: string = 'travel.trip_cancelled';
+/** 用户明确表达或纠正的长期旅行偏好，例如“以后旅行都十点出门”。 */
+export const PI_TRAVEL_PREFERENCE_EXPRESSED: string = 'travel.preference_expressed';
 
 export const PI_TRAVEL_RECORD_TRIP_CONFIRMED: string = 'trip.confirmed';
 export const PI_TRAVEL_RECORD_TRIP_CANCELLED: string = 'trip.cancelled';
+export const PI_TRAVEL_RECORD_PREFERENCE_EXPRESSED: string = 'preference.expressed';
+
+/** 偏好记忆的谓词前缀，后面接偏好键；同一键的新表达取代旧值。 */
+export const PI_TRAVEL_PREDICATE_PREFERENCE: string = 'travel.preference.';
+const PI_TRAVEL_PREFERENCE_CONTEXT_KEY: string = 'travel-preference';
+const PI_TRAVEL_PREFERENCE_SOURCE_PREFIX: string = 'travel-preference:';
 
 export const PI_TRAVEL_STRATEGY_STATE: string = 'travel.state.trip_upcoming';
 export const PI_TRAVEL_STRATEGY_OPPORTUNITY: string = 'travel.opportunity.destination_intent';
@@ -56,6 +64,14 @@ export interface PiTripPayload {
 interface PiTripRaw { tripId?: string; destination?: string; startDate?: string; endDate?: string; bookingStatus?: string;
   travelers?: string[]; interests?: string[]; constraints?: string[]; itineraryRefs?: string[]; }
 interface PiDestinationRaw { destination?: string; }
+/** 用户表达的旅行偏好：偏好键、取值、给用户看的说明，以及是否为纠正。 */
+export interface PiTravelPreferencePayload {
+  key: string;
+  value: string;
+  text: string;
+  corrected: boolean;
+}
+interface PiTravelPreferenceRaw { key?: string; value?: string; text?: string; corrected?: boolean; }
 
 function validLocalDate(text: string): boolean {
   if (!DATE_PATTERN.test(text)) return false;
@@ -115,6 +131,34 @@ export function piTripCancelledRecord(tripId: string, destination: string, start
   return record;
 }
 
+/** 偏好键对应的来源键：同一键的新表达覆盖旧来源，旧值随之退出有效记忆。 */
+export function piTravelPreferenceSourceKey(key: string): string {
+  return PI_TRAVEL_PREFERENCE_SOURCE_PREFIX + key;
+}
+
+/** 用户表达或纠正旅行偏好的中立构造点；旅游 Agent 的偏好工具经这里进入公共契约。 */
+export function piTravelPreferenceRecord(key: string, value: string, text: string, corrected: boolean,
+  occurredAt: string): PiDomainBusinessRecord {
+  const preference: PiTravelPreferencePayload = { key: key, value: value, text: text, corrected: corrected };
+  const record: PiDomainBusinessRecord = { domain: PI_DOMAIN_TRAVEL, kind: PI_TRAVEL_RECORD_PREFERENCE_EXPRESSED,
+    recordId: piTravelPreferenceSourceKey(key), revision: occurredAt, occurredAt: occurredAt, recordedAt: occurredAt,
+    attributes: JSON.stringify(preference) };
+  return record;
+}
+
+/** 逐字段校验偏好表达；键或内容缺失时返回 null，不形成记忆。 */
+export function piParseTravelPreference(payload: string): PiTravelPreferencePayload | null {
+  let raw: PiTravelPreferenceRaw;
+  try { raw = JSON.parse(payload) as PiTravelPreferenceRaw; } catch (_) { return null; }
+  if (raw === null || typeof raw !== 'object') return null;
+  const key = typeof raw.key === 'string' ? raw.key.trim() : '';
+  const value = typeof raw.value === 'string' ? raw.value.trim() : '';
+  const text = typeof raw.text === 'string' ? raw.text.trim() : '';
+  if (key.length === 0 || value.length === 0 || text.length === 0) return null;
+  const preference: PiTravelPreferencePayload = { key: key, value: value, text: text, corrected: raw.corrected === true };
+  return preference;
+}
+
 /** 逐字段校验行程 payload；任何缺失或非法字段都返回 null，调用方不得把它写入 active Memory。 */
 export function piParseTripPayload(payload: string): PiTripPayload | null {
   let raw: PiTripRaw;
@@ -145,8 +189,8 @@ function tripEvent(record: PiDomainBusinessRecord, trip: PiTripPayload, eventTyp
 const TRAVEL_DEFINITION: PiDomainDefinition = { domainId: PI_DOMAIN_TRAVEL, schemaVersion: PI_CONTRACT_SCHEMA_VERSION,
   eventTypes: [PI_TRAVEL_CONTENT_VIEWED, PI_TRAVEL_PLACE_SEARCHED, PI_TRAVEL_PLACE_SAVED, PI_TRAVEL_TRANSPORT_CONSIDERED,
     PI_TRAVEL_BOOKING_OBSERVED, PI_TRAVEL_TRIP_PROPOSED, PI_TRAVEL_TRIP_CONFIRMED, PI_TRAVEL_TRIP_CHANGED,
-    PI_TRAVEL_TRIP_STARTED, PI_TRAVEL_TRIP_COMPLETED, PI_TRAVEL_TRIP_CANCELLED],
-  memoryPredicates: [PI_TRAVEL_PREDICATE_TRIP, PI_TRAVEL_PREDICATE_TRIP_STATUS],
+    PI_TRAVEL_TRIP_STARTED, PI_TRAVEL_TRIP_COMPLETED, PI_TRAVEL_TRIP_CANCELLED, PI_TRAVEL_PREFERENCE_EXPRESSED],
+  memoryPredicates: [PI_TRAVEL_PREDICATE_TRIP, PI_TRAVEL_PREDICATE_TRIP_STATUS, PI_TRAVEL_PREDICATE_PREFERENCE],
   sensitivity: PI_SENSITIVITY_PERSONAL, purposes: travelPurposes() };
 
 function piTripIdOfEvent(event: PiDomainEvent): string {
@@ -175,6 +219,17 @@ export class PiTravelDomain implements PiDomainAdapter {
   definition(): PiDomainDefinition { return TRAVEL_DEFINITION; }
 
   mapBusinessRecord(record: PiDomainBusinessRecord): PiEventInput[] {
+    if (record.kind === PI_TRAVEL_RECORD_PREFERENCE_EXPRESSED) {
+      const preference = piParseTravelPreference(record.attributes);
+      if (preference === null) return piEmptyEventInputs();
+      const sourceKey = piTravelPreferenceSourceKey(preference.key);
+      const input: PiEventInput = { namespace: PI_NAMESPACE_TRAVEL_AGENT, idempotencyKey: sourceKey,
+        domain: PI_DOMAIN_TRAVEL, eventType: PI_TRAVEL_PREFERENCE_EXPRESSED, subjectRef: PI_SUBJECT_SELF, actorRef: PI_SUBJECT_SELF,
+        content: preference.text, occurredAt: record.occurredAt, recordedAt: record.recordedAt, confidence: 1,
+        sensitivity: PI_SENSITIVITY_PERSONAL, purposes: travelPurposes(),
+        payloadVersion: PI_CONTRACT_SCHEMA_VERSION, payload: JSON.stringify(preference), objectRefs: [sourceKey] };
+      return [input];
+    }
     const trip = piParseTripPayload(record.attributes);
     if (trip === null) return piEmptyEventInputs();
     if (record.kind === PI_TRAVEL_RECORD_TRIP_CONFIRMED) {
@@ -200,10 +255,25 @@ export class PiTravelDomain implements PiDomainAdapter {
     return 'source_recorded';
   }
 
-  /** 单次浏览或搜索只保留为行为事件；只有用户确认的行程才形成 Goal 与 State 记忆。 */
+  /** 单次浏览或搜索只保留为行为事件；用户确认的行程与明确表达的偏好才形成记忆。 */
   formCandidates(event: PiDomainEvent): PiMemoryCandidateInput[] {
     const candidates: PiMemoryCandidateInput[] = [];
     if (event.subjectRef !== PI_SUBJECT_SELF) return candidates;
+    if (event.eventType === PI_TRAVEL_PREFERENCE_EXPRESSED) {
+      const preference = piParseTravelPreference(event.payload);
+      if (preference === null) return candidates;
+      const validity = this.validity(PI_MEMORY_PREFERENCE, event);
+      // 纠正携带用户的明确表达，优先于此前推断或确认的旧值；同一偏好键只保留一个当前值。
+      const expressed: PiMemoryCandidateInput = { memoryType: PI_MEMORY_PREFERENCE, domain: PI_DOMAIN_TRAVEL,
+        subjectRef: PI_SUBJECT_SELF, predicate: PI_TRAVEL_PREDICATE_PREFERENCE + preference.key,
+        contextKey: PI_TRAVEL_PREFERENCE_CONTEXT_KEY, value: preference.value, content: preference.text,
+        formationMode: PI_FORMATION_EXPLICIT, confirmation: preference.corrected ? PI_CONFIRMATION_USER_CORRECTED :
+          PI_CONFIRMATION_USER_CONFIRMED, confidence: event.confidence,
+        validFrom: validity.validFrom, validUntil: validity.validUntil, sensitivity: PI_SENSITIVITY_PERSONAL,
+        purposes: travelPurposes(), derivation: 'travel.preference/v1' };
+      candidates.push(expressed);
+      return candidates;
+    }
     if (event.eventType !== PI_TRAVEL_TRIP_CONFIRMED && event.eventType !== PI_TRAVEL_TRIP_CHANGED) return candidates;
     const trip = piParseTripPayload(event.payload);
     if (trip === null) return candidates;

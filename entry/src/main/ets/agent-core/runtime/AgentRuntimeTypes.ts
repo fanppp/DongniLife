@@ -34,6 +34,9 @@ export interface AgentRuntimeSpec {
    * 由各 Agent 在自己的 spec 里声明，新增 Agent 想用 MCP 只加这一行，不改 Runtime。
    */
   mcpTools?: string[];
+  presentResult?: (content: string, facts: AgentToolFact[]) => string;
+  missingToolPrompt?: (message: string) => string;
+  handleDirectRequest?: (context: RuntimeToolContext) => Promise<string | null>;
 }
 
 /**
@@ -45,6 +48,8 @@ export function copyAgentRuntimeSpec(spec: AgentRuntimeSpec): AgentRuntimeSpec {
   return {
     systemPrompt: spec.systemPrompt, model: spec.model, maxTokens: spec.maxTokens, temperature: spec.temperature,
     maxIterations: spec.maxIterations, stream: spec.stream, tools: spec.tools.slice(), plugins: spec.plugins.slice(),
+    presentResult: spec.presentResult, handleDirectRequest: spec.handleDirectRequest,
+    missingToolPrompt: spec.missingToolPrompt,
     toolTimeoutMs: spec.toolTimeoutMs, mcpTools: spec.mcpTools === undefined ? undefined : spec.mcpTools.slice()
   };
 }
