@@ -10,7 +10,13 @@ import {
   CloudToolCall
 } from '../../ports/model/CloudModelPort';
 import { CloudModelConfig } from '../../utils/CloudModelClient';
-import { ChatTool, ChatToolExecutionContext } from '../../utils/ChatToolRegistry';
+import {
+  ChatTool,
+  ChatToolExecutionContext,
+  chatToolErrorPayload,
+  normalizeChatToolOutcome,
+  normalizeToolArguments
+} from '../../utils/ChatToolRegistry';
 import { AgentSessionStore } from './AgentAdapterTypes';
 import { ChatMessage, CHAT_MESSAGE_KIND_CHAT, createChatMessage } from '../../domain/chat/ChatSessionTypes';
 import { ModelPort, ModelRequest, ModelResponse, ModelStreamListener, ModelToolDefinition, ModelToolCall } from '../../agent-core/ports/AgentPorts';
@@ -178,14 +184,19 @@ export class ChatToolRuntimeAdapter implements RuntimeTool {
 
     async execute(callId: string, argumentsText: string, token: CancellationToken): Promise<RuntimeToolResult> {
     token.throwIfCancelled();
+    let normalized = normalizeToolArguments(argumentsText);
+    if (!normalized.ok) {
+      let invalid: RuntimeToolResult = { content: chatToolErrorPayload(normalized.error), success: false, terminal: false };
+      return invalid;
+    }
     let context: ChatToolExecutionContext = { filesDir: this.context.filesDir, sessionId: this.context.sessionId,
         userMessage: this.context.userMessage, imageDataUrls: this.context.imageDataUrls, imagePaths: this.context.imagePaths, cancellation: token,
         runId: this.context.runId, traceId: this.context.traceId, userId: this.context.userId, toolCallId: callId };
-    let content = await this.tool.execute(argumentsText, context);
+    let outcome = normalizeChatToolOutcome(await this.tool.execute(normalized.normalizedArgs, context));
     token.throwIfCancelled();
     let terminal = this.tool.terminalResultMessage !== undefined &&
-      this.tool.terminalResultMessage(content) !== null;
-    return { content: content, success: true, terminal: terminal };
+      this.tool.terminalResultMessage(outcome.content) !== null;
+    return { content: outcome.content, success: !outcome.isError, terminal: terminal };
   }
 }
 

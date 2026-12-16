@@ -33,7 +33,8 @@ export class RuntimeAlertSink implements RuntimeEventSink {
   private alerts: RuntimeAlert[] = [];
 
   onEvent(event: RuntimeEvent): void {
-    if (event.kind !== 'error' && event.kind !== 'checkpoint_error' && event.kind !== 'mcp_dispose_error') {
+    if (event.kind !== 'error' && event.kind !== 'checkpoint_error' && event.kind !== 'mcp_dispose_error' &&
+      event.kind !== 'run_loop_detected') {
       return;
     }
     this.alerts.push({ traceId: event.traceId === undefined ? event.scope.traceId : event.traceId,

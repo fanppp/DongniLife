@@ -6,7 +6,7 @@ import {
 import { IndexedEvent, QueryOptions, QueryResult } from '../../datamanager/DataManagerTypes';
 import { AppLogger } from '../../utils/AppLogger';
 import { CHAT_REACT_EMPTY_CONTENT_MESSAGE } from '../../utils/ChatReactAgent';
-import { ChatToolExecutionContext, ChatToolRegistry } from '../../utils/ChatToolRegistry';
+import { ChatToolExecutionContext, ChatToolOutcome, ChatToolRegistry } from '../../utils/ChatToolRegistry';
 import { CloudChatMessage, CloudModelClient, CloudModelConfig } from '../../utils/CloudModelClient';
 import { formatLocalDateKey, localWeekdayLabel, offsetLocalDate, weekRangeTextFromDate } from '../../utils/DateUtils';
 import { cachedUserProfilePromptBlock } from '../../utils/UserProfilePrompt';
@@ -138,7 +138,7 @@ export class PersonalMemoryAgentService {
       return result;
     });
     let executeQuery = tool.execute;
-    tool.execute = async (argsText: string, toolContext: ChatToolExecutionContext): Promise<string> => {
+    tool.execute = async (argsText: string, toolContext: ChatToolExecutionContext): Promise<string | ChatToolOutcome> => {
       await this.requireAuthorized(context);
       let result = await executeQuery(argsText, toolContext);
       await this.requireAuthorized(context);

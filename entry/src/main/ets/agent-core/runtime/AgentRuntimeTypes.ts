@@ -78,6 +78,13 @@ export interface AgentRunResult {
   toolFacts: AgentToolFact[];
 }
 
+export const FINISH_REASON_LIMIT: string = 'limit';
+export const FINISH_REASON_LOOP_DETECTED: string = 'loop_detected';
+
+export function isInconclusiveFinishReason(finishReason: string): boolean {
+  return finishReason === FINISH_REASON_LIMIT || finishReason === FINISH_REASON_LOOP_DETECTED;
+}
+
 export interface AgentConcurrencyPort {
   acquire(userId: string, agentId: string, cancellation?: CancellationToken,
     operationId?: string, parentOperationId?: string): Promise<() => void>;

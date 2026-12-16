@@ -265,6 +265,7 @@ export function createHealthMealTools(service: () => HealthMealToolPort, history
       '都无法确定时返回 need=meal_time，这时要向用户询问大概几点吃的。' +
       '图片由系统自动附加（含本轮之前用户发过的照片）。疑似重复会等待用户在App弹窗确认，不能自行跳过。',
     parameters: { type: 'object', properties: properties, required: ['foods'], additionalProperties: false } as HealthSchema,
+    timeoutMs: 0,
     execute: async (text: string, context: ChatToolExecutionContext): Promise<string> => {
       try {
         const args = JSON.parse(text) as HealthMealArguments;

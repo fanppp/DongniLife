@@ -1,9 +1,11 @@
 import { AgentPluginContext, PluginHost } from './AgentPlugin';
 import { CancellationToken, RunCancellationToken } from './CancellationToken';
+import { LOOP_CALL_BLOCKED_MESSAGE, LoopGuard } from './LoopGuard';
 import {
   AgentRuntimeSpec,
   AgentRunResult,
   AgentToolFact,
+  FINISH_REASON_LOOP_DETECTED,
   RuntimeEvent,
   RuntimeMessage,
   RuntimeTool,
@@ -70,11 +72,15 @@ export class AgentLoop {
   async run(messages: RuntimeMessage[], spec: AgentRuntimeSpec,
     pluginContext: AgentPluginContext, token: CancellationToken,
     toolContext: RuntimeToolContext, checkpoint?: AgentCheckpoint): Promise<AgentRunResult> {
+    if (!Number.isSafeInteger(spec.maxIterations) || spec.maxIterations < 1) {
+      throw new Error('Invalid agent runtime spec: maxIterations must be a positive integer.');
+    }
     let context = messages.slice();
     let finalContent = '';
     let toolCallCount = checkpoint === undefined ? 0 : checkpoint.toolCallCount;
     // 任务事实账本：只记工具真实返回，不信模型文本。resume 时从 checkpoint 后重新累计。
     let toolFacts: AgentToolFact[] = [];
+    let guard = new LoopGuard();
     let finishReason = 'stop';
     let iterations = 0;
     let firstIteration = checkpoint === undefined ? 1 : checkpoint.iteration + 1;
@@ -110,8 +116,13 @@ export class AgentLoop {
           toolCallId: call.toolCallId, toolName: call.toolName, argumentsText: call.argumentsText });
         let tool = toolByName(spec.tools, call.toolName);
         let result: RuntimeToolResult;
+        let blocked = tool !== null && guard.shouldBlock(call.toolName, call.argumentsText);
         if (tool === null) {
           result = { content: 'Unknown tool: ' + call.toolName, success: false, terminal: false };
+        } else if (blocked) {
+          result = { content: LOOP_CALL_BLOCKED_MESSAGE, success: false, terminal: false };
+          this.deps.emit({ kind: 'tool_blocked', scope: pluginContext.scope, iteration: iterations,
+            toolCallId: call.toolCallId, toolName: call.toolName, argumentsText: call.argumentsText });
         } else {
           // 工具异常/超时不终结整轮：作为失败结果回灌模型，由模型决定澄清提问或换路。
           try {
@@ -131,6 +142,8 @@ export class AgentLoop {
         toolFacts.push({ toolName: call.toolName, toolCallId: call.toolCallId,
           success: output.success, content: TOOL_FACT_CONTENT_MAX < output.content.length ?
             output.content.substring(0, TOOL_FACT_CONTENT_MAX) : output.content });
+        if (blocked) guard.recordBlocked();
+        else guard.recordResult(call.toolName, call.argumentsText, output.success, output.content);
         this.deps.emit({ kind: 'tool_end', scope: pluginContext.scope, iteration: iterations,
           toolCallId: call.toolCallId, toolName: call.toolName, argumentsText: call.argumentsText,
           content: output.content, success: output.success, terminal: output.terminal, durationMs: 0 });
@@ -142,6 +155,11 @@ export class AgentLoop {
       this.deps.emit({ kind: 'turn_end', scope: pluginContext.scope, iteration: iterations });
       if (shouldTerminate) {
         finishReason = 'tool_terminal';
+        break;
+      }
+      if (guard.endIteration()) {
+        finishReason = FINISH_REASON_LOOP_DETECTED;
+        this.deps.emit({ kind: 'run_loop_detected', scope: pluginContext.scope, iteration: iterations });
         break;
       }
       let checkpointId = await this.saveCheckpoint(context, pluginContext.scope, iterations, toolCallCount, finishReason);

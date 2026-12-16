@@ -3,12 +3,12 @@ import { buildAssistantStreamingRenderContent, buildChatToolTraceLine, createCha
   chatMessageImagePaths } from '../../domain/chat/ChatSessionTypes';
 import { ChatStreamPersistencePort } from '../../ports/chat/ChatStreamPersistencePort';
 import { ChatOrchestratorEvent } from '../../ports/chat/ChatOrchestratorPort';
-import { cancelledChatContent } from './ChatRunProjection';
+import { cancelledChatContent, unfinishedChatContent } from './ChatRunProjection';
 import { buildChatActionCardBlock, ChatCardAction } from '../../domain/chat/ChatActionCard';
 import { MainChatExecutionPort } from '../../ports/chat/MainChatExecutionPort';
 import { ChatRunStatePort } from '../../ports/chat/ChatRunStatePort';
 import { CloudChatMessage } from '../../ports/model/CloudModelPort';
-import { AgentRunResult } from '../../agent-core/runtime/AgentRuntimeTypes';
+import { AgentRunResult, FINISH_REASON_LOOP_DETECTED, isInconclusiveFinishReason } from '../../agent-core/runtime/AgentRuntimeTypes';
 import { ChatPreparationPort, ChatTurnPort, MainChatStreamFailureCallbacks,
   MainChatTurnCallbacks } from '../../ports/chat/ChatTurnPort';
 
@@ -71,7 +71,12 @@ export class MainChatStreamRun implements ChatTurnPort {
       }
     });
     this.runState.requireActive(this.generation);
-    this.finishResponse(result.content);
+    let streamed = this.stream.snapshot().content.length > 0 ? this.stream.renderContent() : result.content;
+    if (isInconclusiveFinishReason(result.finishReason)) {
+      this.persistFinal(unfinishedChatContent(streamed, result.finishReason === FINISH_REASON_LOOP_DETECTED));
+    } else {
+      this.finishResponse(result.content);
+    }
     let finishReason = result.finishReason.length > 0 ? '\nfinish_reason: ' + result.finishReason : '';
     log('ReAct 云端聊天返回：\n' + result.content + finishReason);
     return result;
@@ -91,7 +96,9 @@ export class MainChatStreamRun implements ChatTurnPort {
   trace(): string[] { return this.stream.snapshot().toolTraceLines; }
   cancelledContent(timedOut: boolean): string { return cancelledChatContent(this.stream.renderContent(), timedOut); }
   finishResponse(response: string): void {
-    let content = this.stream.snapshot().content.length > 0 ? this.stream.renderContent() : response;
+    this.persistFinal(this.stream.snapshot().content.length > 0 ? this.stream.renderContent() : response);
+  }
+  private persistFinal(content: string): void {
     this.persistence.finish(this.sessionId, this.messageId, content, this.trace());
   }
   finishCancelled(timedOut: boolean): void {

@@ -19,12 +19,17 @@ export interface ChatToolExecutionContext {
   userId?: string;
 }
 
+export interface ChatToolOutcome {
+  content: string;
+  isError: boolean;
+}
+
 export interface ChatTool {
   name: string;
   description: string;
   parameters: Object;
   strict?: boolean;
-  execute: (argsText: string, context: ChatToolExecutionContext) => Promise<string>;
+  execute: (argsText: string, context: ChatToolExecutionContext) => Promise<string | ChatToolOutcome>;
   /**
    * 判断工具结果是否代表本轮聊天必须终止的用户意图。终止后不再把结果交给模型重试，
    * 适用于用户明确拒绝或取消具有真实设备副作用的操作。
@@ -48,15 +53,19 @@ export interface ChatToolExecutionResult {
   terminalMessage: string;
 }
 
-interface ChatToolArgumentValidation {
+export interface ChatToolArgumentValidation {
   ok: boolean;
   normalizedArgs: string;
   error: string;
 }
 
-interface ChatToolErrorPayload {
+export interface ChatToolErrorPayload {
   ok: boolean;
   error: string;
+}
+
+interface ChatToolFailureProbe {
+  ok?: boolean;
 }
 
 const MAX_TOOL_RESULT_LENGTH: number = 4000;
@@ -97,7 +106,7 @@ export class ChatToolRegistry {
   async executeToolCall(toolCall: CloudToolCall, context: ChatToolExecutionContext): Promise<ChatToolExecutionResult> {
     let toolName = toolCall.function.name;
     let argsText = toolCall.function.arguments === undefined ? '' : toolCall.function.arguments;
-    let normalized = this.validateArguments(argsText);
+    let normalized = normalizeToolArguments(argsText);
     if (!normalized.ok) {
       return this.errorResult(toolName, toolCall.id, normalized.normalizedArgs, normalized.error);
     }
@@ -108,17 +117,17 @@ export class ChatToolRegistry {
     }
 
     try {
-      let rawContent = await tool.execute(normalized.normalizedArgs, context);
-      let content = this.truncateResult(rawContent);
+      let outcome = normalizeChatToolOutcome(await tool.execute(normalized.normalizedArgs, context));
+      let content = this.truncateResult(outcome.content);
       let terminalMessage = tool.terminalResultMessage === undefined ? null :
-        tool.terminalResultMessage(rawContent);
+        tool.terminalResultMessage(outcome.content);
       return {
         toolName: toolName,
         toolCallId: toolCall.id,
         argumentsText: normalized.normalizedArgs,
         content: content,
-        traceLine: this.buildTraceLine(toolName, normalized.normalizedArgs, rawContent),
-        success: true,
+        traceLine: this.buildTraceLine(toolName, normalized.normalizedArgs, outcome.content),
+        success: !outcome.isError,
         terminal: terminalMessage !== null,
         terminalMessage: terminalMessage === null ? '' : terminalMessage
       };
@@ -138,35 +147,9 @@ export class ChatToolRegistry {
     return null;
   }
 
-  private validateArguments(argsText: string): ChatToolArgumentValidation {
-    let normalizedArgs = argsText.trim().length === 0 ? '{}' : argsText.trim();
-    try {
-      let parsed = parseJsonCompat<Object | string | number | boolean | null>(normalizedArgs);
-      if (parsed !== null && typeof parsed === 'object') {
-        return {
-          ok: true,
-          normalizedArgs: normalizedArgs,
-          error: ''
-        };
-      }
-      return {
-        ok: false,
-        normalizedArgs: normalizedArgs,
-        error: 'Tool arguments must be a JSON object.'
-      };
-    } catch (e) {
-      let err = e as Error;
-      return {
-        ok: false,
-        normalizedArgs: normalizedArgs,
-        error: 'Tool arguments JSON parse failed: ' + err.message
-      };
-    }
-  }
-
   private errorResult(toolName: string, toolCallId: string, argumentsText: string,
     errorMessage: string): ChatToolExecutionResult {
-    let content = this.errorPayload(errorMessage);
+    let content = chatToolErrorPayload(errorMessage);
     return {
       toolName: toolName,
       toolCallId: toolCallId,
@@ -177,14 +160,6 @@ export class ChatToolRegistry {
       terminal: false,
       terminalMessage: ''
     };
-  }
-
-  private errorPayload(errorMessage: string): string {
-    let payload: ChatToolErrorPayload = {
-      ok: false,
-      error: errorMessage
-    };
-    return stringifyJsonCompat(payload as Object);
   }
 
   private truncateResult(text: string): string {
@@ -201,4 +176,56 @@ export class ChatToolRegistry {
 
 export function createDefaultChatToolRegistry(): ChatToolRegistry {
   return new ChatToolRegistry();
+}
+
+export function normalizeToolArguments(argsText: string): ChatToolArgumentValidation {
+  let normalizedArgs = argsText.trim().length === 0 ? '{}' : argsText.trim();
+  try {
+    let parsed = parseJsonCompat<Object | string | number | boolean | null>(normalizedArgs);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return {
+        ok: true,
+        normalizedArgs: normalizedArgs,
+        error: ''
+      };
+    }
+    return {
+      ok: false,
+      normalizedArgs: normalizedArgs,
+      error: 'Tool arguments must be a JSON object.'
+    };
+  } catch (e) {
+    let err = e as Error;
+    return {
+      ok: false,
+      normalizedArgs: normalizedArgs,
+      error: 'Tool arguments JSON parse failed: ' + err.message
+    };
+  }
+}
+
+export function chatToolErrorPayload(errorMessage: string): string {
+  let payload: ChatToolErrorPayload = {
+    ok: false,
+    error: errorMessage
+  };
+  return stringifyJsonCompat(payload as Object);
+}
+
+export function normalizeChatToolOutcome(raw: string | ChatToolOutcome): ChatToolOutcome {
+  if (typeof raw === 'string') {
+    let outcome: ChatToolOutcome = { content: raw, isError: chatToolContentSignalsFailure(raw) };
+    return outcome;
+  }
+  let explicit: ChatToolOutcome = { content: raw.content, isError: raw.isError };
+  return explicit;
+}
+
+function chatToolContentSignalsFailure(content: string): boolean {
+  try {
+    let probe = parseJsonCompat<ChatToolFailureProbe>(content);
+    return probe !== null && typeof probe === 'object' && probe.ok === false;
+  } catch (_e) {
+    return false;
+  }
 }

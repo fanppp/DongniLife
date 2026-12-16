@@ -5,6 +5,7 @@ import { AgentTargetRegistry } from '../adapters/agent/AgentTargetRegistry';
 import { AgentExecutionTarget, AgentImageAttachments, AgentParentRun, AgentRunResult, AgentTargetDescriptor } from '../adapters/agent/AgentAdapterTypes';
 import { AgentToolFact } from '../domain/agent/AgentTypes';
 import { mealSavedInFacts, MEAL_PENDING_PREFIX, MEAL_RECEIPT_PREFIX } from './health/HealthMealTools';
+import { isInconclusiveFinishReason } from '../agent-core/runtime/AgentRuntimeTypes';
 
 // 主 Agent 编排（设计稿 §4.5）：把 Agent 间转交注册成主 Agent 的一个 ChatTool。
 // 主 Agent 在 ReAct 循环里自主决定何时调用——与 query_events 同构。
@@ -221,11 +222,15 @@ export function createAskAgentTool(registry: AgentTargetRegistry, recentImages?:
         // 转发层权威盖章：卡片来源在离开子智能体边界时定死，不靠主 Agent"原样保留"。
         // 同样在转发层定死"完成事实"：toolFacts 原样带出 + meal_saved 由唯一判定算出，
         // 主 Agent 不必（也不该）从 answer 文本里猜"到底保存了没有"——那正是假完成的来源。
+        if (result.reachedLimit || isInconclusiveFinishReason(result.finishReason)) {
+          return askAgentError('子智能体未能在限定轮数内完成任务，本轮没有产生可用的结果。');
+        }
         let mealSaved = mealSavedInFacts(toolFacts);
+        let answer = result.content.trim().length > 0 ? withoutReceipts(result.content) : '子智能体本轮没有返回文字内容，请以 facts 为准。';
         let payload: AskAgentOkPayload = {
           ok: true,
           agent_id: agentId,
-          answer: stampChatActionCardAgent(withoutReceipts(result.content), agentId),
+          answer: stampChatActionCardAgent(answer, agentId),
           run_id: result.runId,
           facts: toolFacts,
           meal_saved: mealSaved

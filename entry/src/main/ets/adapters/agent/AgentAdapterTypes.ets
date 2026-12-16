@@ -49,7 +49,7 @@ export interface AgentStartEvent extends AgentEventBase {
   registeredTools: string[];
 }
 
-// finishReason 全集：'stop' | 'tool_terminal' | 'limit' | 'cancelled' | 'error'
+// finishReason 全集：'stop' | 'tool_terminal' | 'limit' | 'loop_detected' | 'cancelled' | 'error'
 export interface AgentEndEvent extends AgentEventBase {
   content: string;
   finishReason: string;

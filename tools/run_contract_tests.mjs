@@ -502,16 +502,26 @@ let checkpointStoreSource = await fs.readFile(new URL('../entry/src/main/ets/ada
 checkpointStoreSource = checkpointStoreSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const checkpointStoreCode = stripTypeScriptTypes(`const stringifyJsonCompat = JSON.stringify, parseJsonCompat = JSON.parse; const AtomicTextWriter = { write: (storage, path, content) => storage.writeAtomic(path, content) };\n` + checkpointStoreSource, { mode: 'strip' });
 const { SandboxCheckpointStore } = await import(`data:text/javascript;base64,${Buffer.from(checkpointStoreCode).toString('base64')}`);
+const agentRuntimeTypesSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/AgentRuntimeTypes.ts', import.meta.url), 'utf8');
+const finishReasonsStart = agentRuntimeTypesSource.indexOf('export const FINISH_REASON_LIMIT');
+const finishReasonsEnd = agentRuntimeTypesSource.indexOf('export interface AgentConcurrencyPort');
+assert.ok(finishReasonsStart >= 0 && finishReasonsEnd > finishReasonsStart);
+globalThis.__finishReasons = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(agentRuntimeTypesSource.slice(finishReasonsStart, finishReasonsEnd), { mode: 'strip' })).toString('base64')}`);
+const finishReasonsPrelude = `const FINISH_REASON_LIMIT = ${JSON.stringify(globalThis.__finishReasons.FINISH_REASON_LIMIT)}, ` +
+  `FINISH_REASON_LOOP_DETECTED = ${JSON.stringify(globalThis.__finishReasons.FINISH_REASON_LOOP_DETECTED)}, ` +
+  `isInconclusiveFinishReason = ${globalThis.__finishReasons.isInconclusiveFinishReason.toString()};\n`;
 let agentLoopSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/AgentLoop.ts', import.meta.url), 'utf8');
 agentLoopSource = agentLoopSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const loopGuardSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/LoopGuard.ts', import.meta.url), 'utf8');
 let runtimeCancellationSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/CancellationToken.ts', import.meta.url), 'utf8');
 let retrySource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/orchestration/RetryPolicy.ts', import.meta.url), 'utf8');
 retrySource = retrySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const timeoutSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/orchestration/Timeout.ts', import.meta.url), 'utf8');
-const agentLoopCode = stripTypeScriptTypes(runtimeCancellationSource + '\n' + retrySource + '\n' + timeoutSource +
+const agentLoopCode = stripTypeScriptTypes(finishReasonsPrelude + runtimeCancellationSource + '\n' + retrySource + '\n' + timeoutSource + '\n' + loopGuardSource +
   `\nconst DEFAULT_CHECKPOINT_TTL_MS = 86400000; const runtimeToolDefinitions = tools => tools.map(tool => tool.definition);\n` +
   `const toolByName = (tools, name) => tools.find(tool => tool.definition.name === name) || null;\n` + agentLoopSource, { mode: 'strip' });
-const { AgentLoop, AgentPausedError, RunCancellationToken: LoopCancellationToken, withRetry, DefaultRetryPolicy } = await import(`data:text/javascript;base64,${Buffer.from(agentLoopCode).toString('base64')}`);
+const { AgentLoop, AgentPausedError, RunCancellationToken: LoopCancellationToken, withRetry, DefaultRetryPolicy,
+  LoopGuard: TestLoopGuard, LOOP_CALL_BLOCKED_MESSAGE } = await import(`data:text/javascript;base64,${Buffer.from(agentLoopCode).toString('base64')}`);
 let runRecorderSource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/observability/RunRecorder.ts', import.meta.url), 'utf8');
 runRecorderSource = runRecorderSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { InMemoryRunRecorder: TestRunRecorder, ReplayModelPort: TestReplayModelPort } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(runRecorderSource, { mode: 'strip' })).toString('base64')}`);
@@ -533,8 +543,8 @@ const runtimeTestCode = stripTypeScriptTypes(runtimeCancellationSource + '\n' + 
 const { AgentRuntime: LifecycleTestRuntime } = await import(`data:text/javascript;base64,${Buffer.from(runtimeTestCode).toString('base64')}`);
 const recoveryRegistrySource = await fs.readFile(new URL('../entry/src/main/ets/agent-core/runtime/AgentRecoveryRegistry.ts', import.meta.url), 'utf8');
 const { AgentRecoveryRegistry: TestAgentRecoveryRegistry } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(recoveryRegistrySource, { mode: 'strip' })).toString('base64')}`);
-const realLoopRuntimeCode = stripTypeScriptTypes(runtimeCancellationSource + '\n' + retrySource + '\n' + timeoutSource + '\n' +
-  runControllerSource + `\nconst DEFAULT_CHECKPOINT_TTL_MS = 86400000; const ManagedEventGate = globalThis.__runtimeEventGate; class AgentContextComposer { constructor() {} }\n` +
+const realLoopRuntimeCode = stripTypeScriptTypes(finishReasonsPrelude + runtimeCancellationSource + '\n' + retrySource + '\n' + timeoutSource + '\n' +
+  loopGuardSource + '\n' + runControllerSource + `\nconst DEFAULT_CHECKPOINT_TTL_MS = 86400000; const ManagedEventGate = globalThis.__runtimeEventGate; class AgentContextComposer { constructor() {} }\n` +
   `const runtimeToolDefinitions = tools => tools.map(tool => tool.definition), toolByName = () => null;\n` +
   `const withScopeTrace = event => event, stableTextHash = () => '';\n` + agentLoopSource + '\n' + runtimeWithoutImports, { mode: 'strip' });
 const { AgentRuntime: RealLoopTestRuntime } = await import(`data:text/javascript;base64,${Buffer.from(realLoopRuntimeCode).toString('base64')}`);
@@ -542,10 +552,17 @@ let cloudAdapterSource = await fs.readFile(new URL('../entry/src/main/ets/adapte
 cloudAdapterSource = cloudAdapterSource.slice(cloudAdapterSource.indexOf('export class CloudModelPortAdapter'),
   cloudAdapterSource.indexOf('export class ChatToolRuntimeAdapter'));
 const { CloudModelPortAdapter: TestCloudModelPortAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(cloudAdapterSource, { mode: 'strip' })).toString('base64')}`);
+let chatToolRegistrySource = await fs.readFile(new URL('../entry/src/main/ets/utils/ChatToolRegistry.ets', import.meta.url), 'utf8');
+chatToolRegistrySource = chatToolRegistrySource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const testChatToolRegistry = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\n' + chatToolRegistrySource, { mode: 'strip' })).toString('base64')}`);
+globalThis.__chatToolRegistry = testChatToolRegistry;
 let runtimeToolSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/AgentRuntimeAdapters.ets', import.meta.url), 'utf8');
 runtimeToolSource = runtimeToolSource.slice(runtimeToolSource.indexOf('export class ChatToolRuntimeAdapter'),
   runtimeToolSource.indexOf('export class AgentSessionRuntimeAdapter'));
-const { ChatToolRuntimeAdapter: TestChatToolRuntimeAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(runtimeToolSource, { mode: 'strip' })).toString('base64')}`);
+const chatToolAdapterPrelude = 'const normalizeToolArguments = globalThis.__chatToolRegistry.normalizeToolArguments, ' +
+  'chatToolErrorPayload = globalThis.__chatToolRegistry.chatToolErrorPayload, ' +
+  'normalizeChatToolOutcome = globalThis.__chatToolRegistry.normalizeChatToolOutcome;\n';
+const { ChatToolRuntimeAdapter: TestChatToolRuntimeAdapter } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatToolAdapterPrelude + runtimeToolSource, { mode: 'strip' })).toString('base64')}`);
 let askAgentSource = await fs.readFile(new URL('../entry/src/main/ets/agents/AgentHostTool.ets', import.meta.url), 'utf8');
 askAgentSource = askAgentSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 // 共享：mealSavedInFacts 真实现（AgentHostTool 转交路径用它算 meal_saved；Index 直达链路同源）。
@@ -557,7 +574,8 @@ const mealSavedInFactsCode = stripTypeScriptTypes(mealToolsSource.slice(msStart,
 globalThis.__mealSavedInFacts = (await import(`data:text/javascript;base64,${Buffer.from(mealSavedInFactsCode).toString('base64')}`)).mealSavedInFacts;
 const mealNotePrefix = name => { const matched = new RegExp(`export const ${name}: string = '([^']+)';`).exec(mealToolsSource); assert.ok(matched !== null, `${name} is declared once in the meal tools`); return matched[1]; };
 const askAgentCode = stripTypeScriptTypes(ACTION_CARD_PRELUDE + `const parseJsonCompat = JSON.parse, stringifyJsonCompat = JSON.stringify;\nconst mealSavedInFacts = globalThis.__mealSavedInFacts;\n` +
-  `const MEAL_RECEIPT_PREFIX = ${JSON.stringify(mealNotePrefix('MEAL_RECEIPT_PREFIX'))}, MEAL_PENDING_PREFIX = ${JSON.stringify(mealNotePrefix('MEAL_PENDING_PREFIX'))};\n` + askAgentSource, { mode: 'strip' });
+  `const MEAL_RECEIPT_PREFIX = ${JSON.stringify(mealNotePrefix('MEAL_RECEIPT_PREFIX'))}, MEAL_PENDING_PREFIX = ${JSON.stringify(mealNotePrefix('MEAL_PENDING_PREFIX'))};\n` +
+  `const isInconclusiveFinishReason = globalThis.__finishReasons.isInconclusiveFinishReason;\n` + askAgentSource, { mode: 'strip' });
 const { createAskAgentTool, buildAgentRoutingPromptBlock } = await import(`data:text/javascript;base64,${Buffer.from(askAgentCode).toString('base64')}`);
 let agentTargetSource = await fs.readFile(new URL('../entry/src/main/ets/adapters/agent/RuntimeAgentTarget.ets', import.meta.url), 'utf8');
 let workspaceSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/AgentWorkspaceService.ets', import.meta.url), 'utf8');
@@ -581,8 +599,9 @@ const { PlannerTestViewModel: TestPlannerTestViewModel } = await import(`data:te
 let avatarVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/avatar/MainAvatarViewModel.ets', import.meta.url), 'utf8');
 avatarVmSource = avatarVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const { MainAvatarViewModel: TestMainAvatarViewModel } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(avatarVmSource, { mode: 'strip' })).toString('base64')}`);
-const chatRunProjectionSource = await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatRunProjection.ets', import.meta.url), 'utf8');
-const { cancelledChatContent, chatSnapshotImageFromLog } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(chatRunProjectionSource, { mode: 'strip' })).toString('base64')}`);
+const chatRunProjectionSource = (await fs.readFile(new URL('../entry/src/main/ets/services/chat/ChatRunProjection.ets', import.meta.url), 'utf8'))
+  .replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
+const { cancelledChatContent, chatSnapshotImageFromLog, unfinishedChatContent } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes('const buildChatActionCardBlock = globalThis.__actionCard.buildChatActionCardBlock;\n' + chatRunProjectionSource, { mode: 'strip' })).toString('base64')}`);
 let agentVmSource = await fs.readFile(new URL('../entry/src/main/ets/services/agent/MainAgentViewModel.ets', import.meta.url), 'utf8');
 agentVmSource = agentVmSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
 const agentCancelledSource = await fs.readFile(new URL('../entry/src/main/ets/domain/agent/AgentOperationCancelledError.ets', import.meta.url), 'utf8');
@@ -941,7 +960,10 @@ const projectionCode = stripTypeScriptTypes(`const createEmptyChatStreamDisplayS
   `const splitAssistantThinkingContent = text => ({ content: text, thinkingContent: '' });\n` + projectionSource, { mode: 'strip' });
 const { projectChatMessages, ChatDisplayViewModel } = await import(`data:text/javascript;base64,${Buffer.from(projectionCode).toString('base64')}`);
 streamViewModelSource = streamViewModelSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
-const streamViewModelCode = stripTypeScriptTypes(ACTION_CARD_PRELUDE + chatModeSource + '\n' + voiceTypesSource + '\n' + sessionTypesSource + '\n' + chatRunProjectionSource + '\n' + streamViewModelSource, { mode: 'strip' });
+const streamViewModelCode = stripTypeScriptTypes(ACTION_CARD_PRELUDE +
+  'const FINISH_REASON_LOOP_DETECTED = globalThis.__finishReasons.FINISH_REASON_LOOP_DETECTED, ' +
+  'isInconclusiveFinishReason = globalThis.__finishReasons.isInconclusiveFinishReason;\n' +
+  chatModeSource + '\n' + voiceTypesSource + '\n' + sessionTypesSource + '\n' + chatRunProjectionSource + '\n' + streamViewModelSource, { mode: 'strip' });
 const { MainChatStreamViewModel, MainChatStreamRun } = await import(`data:text/javascript;base64,${Buffer.from(streamViewModelCode).toString('base64')}`);
 let contextBudgetSource = await fs.readFile(new URL('../entry/src/main/ets/domain/chat/ChatContextBudget.ets', import.meta.url), 'utf8');
 contextBudgetSource = contextBudgetSource.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];\s*/g, '');
@@ -11603,6 +11625,153 @@ class NutritionSummaryService { ${pick('emptyStats')} ${pick('computeStats')} ${
     assert.ok(timers.slice(0, timersBeforeResume).every(timer => timer.cancelled), 'the old deadline timer is replaced');
     unblockResume();
     assert.equal((await longPause).termination, 'completed', 'a long pause does not end in deadline_exceeded');
+  }],
+
+  ['AGENT-OUTCOME-01 runtime adapter derives success from the real tool outcome instead of assuming success', async () => {
+    const run = async (execute, args = '{}') => {
+      const tool = { name: 'record', description: '', parameters: {}, execute };
+      const result = await new TestChatToolRuntimeAdapter(tool, { filesDir: '', sessionId: 's', userMessage: '' })
+        .execute('call', args, new LoopCancellationToken());
+      let payload;
+      try { payload = JSON.parse(result.content); } catch { payload = result.content; }
+      return { success: result.success, content: result.content, payload };
+    };
+    assert.equal((await run(async () => JSON.stringify({ ok: false, error: '缺少热量' }))).success, false, '{ok:false} string is a failure');
+    assert.equal((await run(async () => JSON.stringify({ ok: true, id: 'meal-1' }))).success, true);
+    assert.equal((await run(async () => 'plain text')).success, true, 'non-JSON text stays a success');
+    assert.equal((await run(async () => ({ content: 'denied', isError: true }))).success, false, 'explicit ChatToolOutcome is honoured');
+    assert.deepEqual(await run(async () => ({ content: 'fine', isError: false })), { success: true, content: 'fine', payload: 'fine' });
+    await assert.rejects(run(async () => { throw new Error('boom'); }), /boom/);
+    const registry = new testChatToolRegistry.ChatToolRegistry();
+    registry.registerTool({ name: 'record', description: '', parameters: {}, async execute() { return JSON.stringify({ ok: false, error: 'x' }); } });
+    const registered = await registry.executeToolCall({ id: 'c1', function: { name: 'record', arguments: '{}' } }, {});
+    assert.equal(registered.success, false, 'registry path applies the same outcome rule');
+  }],
+  ['AGENT-OUTCOME-02 invalid arguments never reach the tool on the runtime path', async () => {
+    const received = [];
+    const tool = { name: 'record', description: '', parameters: {}, async execute(args) { received.push(args); return '{}'; } };
+    const adapter = new TestChatToolRuntimeAdapter(tool, { filesDir: '', sessionId: 's', userMessage: '' });
+    const invalid = await adapter.execute('call', '[1,2]', new LoopCancellationToken());
+    assert.equal(invalid.success, false); assert.equal(JSON.parse(invalid.content).ok, false);
+    const broken = await adapter.execute('call', '{bad json', new LoopCancellationToken());
+    assert.equal(broken.success, false); assert.match(JSON.parse(broken.content).error, /parse failed/);
+    assert.deepEqual(received, []);
+    assert.equal((await adapter.execute('call', '', new LoopCancellationToken())).success, true);
+    assert.deepEqual(received, ['{}']);
+  }],
+  ['AGENT-OUTCOME-03 ask_sub_agent reports an unfinished child as failure and keeps facts for a silent child', async () => {
+    const makeTool = (runtimePrompt) => {
+      const runtime = { setEventSink() {}, async retryResourceCleanup() {}, async prompt(request) { return runtimePrompt(request); } };
+      const target = new TestRuntimeAgentTarget({ id: 'health', displayName: 'Health', description: '', sessionStore: {} },
+        { model: 'm', tools: [] }, runtime, { create: input => input }, { now: () => 123 });
+      const tool = createAskAgentTool({ list: () => [target], get: () => target });
+      const adapter = new TestChatToolRuntimeAdapter(tool, { filesDir: '/files', sessionId: 's', userMessage: 'q' });
+      adapter.setContext({ filesDir: '/files', sessionId: 's', userMessage: '记录这餐', imageDataUrls: [] });
+      return (task) => adapter.execute('call', JSON.stringify({ agent_id: 'health', task }), new LoopCancellationToken()).then(r => JSON.parse(r.content));
+    };
+    const limited = await makeTool(async () => ({ content: '', finishReason: 'limit', reachedLimit: true, iterations: 10, toolCallCount: 10, toolFacts: [] }))('记录这餐');
+    assert.equal(limited.ok, false, 'a child that exhausted its iterations is not a success'); assert.match(limited.error, /限定轮数/);
+    const looped = await makeTool(async () => ({ content: '', finishReason: 'loop_detected', reachedLimit: false, iterations: 5, toolCallCount: 5 }))('记录这餐');
+    assert.equal(looped.ok, false, 'a child stopped by the loop guard is not a success');
+    const cancelledFact = { toolName: 'save_meal', toolCallId: 'c1', success: false, content: JSON.stringify({ ok: false, cancelled: true }) };
+    const silent = await makeTool(async () => ({ content: '  ', finishReason: 'tool_terminal', iterations: 2, toolCallCount: 1, toolFacts: [cancelledFact] }))('记录这餐');
+    assert.equal(silent.ok, true, 'a normally finished child stays a success');
+    assert.deepEqual(silent.facts, [cancelledFact]); assert.equal(silent.meal_saved, false);
+    assert.match(silent.answer, /没有返回文字内容/);
+    const adapter = new TestChatToolRuntimeAdapter(createAskAgentTool({ list: () => [], get: () => null }), { filesDir: '', sessionId: 's', userMessage: '' });
+    assert.equal(adapter.timeoutMs, 0, 'the nested agent run owns its own budget instead of the default tool timeout');
+  }],
+  ['AGENT-LOOP-01 repeated identical calls are blocked and a failing loop ends the run as loop_detected', async () => {
+    let executions = 0, modelCalls = 0;
+    const events = [], scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const failing = { definition: { name: 'save_meal' }, async execute() { executions++; return { content: '{"ok":false}', success: false, terminal: false }; } };
+    const loop = new AgentLoop({ model: { async complete() { modelCalls++;
+      return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'call-' + modelCalls, name: 'save_meal', argumentsText: '{"foods":[]}' }] }; } },
+      pluginHost: { async beforeToolCall(call) { return call; }, async afterToolCall(_call, result) { return result; } },
+      emit: event => events.push(event) });
+    const result = await loop.run([], { maxIterations: 20, tools: [failing], stream: false }, { scope }, new LoopCancellationToken(), {});
+    assert.equal(result.finishReason, 'loop_detected');
+    assert.equal(result.iterations, 5, 'the run ends after five all-failed iterations instead of burning the cap');
+    assert.equal(executions, 3, 'the fourth identical call is no longer executed');
+    assert.equal(result.toolCallCount, 5);
+    assert.deepEqual(result.toolFacts.map(fact => fact.success), [false, false, false, false, false]);
+    assert.equal(result.toolFacts[3].content, LOOP_CALL_BLOCKED_MESSAGE);
+    const blocked = events.filter(event => event.kind === 'tool_blocked');
+    assert.equal(blocked.length, 2); assert.equal(blocked[0].toolName, 'save_meal'); assert.equal(blocked[0].iteration, 4);
+    assert.equal(events.filter(event => event.kind === 'run_loop_detected').length, 1);
+    assert.equal(events.filter(event => event.kind === 'tool_end').length, result.toolCallCount, 'every call still has a result for audit');
+  }],
+  ['AGENT-LOOP-02 distinct attempts and changed re-checks are never blocked and the iteration cap must be valid', async () => {
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' }, events = [], executed = [];
+    const tools = [{ definition: { name: 'query' }, async execute(_id, args) { executed.push('query'); return { content: 'r' + executed.length, success: true, terminal: false }; } },
+      { definition: { name: 'update' }, async execute(_id, args) { executed.push('update'); return { content: 'ok', success: true, terminal: false }; } }];
+    const sequence = ['query', 'update', 'query', 'update', 'query', 'update', 'query', 'query', 'query'];
+    const loop = new AgentLoop({ model: { async complete() { const name = sequence.shift();
+      return name === undefined ? { content: 'done', finishReason: 'stop', toolCalls: [] } : { content: '', finishReason: 'tool_calls', toolCalls: [{ id: name + sequence.length, name, argumentsText: '{}' }] }; } },
+      pluginHost: { async beforeToolCall(call) { return call; }, async afterToolCall(_call, result) { return result; } },
+      emit: event => events.push(event) });
+    const result = await loop.run([], { maxIterations: 30, tools, stream: false }, { scope }, new LoopCancellationToken(), {});
+    assert.equal(result.finishReason, 'stop');
+    assert.deepEqual(executed, ['query', 'update', 'query', 'update', 'query', 'update', 'query', 'query', 'query'], 'no call was skipped');
+    assert.equal(events.some(event => event.kind === 'tool_blocked'), false);
+    const guard = new TestLoopGuard();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      assert.equal(guard.shouldBlock('query', '{"keywords":["k' + attempt + '"]}'), false, 'different arguments are different calls');
+      guard.recordResult('query', '{"keywords":["k' + attempt + '"]}', false, 'no events');
+      guard.endIteration();
+    }
+    assert.equal(guard.shouldBlock('query', '{"keywords":["k0"]}'), false);
+    await assert.rejects(new AgentLoop({ model: {}, pluginHost: {}, emit() {} }).run([], { maxIterations: 0, tools: [] }, { scope }, { throwIfCancelled() {} }, {}), /maxIterations/);
+    await assert.rejects(new AgentLoop({ model: {}, pluginHost: {}, emit() {} }).run([], { maxIterations: Infinity, tools: [] }, { scope }, { throwIfCancelled() {} }, {}), /maxIterations/);
+  }],
+  ['AGENT-LOOP-03 consecutive failed iterations end the run while a success resets the streak', () => {
+    const guard = new TestLoopGuard();
+    for (let round = 0; round < 4; round++) {
+      guard.recordResult('ask_sub_agent', '{"task":"t' + round + '"}', false, 'error ' + round);
+      assert.equal(guard.endIteration(), false);
+    }
+    guard.recordResult('query', '{}', true, 'ok');
+    assert.equal(guard.endIteration(), false);
+    for (let round = 0; round < 4; round++) {
+      guard.recordResult('ask_sub_agent', '{"task":"r' + round + '"}', false, 'error ' + round);
+      assert.equal(guard.endIteration(), false, 'the streak restarted after the successful iteration');
+    }
+    guard.recordResult('ask_sub_agent', '{"task":"r9"}', false, 'error 9');
+    assert.equal(guard.endIteration(), true);
+    assert.equal(guard.endIteration(), false, 'a turn without tool results never counts as failed');
+  }],
+  ['AGENT-LOOP-04 a tool can opt out of the default tool timeout', async () => {
+    const scope = { agentId: 'main', sessionNamespace: 'ns', runId: 'run' };
+    const slow = async () => { await new Promise(resolve => setTimeout(resolve, 30)); return { content: 'done', success: true, terminal: false }; };
+    const tools = [{ definition: { name: 'default' }, execute: slow }, { definition: { name: 'patient' }, execute: slow, timeoutMs: 0 }];
+    let modelCalls = 0;
+    const loop = new AgentLoop({ model: { async complete() { modelCalls++; return modelCalls === 1 ?
+      { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'c1', name: 'default', argumentsText: '{}' }, { id: 'c2', name: 'patient', argumentsText: '{}' }] } :
+      { content: 'ok', finishReason: 'stop', toolCalls: [] }; } },
+      pluginHost: { async beforeToolCall(call) { return call; }, async afterToolCall(_call, result) { return result; } }, emit() {} });
+    const result = await loop.run([], { maxIterations: 3, tools, stream: false, toolTimeoutMs: 5 }, { scope }, new LoopCancellationToken(), {});
+    assert.deepEqual(result.toolFacts.map(fact => [fact.toolName, fact.success]), [['default', false], ['patient', true]]);
+    assert.match(result.toolFacts[0].content, /超时/);
+    const mealToolsSource = await fs.readFile(new URL('../entry/src/main/ets/agents/health/HealthMealTools.ets', import.meta.url), 'utf8');
+    assert.equal((mealToolsSource.match(/timeoutMs: 0,/g) || []).length, 1, 'save_meal waits for the user without a machine timeout');
+  }],
+  ['CHAT-UNFINISHED-01 iteration cap and loop detection produce an explicit notice with a retry card', async () => {
+    const finished = [], state = { operationId: 'op', acceptsEvents: () => true, requireActive() {} };
+    const persistence = { schedule() {}, finish: (_session, _message, content) => finished.push(content) };
+    const limited = new MainChatStreamRun(new MainChatStreamViewModel(false), persistence, 's', 'm',
+      { run: async request => { request.onEvent({ kind: 'message_update', content: '部分回答' }); return { content: '', finishReason: 'limit' }; } }, state, 1);
+    await limited.execute([], 'ask', [], () => {});
+    assert.match(finished[0], /^部分回答\n\n工具调用轮数已达到上限，本次回复未完成。/);
+    assert.ok(finished[0].includes(globalThis.__actionCard.buildChatActionCardBlock('本次回复未完成，可重试', [{ label: '重试', message: '请重试刚才的请求。' }])));
+    const looped = new MainChatStreamRun(new MainChatStreamViewModel(false), persistence, 's', 'm',
+      { run: async () => ({ content: '', finishReason: 'loop_detected' }) }, state, 1);
+    await looped.execute([], 'ask', [], () => {});
+    assert.match(finished[1], /^检测到工具调用陷入重复，本次回复已提前停止。/); assert.match(finished[1], /换一种方法/);
+    const normal = new MainChatStreamRun(new MainChatStreamViewModel(false), persistence, 's', 'm',
+      { run: async () => ({ content: 'response', finishReason: 'stop' }) }, state, 1);
+    await normal.execute([], 'ask', [], () => {});
+    assert.equal(finished[2], 'response', 'a conclusive run is persisted unchanged');
+    assert.match(unfinishedChatContent('<think>partial', true), /^<think>partial\n<\/think>\n\n检测到工具调用陷入重复/);
   }],
 ];
 

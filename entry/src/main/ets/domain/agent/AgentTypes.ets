@@ -33,7 +33,7 @@ export interface AgentAuditRecord {
   toolCallCount: number;
   toolCalls: AgentToolCallRecord[];
   reachedLimit: boolean;
-  finishReason: string; // 'running' | 'stop' | 'tool_terminal' | 'limit' | 'error'
+  finishReason: string; // 'running' | 'stop' | 'tool_terminal' | 'limit' | 'loop_detected' | 'error'
   content: string;
   memoryEntryCount: number;
   toolCallsComplete: boolean;

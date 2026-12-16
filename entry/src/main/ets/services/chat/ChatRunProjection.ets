@@ -1,6 +1,19 @@
+import { buildChatActionCardBlock, ChatCardAction } from '../../domain/chat/ChatActionCard';
+
 export function cancelledChatContent(streamedContent: string, timedOut: boolean): string {
+  return appendChatStopReason(streamedContent, timedOut ? '本次回复已超时。' : '已取消本次回复。');
+}
+
+export function unfinishedChatContent(streamedContent: string, loopDetected: boolean): string {
+  let reason = loopDetected ? '检测到工具调用陷入重复，本次回复已提前停止。' : '工具调用轮数已达到上限，本次回复未完成。';
+  let retryAction: ChatCardAction = { label: '重试',
+    message: loopDetected ? '请换一种方法重试刚才的请求。' : '请重试刚才的请求。' };
+  return appendChatStopReason(streamedContent, reason + '\n\n' +
+    buildChatActionCardBlock('本次回复未完成，可重试', [retryAction]));
+}
+
+function appendChatStopReason(streamedContent: string, reason: string): string {
   let content = streamedContent.trim();
-  let reason = timedOut ? '本次回复已超时。' : '已取消本次回复。';
   if (content.length === 0) return reason;
   let lookup = content.toLowerCase();
   let lastOpen = lookup.lastIndexOf('<think>');
